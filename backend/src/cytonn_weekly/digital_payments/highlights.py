@@ -40,7 +40,8 @@ OUTLOOK_LABEL = "Outlook paragraph"  # what a run's events call the closing para
 ROMAN = ["I", "II", "III", "IV", "V", "VI"]
 
 # Companies eligible for a highlight, in selection priority order (highest first).
-# Block and Global Payments are in the stock table but never get a highlight.
+# Block and Global Payments come after Circle, so they only fill slots the first four leave open
+# (published #46 and #47 each carried one of them).
 # "aliases" are used to confirm a drafted story is actually about the company.
 HIGHLIGHT_COMPANIES: list[dict[str, Any]] = [
     {"name": "Visa", "aliases": ["Visa"], "ir_domain": "investor.visa.com"},
@@ -48,6 +49,8 @@ HIGHLIGHT_COMPANIES: list[dict[str, Any]] = [
     {"name": "American Express", "aliases": ["American Express", "Amex"], "ir_domain": "ir.americanexpress.com"},
     {"name": "PayPal", "aliases": ["PayPal"], "ir_domain": "investor.pypl.com"},
     {"name": "Circle", "aliases": ["Circle"], "ir_domain": "investor.circle.com"},
+    {"name": "Block", "aliases": ["Block", "Square", "Cash App"], "ir_domain": "investors.block.xyz"},
+    {"name": "Global Payments", "aliases": ["Global Payments"], "ir_domain": "investors.globalpaymentsinc.com"},
 ]
 
 # Real "Weekly Highlights" write-ups from a published Cytonn Weekly report, used
@@ -102,9 +105,8 @@ def draft_highlights(
 ) -> dict[str, Any]:
     """Draft the Weekly Highlights for the 7 days ending on ``today``.
 
-    Only the 5 HIGHLIGHT_COMPANIES are considered (Visa, Mastercard, American
-    Express, PayPal, then Circle); Block and Global Payments never get a
-    highlight.  For each company the provider searches the
+    Only the 7 HIGHLIGHT_COMPANIES are considered (Visa, Mastercard, American
+    Express, PayPal, then Circle, Block and Global Payments).  For each company the provider searches the
     company's own investor relations site first, and the open web only if that
     returned no story.  The first four companies (Visa, Mastercard, American
     Express, PayPal) are always all searched and each one with a release
@@ -117,7 +119,7 @@ def draft_highlights(
     "web_fallback"), ir_domain, headline, headline_md, body (plain), body_md
     (with inline links), links, claims [{text, url, title, cited_text}],
     citations, warnings, drafted_by.  "shortfall" is how many highlights short
-    of 4 the result is (0 if complete); it is never filled from outside the 5.
+    of 4 the result is (0 if complete); it is never filled from outside the 7.
     Provider errors propagate to the caller.
 
     ``on_event`` (common/run_events.py) is told as each company's search and draft

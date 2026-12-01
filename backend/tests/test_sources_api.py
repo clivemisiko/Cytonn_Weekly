@@ -109,7 +109,7 @@ def test_a_quarterly_listing_keeps_the_period_it_was_asked_for(client, another_d
 
 def test_digital_payments_lists_its_five_companies(client):
     body = client.get("/api/sources", params={"section": "digital_payments", "period": PERIOD}).json()
-    assert [p["subject"] for p in body["pieces"]] == ["Visa", "Mastercard", "American Express", "PayPal", "Circle"]
+    assert [p["subject"] for p in body["pieces"]] == ["Visa", "Mastercard", "American Express", "PayPal", "Circle", "Block", "Global Payments"]
 
 
 def test_a_focus_is_listed_by_its_typed_titles_without_the_closing_part(client):
