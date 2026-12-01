@@ -19,8 +19,11 @@ IR = {
     "American Express": "ir.americanexpress.com",
     "PayPal": "investor.pypl.com",
     "Circle": "investor.circle.com",
+    "Block": "investors.block.xyz",
+    "Global Payments": "investors.globalpaymentsinc.com",
 }
 PRIORITY = ["Visa", "Mastercard", "American Express", "PayPal", "Circle"]
+ALL = PRIORITY + ["Block", "Global Payments"]
 
 
 def words(n, start="During the week, Visa did things"):
@@ -77,10 +80,8 @@ def asked(provider):
 # Company scope and priority
 # ---------------------------------------------------------------------------
 
-def test_candidate_list_is_exactly_the_five_in_priority_order():
-    assert [c["name"] for c in dh.HIGHLIGHT_COMPANIES] == PRIORITY
-    names = " ".join(c["name"] for c in dh.HIGHLIGHT_COMPANIES)
-    assert "Block" not in names and "Global Payments" not in names
+def test_candidate_list_is_exactly_the_seven_in_priority_order():
+    assert [c["name"] for c in dh.HIGHLIGHT_COMPANIES] == ALL
 
 
 def test_ir_domains_are_configured_per_company():
@@ -130,14 +131,22 @@ def test_a_priority_search_that_found_but_discarded_a_result_cannot_be_confirmed
     assert not any("Circle: a result was found but discarded" in w for w in d["warnings"])
 
 
-def test_block_and_global_payments_are_never_asked_for():
-    p = FakeProvider(news_for(["Visa"]))
+def test_block_and_global_payments_fill_slots_the_priority_four_leave_open():
+    p = FakeProvider(news_for(["Visa", "PayPal", "Block", "Global Payments"]))
     d = dh.draft_highlights(provider=p, today=TODAY)
-    assert [h["company"] for h in d["highlights"]] == ["Visa"]
-    assert set(asked(p)) == set(PRIORITY)  # Block / Global Payments never requested
+    assert [h["company"] for h in d["highlights"]] == ["Visa", "PayPal", "Block", "Global Payments"]
+    assert d["shortfall"] == 0
+    assert set(asked(p)) == set(ALL)
 
 
-def test_shortfall_is_flagged_and_never_filled_from_block_or_gpn():
+def test_block_and_global_payments_are_not_searched_when_four_are_already_found():
+    p = FakeProvider(news_for(["Visa", "Mastercard", "American Express", "PayPal", "Block"]))
+    d = dh.draft_highlights(provider=p, today=TODAY)
+    assert [h["company"] for h in d["highlights"]] == PRIORITY[:4]
+    assert "Block" not in asked(p) and "Global Payments" not in asked(p)
+
+
+def test_shortfall_is_flagged_when_even_block_and_global_payments_have_no_story():
     d = dh.draft_highlights(provider=FakeProvider(news_for(["Visa", "PayPal"])), today=TODAY)
     assert [h["company"] for h in d["highlights"]] == ["Visa", "PayPal"]
     assert d["shortfall"] == 2

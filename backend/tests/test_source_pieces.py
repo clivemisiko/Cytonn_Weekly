@@ -64,10 +64,10 @@ def test_every_piece_carries_its_sections_slug_for_the_source_policy():
     assert Piece("Visa", FRIDAY, section="a") == Piece("Visa", FRIDAY, section="b")   # the slug is not part of a piece's identity
 
 
-def test_weekly_digital_payments_has_its_five_companies():
+def test_weekly_digital_payments_has_its_seven_companies():
     assert pieces_for("weekly", PERIOD, "digital_payments") == [Piece(c["name"], FRIDAY) for c in HIGHLIGHT_COMPANIES]
     assert [p.subject for p in pieces_for("weekly", PERIOD, "digital_payments")] == [
-        "Visa", "Mastercard", "American Express", "PayPal", "Circle"]
+        "Visa", "Mastercard", "American Express", "PayPal", "Circle", "Block", "Global Payments"]
 
 
 def test_a_focus_has_a_piece_per_typed_title_and_none_for_the_closing_part():
@@ -104,10 +104,10 @@ def test_a_markets_review_section_has_its_briefs_ending_on_the_period_end(report
 
 def test_markets_review_digital_payments_has_its_companies_as_of_the_draft_day_and_the_months_other_highlights():
     found = pieces_for("quarterly", "Q3'2026", "digital_payments", today=ph.TODAY)
-    assert [p.subject for p in found[:5]] == [c["name"] for c in HIGHLIGHT_COMPANIES]
-    assert {p.end for p in found[:5]} == {ph.TODAY}
-    assert found[5].subject.startswith("Other notable digital payments sector highlights") and len(found) == 6
-    assert found[5].end == ph.ctx().window[1]
+    assert [p.subject for p in found[:7]] == [c["name"] for c in HIGHLIGHT_COMPANIES]
+    assert {p.end for p in found[:7]} == {ph.TODAY}
+    assert found[7].subject.startswith("Other notable digital payments sector highlights") and len(found) == 8
+    assert found[7].end == ph.ctx().window[1]
 
 
 def test_a_piece_is_filed_under_the_friday_on_or_before_its_end():
