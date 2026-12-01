@@ -20,7 +20,7 @@ from typing import Any, Optional, Sequence
 from cytonn_weekly.drafting.results import HighlightResult, OutlookResult
 
 BODY_WORDS = (100, 180)
-OUTLOOK_WORDS = (80, 120)
+OUTLOOK_WORDS = (20, 50)   # one sentence, as in published #46 and #47
 OPENER = "During the week,"
 
 # What counts as a highlight-worthy story, worded once so every provider applies the
@@ -35,24 +35,33 @@ NOT_GENUINE = (
 )
 
 OUTLOOK_SYSTEM = f"""\
-You write the closing sector-outlook paragraph of the Digital Payments section \
-of a weekly investment research report (formal, third person, forward-looking).
+You write the closing sentence of the Digital Payments section of a weekly \
+investment research report (formal, third person).
 
-Write ONE paragraph of {OUTLOOK_WORDS[0]}-{OUTLOOK_WORDS[1]} words that synthesizes \
-the week's highlights together with the stock-table statistics provided. Use \
-only the highlights text and the statistics given - introduce no new external \
-facts or figures, and quote statistics exactly as given. No headings, no links, \
-no formatting marks.
+Write ONE sentence of {OUTLOOK_WORDS[0]}-{OUTLOOK_WORDS[1]} words that gives the \
+average forward P/E of the digital payment stocks tracked, naming the companies \
+averaged when they are provided. If the previous week's average is provided, \
+say how this week's compares with it (higher, lower or unchanged) and quote that \
+figure. Use only the figures given, quoted exactly; add no other figures, \
+commentary or outlook. No headings, no links, no formatting marks.
 """
 
-def outlook_user_message(stats: dict[str, Any], highlights: list[dict[str, Any]]) -> str:
+def outlook_user_message(
+    stats: dict[str, Any], highlights: list[dict[str, Any]], *,
+    prior_avg_pe: Optional[float] = None, companies: Sequence[str] = (),
+) -> str:
     """The outlook prompt body, shared so every provider sees identical inputs."""
     hl = "\n\n".join(f"{h['headline']}\n{h['body']}" for h in highlights) or "(none)"
     stat_lines = "\n".join(f"- {k}: {v}" for k, v in stats.items())
-    return (
+    msg = (
         f"Highlights:\n{hl}\n\nStock table statistics "
         f"(average across companies, week-over-week / year-to-date % price change):\n{stat_lines}"
     )
+    if companies:
+        msg += f"\n\nCompanies in the average forward P/E: {', '.join(companies)}"
+    if prior_avg_pe is not None:
+        msg += f"\n\nPrevious week's average forward P/E: {prior_avg_pe}"
+    return msg
 
 
 class DraftingProvider(ABC):
@@ -81,10 +90,13 @@ class DraftingProvider(ABC):
 
     @abstractmethod
     def draft_outlook(
-        self, table_stats: dict[str, Any], highlights: list[dict[str, Any]]
+        self, table_stats: dict[str, Any], highlights: list[dict[str, Any]], *,
+        prior_avg_pe: Optional[float] = None, companies: Sequence[str] = (),
     ) -> OutlookResult:
-        """Draft the closing outlook paragraph from the week's highlights and table stats.
+        """Draft the closing outlook sentence from the table stats (the average forward P/E).
 
         ``highlights`` are highlight dicts with at least ``headline`` and ``body``.
-        No web search is used and no new facts may be introduced.
+        ``prior_avg_pe`` is the previous week's average (None when not known) and
+        ``companies`` names the companies averaged.  No web search is used and no
+        new facts may be introduced.
         """

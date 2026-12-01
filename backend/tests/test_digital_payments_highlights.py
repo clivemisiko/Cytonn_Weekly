@@ -49,9 +49,10 @@ class FakeProvider(DraftingProvider):
 
     def __init__(self, news, outlook=None):
         self.news = news
-        self.outlook = outlook if outlook is not None else words(100, "The sector outlook")
+        self.outlook = outlook if outlook is not None else words(30, "The sector outlook")
         self.asked = []
         self.outlook_calls = []
+        self.outlook_context = []
 
     def find_highlight(self, company, ir_domain, *, start, end, today, aliases=None, style_examples=""):
         self.asked.append((company, ir_domain, start, end, style_examples))
@@ -59,8 +60,9 @@ class FakeProvider(DraftingProvider):
             return self.news[company]
         return HighlightResult(company=company, search_scope=None, ir_domain=ir_domain, drafted_by="test:fake", no_story=True)
 
-    def draft_outlook(self, table_stats, highlights):
+    def draft_outlook(self, table_stats, highlights, **context):
         self.outlook_calls.append((table_stats, highlights))
+        self.outlook_context.append(context)
         return OutlookResult(text=self.outlook, stats=table_stats, drafted_by="test:fake")
 
 
@@ -243,14 +245,31 @@ def test_outlook_is_bold_italic_uncited_and_uses_stats_without_search():
     assert not any("words, outside" in w for w in o["warnings"])
 
 
+def test_outlook_gets_the_prior_week_average_and_the_companies_averaged():
+    rows = [row("V", 1, 1, pe=20.0), row("MA", 1, 1, pe=30.0)]
+    p = FakeProvider({})
+    o = dh.draft_outlook(full_draft(), rows, provider=p, prior_avg_pe=23.1)
+    ctx = p.outlook_context[0]
+    assert ctx["prior_avg_pe"] == 23.1
+    assert ctx["companies"] == [r["company"] for r in rows]
+    assert not any("previous week" in w for w in o["warnings"])
+
+
+def test_outlook_without_a_prior_week_average_warns_of_no_comparison():
+    p = FakeProvider({})
+    o = dh.draft_outlook(full_draft(), [row("V", 1, 1, pe=20.0)], provider=p)
+    assert p.outlook_context[0]["prior_avg_pe"] is None
+    assert any("no week-on-week comparison" in w for w in o["warnings"])
+
+
 def test_outlook_word_count_warning():
     o = dh.draft_outlook(full_draft(), TABLE, provider=FakeProvider({}, outlook="Too short."))
-    assert any("outside 80-120" in w for w in o["warnings"])
+    assert any("outside 20-50" in w for w in o["warnings"])
 
 
 def test_compose_section_numbers_highlights_table_then_outlook():
     d = full_draft()
-    o = dh.draft_outlook(d, TABLE, provider=FakeProvider({}, outlook=words(100)))
+    o = dh.draft_outlook(d, TABLE, provider=FakeProvider({}, outlook=words(30)))
     sec = dh.compose_section(d, TABLE, o)
     assert [i["numeral"] for i in sec["items"]] == ["I", "II", "III", "IV", "V"]
     assert [i["kind"] for i in sec["items"]] == ["highlight"] * 4 + ["stock_table"]
@@ -260,7 +279,7 @@ def test_compose_section_numbers_highlights_table_then_outlook():
 
 def test_compose_section_with_shortfall_renumbers_table_and_carries_warnings():
     d = dh.draft_highlights(provider=FakeProvider(news_for(["Visa"])), today=TODAY)
-    o = dh.draft_outlook(d, TABLE, provider=FakeProvider({}, outlook=words(100)))
+    o = dh.draft_outlook(d, TABLE, provider=FakeProvider({}, outlook=words(30)))
     sec = dh.compose_section(d, TABLE, o)
     assert [i["numeral"] for i in sec["items"]] == ["I", "II"]
     assert sec["items"][1]["kind"] == "stock_table"

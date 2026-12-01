@@ -138,7 +138,7 @@ def test_highlight_shortfall_is_reported(client, db):
 class OutlookOnlyLocal(FakeProvider):
     """Highlights from a production-style provider, the outlook from the local one."""
 
-    def draft_outlook(self, table_stats, highlights):
+    def draft_outlook(self, table_stats, highlights, **context):
         return OutlookResult(text="Outlook.", stats=table_stats, drafted_by="local:phi4-mini")
 
 

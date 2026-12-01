@@ -63,15 +63,15 @@ class GatedProvider(FakeProvider):
     def __init__(self):
         self.entered, self.release = threading.Event(), threading.Event()
 
-    def draft_outlook(self, table_stats, highlights):
+    def draft_outlook(self, table_stats, highlights, **context):
         self.entered.set()
         assert self.release.wait(timeout=10)
-        return super().draft_outlook(table_stats, highlights)
+        return super().draft_outlook(table_stats, highlights, **context)
 
 
 def dp_pipeline(monkeypatch, provider=None):
     """Weekly Digital Payments: the real pipeline, a fake provider, fixed price rows (with or without an observer)."""
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None: REAL_DP(
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None, **_: REAL_DP(
         provider=provider or FakeProvider(), today=TODAY, fetch_table=lambda today: ROWS, on_event=on_event))
 
 

@@ -63,7 +63,7 @@ def test_connections_per_call(counted):
 def test_a_finished_draft_costs_one_connection_to_save_and_the_run_view_none(counted, monkeypatch):
     client, ids, count = counted
     real = review_run.build_digital_payments_review
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None: real(
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None, **_: real(
         provider=FakeProvider(), today=TODAY, fetch_table=lambda today: ROWS, on_event=on_event))
     for write in ("put_run", "put_event", "put_usage"):   # a run is also written through to its own tables, one connection a write (test_run_store.py)
         monkeypatch.setattr(RunStore, write, lambda *a, **k: None)

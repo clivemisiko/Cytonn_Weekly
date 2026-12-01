@@ -226,7 +226,7 @@
     "messages": [
      {
       "role": "system",
-      "content": "You write the closing sector-outlook paragraph of the Digital Payments section of a weekly investment research report (formal, third person, forward-looking).\n\nWrite ONE paragraph of 80-120 words that synthesizes the week's highlights together with the stock-table statistics provided. Use only the highlights text and the statistics given - introduce no new external facts or figures, and quote statistics exactly as given. No headings, no links, no formatting marks.\n"
+      "content": "You write the closing sentence of the Digital Payments section of a weekly investment research report (formal, third person).\n\nWrite ONE sentence of 20-50 words that gives the average forward P/E of the digital payment stocks tracked, naming the companies averaged when they are provided. If the previous week's average is provided, say how this week's compares with it (higher, lower or unchanged) and quote that figure. Use only the figures given, quoted exactly; add no other figures, commentary or outlook. No headings, no links, no formatting marks.\n"
      },
      {
       "role": "user",

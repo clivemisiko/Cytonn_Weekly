@@ -168,7 +168,7 @@ def test_a_saved_draft_records_its_usage_and_one_with_no_bedrock_call_records_no
     saved = review_store.load_latest_review(db_path=db)
     assert saved.section["usage"] == {"model": "us.anthropic.claude-test", "calls": 3, "input_tokens": 201, "output_tokens": 41}
 
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None: make_review())
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None, **_: make_review())
     assert wait(api, api.post("/api/runs", json={"section": "digital_payments"}).json()["run_id"])["status"] == "finished"
     assert "usage" not in review_store.load_latest_review(db_path=db).section
 
