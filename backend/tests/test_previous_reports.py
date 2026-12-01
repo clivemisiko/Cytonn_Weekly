@@ -48,7 +48,7 @@ def test_an_old_company_updates_run_is_ignored_by_the_count(tmp_path):
     db = tmp_path / "app.db"
     period = _week(db, "2026-10-02")
     _save(db, "company_updates", period, decision="rejected")   # stored by an earlier version, newest run of that slug
-    out = export.approved_weeks(db)
+    out = export.approved_weeks(db, date(2026, 10, 5))   # the choices cover the last eight weeks: today is pinned
     assert [w["week_ending"] for w in out["weeks"]] == ["2026-10-02"] and "company_updates" not in SLUGS
     assert next(c for c in out["choices"] if c["week_ending"] == "2026-10-02")["status"] == "approved"
 

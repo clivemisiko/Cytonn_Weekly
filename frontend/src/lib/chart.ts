@@ -14,6 +14,7 @@ export function chartState(block: ChartBlock): { key: "team" | "drawn" | "not_dr
  * rejected series still carries its last value and average, but presenting them as the chart's would read as this week's.
  */
 export function chartFacts(block: ChartBlock): { label: string; value: string }[] {
+  if (block.origin === "store") return storeFacts(block);
   if (block.status !== "drawn" || !block.last_value || !block.average || !block.window || !block.newest_date) return [];
   return [
     { label: "Points read", value: String(block.points) },
@@ -24,10 +25,23 @@ export function chartFacts(block: ChartBlock): { label: string; value: string }[
   ];
 }
 
+/** Facts of a chart drawn from the history store: the window, the newest date and each line's latest value. */
+function storeFacts(block: ChartBlock): { label: string; value: string }[] {
+  if (block.status !== "drawn" || !block.window || !block.newest_date) return [];
+  const lines = block.lines ?? [];
+  return [
+    { label: "Points a line", value: String(block.window.points) },
+    { label: "Window", value: `${friendlyDate(block.window.first)} to ${friendlyDate(block.window.last)}` },
+    { label: "Newest point", value: friendlyDate(block.newest_date) },
+    ...lines.filter((l) => l.latest).map((l) => ({ label: `Latest, ${l.subject}`, value: `${l.latest!.display} on ${friendlyDate(l.last!)}` })),
+  ];
+}
+
 /** The line that says where the plotted history comes from (a drawn chart only). */
 export function provenanceLine(block: ChartBlock): string {
   const s = block.source;
   if (block.status !== "drawn" || !s) return "";
+  if (block.origin === "store") return `${s.provenance[0].toUpperCase()}${s.provenance.slice(1)} (${s.name}).`;
   const where = `${s.workbook}, '${s.sheet}'${s.cells ? `!${s.cells}` : ""}`;
   return `${s.provenance[0].toUpperCase()}${s.provenance.slice(1)} (${where}).`;
 }
@@ -47,10 +61,26 @@ export function teamChartAction(block: ChartBlock): { label: string; help: strin
 
 /** The points the picture shows (from the window's first day), newest first, as the points table lists them. */
 export function plottedPoints(series: ChartSeriesFile, windowFirst: string | null): { date: string; value: string; cell: string }[] {
-  return series.points
+  return (series.points ?? [])
     .filter(([date]) => !windowFirst || date >= windowFirst)
     .map(([date, , cell, display]) => ({ date, value: display, cell }))
     .reverse();
+}
+
+/** A store chart's points from the window's first day, newest first: one row per date with a value for each line ("" where a line has none). */
+export function plottedLines(series: ChartSeriesFile, windowFirst: string | null): { subjects: string[]; rows: { date: string; values: string[] }[] } {
+  const lines = series.lines ?? [];
+  const byDate = new Map<string, string[]>();
+  lines.forEach((line, i) => {
+    for (const [date, , , display] of line.points) {
+      if (windowFirst && date < windowFirst) continue;
+      const row = byDate.get(date) ?? lines.map(() => "");
+      row[i] = display;
+      byDate.set(date, row);
+    }
+  });
+  const rows = [...byDate.entries()].map(([date, values]) => ({ date, values })).sort((a, b) => (a.date < b.date ? 1 : -1));
+  return { subjects: lines.map((l) => l.subject), rows };
 }
 
 /**

@@ -96,7 +96,7 @@ MIN_FUNDS = 5   # the Top 5 average needs five funds
 MAX_LABEL = 60
 MAX_CAUSE = 200   # the liquidity driver: one clause, longer than a label
 MMF_READ_FROM = "Daily Nation e-paper"   # the investments team, 2026-10-30
-MMF_SOURCE_DEFAULT = "Daily Nation"      # printed under the fund table: the Daily Nation e-paper (Ryan, 2026-10-19)
+MMF_SOURCE_DEFAULT = "Business Daily"   # printed under the fund table (Ryan, 2026-11-26; published #47 uses Business Daily)
 
 # Carry-forward (the team's rule, 2026-10-12).  Slow-changing items carry from last week's form and are used as
 # they are; weekly-changing ones carry but must be confirmed before any builder reads them.
@@ -179,11 +179,18 @@ class Table:
     free_text: Optional[str] = None
 
 
+# The Inflation drivers group: typed by the team, never in a workbook and never carried (a price from last month is not
+# this month's).  weekly.inflation_drivers_block reads them.
+FUEL_PRODUCTS = (("super_petrol", "super petrol"), ("diesel", "diesel"), ("kerosene", "kerosene"))
+DRIVER_KEYS = ("fuel_cycle_start", *[f"fuel_{k}{suffix}" for k, _ in FUEL_PRODUCTS for suffix in ("", "_prev")],
+               "electricity_charge", "electricity_charge_prev")
+
 GROUPS = (
     (FI, "money_market", "Money market"),
     (FI, "liquidity", "Liquidity"),
     (FI, "eurobonds", "Kenya Eurobonds"),
     (FI, "shilling", "Kenya Shilling"),
+    (FI, "inflation_drivers", "Inflation drivers"),
     (FI, "borrowing", "Government borrowing"),
     (EQ, "market", "Market performance"),
     (EQ, "valuation", "Valuation"),
@@ -202,7 +209,7 @@ FIELD_LIST = (
     Field("mmf_published", FI, "money_market", "Fund table published on", MMF_READ_FROM, "Money Market Performance",
           "The day's paper the fund table below is copied from.", kind=DATE),
     Field("mmf_source", FI, "money_market", "Fund table source label", MMF_READ_FROM, "The source line under the fund table",
-          "Optional: Daily Nation is used when this is empty (Ryan, 26 Nov 2026). Type Business Daily or the fund's website "
+          "Optional: Business Daily is used when this is empty (Ryan, 26 Nov 2026). Type the fund's website "
           "when the table came from there. The table is copied from the e-paper issue of that Friday, or of the last working "
           "day of the week. Funds the team keeps its own rate for are typed like any other row.", kind=TEXT, required=False),
     Field("liquidity_driver", FI, "liquidity", "What drove liquidity this week (optional)", "The fixed income team's own reading",
@@ -217,6 +224,37 @@ FIELD_LIST = (
     Field("fiscal_year_start", FI, "borrowing", "Fiscal year starts on", "National Treasury (Kenya's fiscal year)",
           "Net domestic borrowing against the pro-rated target", "Optional: 1 July is used when this is empty. The net borrowing "
           "log starts on this day and the target is pro-rated from it. Typed once, it is carried forward.", kind=DATE, required=False),
+    Field("fuel_cycle_start", FI, "inflation_drivers", "Pump prices apply from", "EPRA's monthly maximum retail pump prices",
+          "Inflation drivers", "Optional. The first day of the pricing cycle (the 15th), for example 15 Nov 2026. Without it the "
+          "pump prices are left out. The cycle runs to the 14th of the next month. Not carried to the next week.",
+          kind=DATE, required=False),
+    Field("fuel_super_petrol", FI, "inflation_drivers", "Nairobi super petrol price, this cycle", "EPRA's monthly maximum retail pump prices",
+          "Inflation drivers", "Optional. Kshs per litre in Nairobi, VAT included, as EPRA's press release states it.",
+          unit="Kshs per litre", lo=50, hi=1000, required=False),
+    Field("fuel_super_petrol_prev", FI, "inflation_drivers", "Nairobi super petrol price, previous cycle", "EPRA's monthly maximum retail pump prices",
+          "Inflation drivers", "Optional. Kshs per litre in Nairobi, VAT included, as EPRA's press release states it; leave it empty to print this cycle's price only.",
+          unit="Kshs per litre", lo=50, hi=1000, required=False),
+    Field("fuel_diesel", FI, "inflation_drivers", "Nairobi diesel price, this cycle", "EPRA's monthly maximum retail pump prices",
+          "Inflation drivers", "Optional. Kshs per litre in Nairobi, VAT included, as EPRA's press release states it.",
+          unit="Kshs per litre", lo=50, hi=1000, required=False),
+    Field("fuel_diesel_prev", FI, "inflation_drivers", "Nairobi diesel price, previous cycle", "EPRA's monthly maximum retail pump prices",
+          "Inflation drivers", "Optional. Kshs per litre in Nairobi, VAT included, as EPRA's press release states it; leave it empty to print this cycle's price only.",
+          unit="Kshs per litre", lo=50, hi=1000, required=False),
+    Field("fuel_kerosene", FI, "inflation_drivers", "Nairobi kerosene price, this cycle", "EPRA's monthly maximum retail pump prices",
+          "Inflation drivers", "Optional. Kshs per litre in Nairobi, VAT included, as EPRA's press release states it.",
+          unit="Kshs per litre", lo=50, hi=1000, required=False),
+    Field("fuel_kerosene_prev", FI, "inflation_drivers", "Nairobi kerosene price, previous cycle", "EPRA's monthly maximum retail pump prices",
+          "Inflation drivers", "Optional. Kshs per litre in Nairobi, VAT included, as EPRA's press release states it; leave it empty to print this cycle's price only.",
+          unit="Kshs per litre", lo=50, hi=1000, required=False),
+    Field("electricity_charge", FI, "inflation_drivers", "Electricity pass-through charge, this month",
+          "EPRA's Gazette Notice on the monthly pass-through charges (as reported by the press)", "Inflation drivers",
+          "Optional. The total of the fuel energy cost, forex and WRMA charges, in Kshs per kWh, for the month this week ends in "
+          "(4.5567 for November 2026). Researched by the team: there is no fixed source. Not carried to the next week.",
+          unit="Kshs per kWh", lo=0.1, hi=50, required=False),
+    Field("electricity_charge_prev", FI, "inflation_drivers", "Electricity pass-through charge, previous month",
+          "EPRA's Gazette Notice on the monthly pass-through charges (as reported by the press)", "Inflation drivers",
+          "Optional. The previous month's total in Kshs per kWh. Left empty, this month's charge is printed without a comparison.",
+          unit="Kshs per kWh", lo=0.1, hi=50, required=False),
     Field("large_caps", EQ, "market", "Large-cap list", "The equities team's large-cap list", "Large-cap movers",
           LARGE_CAPS_HELP,
           kind=NAMES),
@@ -325,6 +363,7 @@ _READING = {"placements": "placements", "cmmf_last_week": "cmmf_last_week", "mmf
             "interbank": "interbank", "eurobond_issues": "eurobonds", "eurobond_yields": "eurobonds",
             "remittances": "remittances", "borrowing_target": "borrowing_target", "borrowing_log": "borrowing",
             "fiscal_year_start": "borrowing", "borrowing_redemptions": "borrowing",
+            **{k: "inflation_drivers" for k in DRIVER_KEYS},
             "large_caps": "large_caps", "turnover_ytd": "turnover", "foreign_ytd": "foreign", "foreign_prior_year": "foreign",
             "foreign_history": "foreign", "pe": "valuation", "pe_average": "valuation", "dividend_yield": "valuation",
             "dividend_yield_average": "valuation", "universe_month_end": "universe", "universe": "universe"}
@@ -733,6 +772,11 @@ def _check_field(spec: Field, value: Any, week: Week) -> None:
     if spec.key == "mmf_published" and not week.monday <= date.fromisoformat(value) <= week.ending:
         raise InputError(f"{spec.label}: {day_text(date.fromisoformat(value))} is outside this week, "
                          f"{day_text(week.monday)} to {day_text(week.ending)}. Type a date in this week.")
+    if spec.key == "fuel_cycle_start":
+        day = date.fromisoformat(value)
+        if not week.ending - timedelta(days=45) <= day <= week.ending:
+            raise InputError(f"{spec.label}: {day_text(day)} is not in the 45 days up to {day_text(week.ending)}. Type the "
+                             "first day of the pricing cycle in force this week (the 15th).")
     if spec.key == "fiscal_year_start":
         day, settles = date.fromisoformat(value), week.value_date_window[0]
         if not settles - timedelta(days=366) < day <= settles:
@@ -1211,7 +1255,7 @@ class Analyst:
 
     def wb_field(self, key: str) -> Any:
         """The uploaded workbook's cell for a field (a list of cells for the large-cap list), or None."""
-        if key in ("mmf_source", "liquidity_driver"):
+        if key in ("mmf_source", "liquidity_driver") or key in DRIVER_KEYS:
             return None
         if key == "placements":
             return self._read(FI, key, lambda b: fi_workbook.read_placements(b, self.week))

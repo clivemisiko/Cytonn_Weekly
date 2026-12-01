@@ -17,6 +17,7 @@ from typing import Any, Optional, Union
 
 from cytonn_weekly import paths
 from cytonn_weekly.charts.specs import SPECS
+from cytonn_weekly.charts.store_series import STORE_SPECS
 
 _DEFAULT_ROOT = paths.DATA_DIR / "charts"
 _FILES = "_chart_files"     # attribute on a CoordinatorReview: {chart_id: {"png": bytes, "json": bytes}}
@@ -75,8 +76,8 @@ def persist(review: Any, root: Optional[Union[Path, str]] = None) -> list[Path]:
 
 
 def _known(chart_id: str) -> str:
-    if chart_id not in SPECS:
-        raise UnknownChart(f"no chart {chart_id!r}; known charts: {', '.join(sorted(SPECS))}")
+    if chart_id not in SPECS and chart_id not in STORE_SPECS:
+        raise UnknownChart(f"no chart {chart_id!r}; known charts: {', '.join(sorted({*SPECS, *STORE_SPECS}))}")
     return chart_id
 
 

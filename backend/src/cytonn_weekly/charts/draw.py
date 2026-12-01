@@ -122,6 +122,16 @@ def _place_average_label(fig, ax, label, xs: list[date], ys: list[float], level:
     label.set_va("bottom" if side == "above" else "top")
 
 
+def title_block(fig: Figure, canvas: FigureCanvasAgg, title: str, font: str) -> None:
+    """"Cytonn Report: <name>" centred at the top, bold, with a drawn underline (shared by every chart the tool draws)."""
+    heading = fig.text(0.5, 0.975, title, ha="center", va="top", fontfamily=font, fontsize=theme.CHART_TITLE_PT,
+                       fontweight="bold", color=theme.CHART_TEXT)
+    box = heading.get_window_extent(canvas.get_renderer())    # matplotlib has no underlined text: a line under it
+    y = (box.y0 - 1.5) / fig.bbox.height
+    fig.add_artist(Line2D([box.x0 / fig.bbox.width, box.x1 / fig.bbox.width], [y, y], transform=fig.transFigure,
+                          color=theme.CHART_TEXT, linewidth=0.8, gid="title-underline"))
+
+
 def render_png(series: ChartSeries) -> bytes:
     """The chart as PNG bytes.  Only a drawn series (``series.drawn``) is rendered."""
     out = io.BytesIO()
@@ -145,12 +155,7 @@ def figure(series: ChartSeries) -> Figure:
     fig = Figure(figsize=(WIDTH_IN, HEIGHT_IN), dpi=DPI)
     canvas = FigureCanvasAgg(fig)
     fig.subplots_adjust(left=0.09, right=0.91, top=0.88, bottom=0.2)
-    heading = fig.text(0.5, 0.975, chart_title(series), ha="center", va="top", fontfamily=font, fontsize=theme.CHART_TITLE_PT,
-                       fontweight="bold", color=theme.CHART_TEXT)
-    box = heading.get_window_extent(canvas.get_renderer())    # matplotlib has no underlined text: a line under it
-    y = (box.y0 - 1.5) / fig.bbox.height
-    fig.add_artist(Line2D([box.x0 / fig.bbox.width, box.x1 / fig.bbox.width], [y, y], transform=fig.transFigure,
-                          color=theme.CHART_TEXT, linewidth=0.8, gid="title-underline"))
+    title_block(fig, canvas, chart_title(series), font)
 
     ax = fig.add_subplot()
     ax.set_ylim(0, top)

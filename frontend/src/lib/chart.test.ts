@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartFacts, chartState, pictureProblem, plottedPoints, provenanceLine, teamChartAction } from "./chart";
+import { chartFacts, chartState, pictureProblem, plottedLines, plottedPoints, provenanceLine, teamChartAction } from "./chart";
 import type { ChartBlock, ChartSeriesFile } from "./types";
 
 const drawn: ChartBlock = {
@@ -102,5 +102,58 @@ describe("picture problems", () => {
     expect(pictureProblem(409, "The picture is")).toMatch(/^The picture is not shown: the stored file was changed after the draft/);
     expect(pictureProblem(404, "The plotted points are")).toMatch(/^The plotted points are not available: the stored file is missing/);
     expect(pictureProblem(null, "The picture is")).toContain("API could not be reached");
+  });
+});
+
+describe("a chart drawn from the history store", () => {
+  const store: ChartBlock = {
+    ...drawn,
+    id: "chart_tbill_yields",
+    chart_id: "tbill_yields",
+    title: "T-bill yields chart",
+    unit: "pct",
+    origin: "store",
+    source: { origin: "store", name: "CBK T-bill results (history store)", provenance: "from CBK's T-bill results kept in the history store, not verified", line: "x" },
+    points: 315,
+    window: { years: 2, first: "2024-11-04", last: "2026-11-30", points: 105 },
+    newest_date: "2026-11-30",
+    last_value: null,
+    average: null,
+    stated: null,
+    lines: [
+      { subject: "91-day", points: 105, first: "2024-11-04", last: "2026-11-30", latest: { display: "7.80%", value: "7.8", source: "u" } },
+      { subject: "364-day", points: 105, first: "2024-11-04", last: "2026-11-30", latest: { display: "9.60%", value: "9.6", source: "u" } },
+    ],
+  };
+
+  it("lists the window, the newest date and each line's latest value, with no average", () => {
+    const facts = chartFacts(store);
+    expect(facts.map((f) => f.label)).toEqual(["Points a line", "Window", "Newest point", "Latest, 91-day", "Latest, 364-day"]);
+    expect(facts[3].value).toContain("7.80%");
+    expect(chartFacts({ ...store, status: "not_drawn" })).toEqual([]);
+  });
+
+  it("says where the history comes from by the store's own name", () => {
+    expect(provenanceLine(store)).toBe("From CBK's T-bill results kept in the history store, not verified (CBK T-bill results (history store)).");
+  });
+
+  it("tabulates each line's points by date, newest first, from the window's first day", () => {
+    const file: ChartSeriesFile = {
+      chart_id: "tbill_yields",
+      week_ending: "2026-11-27",
+      unit: "pct",
+      origin: "store",
+      lines: [
+        { subject: "91-day", points: [["2024-10-28", "7", "u", "7.00%"], ["2024-11-04", "7.1", "u", "7.10%"], ["2024-11-11", "7.2", "u", "7.20%"]] },
+        { subject: "364-day", points: [["2024-11-04", "9", "u", "9.00%"]] },
+      ],
+    };
+    expect(plottedLines(file, "2024-11-04")).toEqual({
+      subjects: ["91-day", "364-day"],
+      rows: [
+        { date: "2024-11-11", values: ["7.20%", ""] },
+        { date: "2024-11-04", values: ["7.10%", "9.00%"] },
+      ],
+    });
   });
 });

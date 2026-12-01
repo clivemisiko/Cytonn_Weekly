@@ -55,8 +55,8 @@ INCEPTION_PRICE = Decimal("20.0")
 PRICE_DECIMALS = 1
 COLUMNS = [
     {"key": "name", "label": "REIT", "fmt": TEXT},
-    {"key": "price", "label": "Unit price (KES)", "fmt": PRICE, "decimals": PRICE_DECIMALS},
-    {"key": "inception_gain_pct", "label": "Gain from KES 20.0 inception price", "fmt": PCT, "decimals": 1},
+    {"key": "price", "label": "Unit price (Kshs)", "fmt": PRICE, "decimals": PRICE_DECIMALS},
+    {"key": "inception_gain_pct", "label": "Gain from Kshs 20.0 inception price", "fmt": PCT, "decimals": 1},
 ]
 
 Getter = Callable[[str], bytes]
@@ -73,18 +73,25 @@ def inception_gain_pct(price: Optional[float]) -> Optional[float]:
     return float((Decimal(repr(price)) - INCEPTION_PRICE) / INCEPTION_PRICE * 100)
 
 
+def _norm_reit_name(s: str) -> str:
+    """Collapse hyphens and whitespace so 'ILAM FAHARI-I REIT' matches 'ILAM FAHARI I-REIT' etc."""
+    return " ".join(s.replace("-", " ").split()).upper()
+
+
 def parse_tables(tables: list[list[list[Optional[str]]]]) -> dict[str, dict[str, Optional[float]]]:
     """{PDF security name: {"price", "market_cap"}} for every REIT row in pdfplumber's tables."""
-    wanted = {pdf_name for _, _, pdf_name in REITS}
+    # Map normalised name -> canonical PDF name so small hyphen/spacing variations in the PDF still match.
+    wanted = {_norm_reit_name(pdf_name): pdf_name for _, _, pdf_name in REITS}
     found: dict[str, dict[str, Optional[float]]] = {}
     for table in tables:
         for row in table:
             if not row or not row[0]:
                 continue
-            name = " ".join(str(row[0]).split()).upper()
-            if name in wanted and len(row) >= 9:
+            name = _norm_reit_name(str(row[0]))
+            canonical = wanted.get(name)
+            if canonical is not None and len(row) >= 9:
                 # Security | Segment | High | Low | Closing unit price | Volume | Turnover | Issued units | Market cap
-                found[name] = {"price": clean_pdf_number(row[4]), "market_cap": clean_pdf_number(row[8])}
+                found[canonical] = {"price": clean_pdf_number(row[4]), "market_cap": clean_pdf_number(row[8])}
     return found
 
 

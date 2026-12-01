@@ -158,6 +158,6 @@ def test_the_older_sections_are_drafted_for_the_named_week_too(tmp_path, monkeyp
         assert client.post(f"/api/sections/{slug}/draft", json={**body, "period": "2026-10-02"}).status_code == 200
         got = seen.pop(slug)
         assert got["today"] == date(2026, 10, 2)
-        assert set(got) <= {"today", "db_path", "sections"}
+        assert set(got) <= {"today", "db_path", "sections", "previous_issue"}   # the Digital Payments outlook compares with the previous issue
         assert client.post(f"/api/sections/{slug}/draft", json=body).status_code == 200   # no week named: as before
         assert set(seen.pop(slug)) <= {"db_path", "sections"}

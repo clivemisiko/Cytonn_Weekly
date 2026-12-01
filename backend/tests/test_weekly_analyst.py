@@ -86,7 +86,8 @@ def test_the_form_lists_only_what_the_analysts_alone_hold_with_units_ranges_and_
     assert status["form"] == FORM and status["workbooks"] == {"fixed_income": False, "equities": False}
     assert [(g["section"], g["title"]) for g in status["groups"]] == [
         ("fixed_income", "Money market"), ("fixed_income", "Liquidity"), ("fixed_income", "Kenya Eurobonds"),
-        ("fixed_income", "Kenya Shilling"), ("fixed_income", "Government borrowing"), ("equities", "Market performance"),
+        ("fixed_income", "Kenya Shilling"), ("fixed_income", "Inflation drivers"),
+        ("fixed_income", "Government borrowing"), ("equities", "Market performance"),
         ("equities", "Valuation"), ("equities", "Universe of Coverage")]
     keys = {i["key"] for g in status["groups"] for i in g["items"]}
     assert keys == set(analyst.FIELDS) | set(analyst.TABLES)
@@ -333,8 +334,8 @@ def test_every_typed_value_is_an_analyst_input_never_clean(typed_week):
     assert len(table) == len(wh.FUNDS) and {i.status for i in table} == {"not_auto_verified"}
     assert table[0].detail == ("Not auto-verified: analyst input typed on the weekly form (money market fund table; source: "
                                "Daily Nation e-paper). The tool does not read the e-paper, so check the row against the paper. "
-                               'The source label was not typed, so the default "Daily Nation" is used; correct it on the form '
-                               "if the table came from Business Daily or a fund's website.")
+                               'The source label was not typed, so the default "Business Daily" is used; correct it on the form '
+                               "if the table came from the Daily Nation or a fund's website.")
     top5 = items(review, "Money Market Performance: Average yield of the Top 5")[0]
     assert top5.status == "not_auto_verified" and "(10.72%)" in top5.ref                     # worked out, never typed
     assert "analyst input typed on the weekly form (money market fund table, Alpha Money Market Fund" in top5.detail
@@ -880,8 +881,8 @@ def source_label(root, week=WEEK):
 
 def test_the_fund_table_source_label_defaults_to_daily_nation_and_waits_for_nothing(tmp_path):
     field = item("mmf_source", tmp_path)
-    assert source_label(tmp_path) == "Daily Nation"
-    assert (field["kind"], field["value"], field["default"], field["needs_confirmation"]) == ("text", None, "Daily Nation", False)
+    assert source_label(tmp_path) == "Business Daily"
+    assert (field["kind"], field["value"], field["default"], field["needs_confirmation"]) == ("text", None, "Business Daily", False)
     assert "e-paper issue of that Friday" in field["help"] and "its own rate" in field["help"]
 
 
@@ -890,12 +891,12 @@ def test_an_older_form_without_the_label_still_loads(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"fields": {"placements": "9.5"}, "tables": {}}), encoding="utf-8")
     assert analyst.read_form(WEEK, tmp_path)["fields"] == {"placements": "9.5"}
-    assert source_label(tmp_path) == "Daily Nation" and item("placements", tmp_path)["value"] == "9.5"
+    assert source_label(tmp_path) == "Business Daily" and item("placements", tmp_path)["value"] == "9.5"
 
 
 def test_a_typed_label_is_printed_on_the_fund_tables_source_line(typed_week):
     default = blocks(fi.build(typed_week))["mmf_table"]["source"]
-    assert default["name"] == "Daily Nation"
+    assert default["name"] == "Business Daily"
     save(typed_week, {"mmf_source": "  Invented Paper "})
     assert blocks(fi.build(typed_week))["mmf_table"]["source"] == {**default, "name": "Invented Paper"}
 
@@ -906,7 +907,7 @@ def test_the_label_is_trimmed_and_kept_as_typed_and_blank_falls_back_to_the_defa
     save(tmp_path, {"mmf_source": "x" * 60})
     assert source_label(tmp_path) == "x" * 60
     save(tmp_path, {"mmf_source": "   "})
-    assert "mmf_source" not in analyst.read_form(WEEK, tmp_path)["fields"] and source_label(tmp_path) == "Daily Nation"
+    assert "mmf_source" not in analyst.read_form(WEEK, tmp_path)["fields"] and source_label(tmp_path) == "Business Daily"
 
 
 @pytest.mark.parametrize("value", ["x" * 61, "Invented\nPaper", "Invented\r\nPaper", "Invented Paper\n"])
@@ -930,7 +931,7 @@ def test_an_empty_label_is_a_default_in_use_never_a_missing_input(tmp_path):
     got = readiness.classify("fixed_income", inputs.status(WEEK, tmp_path), analyst.status(WEEK, tmp_path, "fixed_income"))
     assert "mmf_source" not in [e["key"] for e in got["groups"]["needs_analyst"]]
     assert "mmf_source" in [e["key"] for e in got["groups"]["optional"]]   # the prepare page lists it under defaults in use
-    assert item("mmf_source", tmp_path)["help"].startswith("Optional: Daily Nation is used when this is empty")
+    assert item("mmf_source", tmp_path)["help"].startswith("Optional: Business Daily is used when this is empty")
 
 
 def test_the_default_label_is_never_stored_as_typed_carried_or_in_the_history_store(tmp_path):
@@ -939,7 +940,7 @@ def test_the_default_label_is_never_stored_as_typed_carried_or_in_the_history_st
     path = tmp_path / "history.db"
     analyst.save_form(WEEK, {"fields": {"placements": "9.5"}, "tables": {}, "confirm": []}, tmp_path, path)
     done = analyst.carry_forward(NEXT, tmp_path)
-    assert source_label(tmp_path, NEXT) == "Daily Nation"
+    assert source_label(tmp_path, NEXT) == "Business Daily"
     for week in (WEEK, NEXT):
         form = analyst.read_form(week, tmp_path)
         assert "mmf_source" not in form["fields"] and "mmf_source" not in form["carried"]
@@ -950,13 +951,13 @@ def test_the_default_label_is_never_stored_as_typed_carried_or_in_the_history_st
     finally:
         conn.close()
     assert rows   # the typed placements rate is there
-    assert not any(dict(r)["value"] == "Daily Nation" or "mmf_source" in str(v) for r in rows for v in dict(r).values())
+    assert not any(dict(r)["value"] == "Business Daily" or "mmf_source" in str(v) for r in rows for v in dict(r).values())
 
 
 def test_the_review_says_when_the_source_label_defaulted_and_not_when_it_was_typed(typed_week):
     note = blocks(fi.build(typed_week))["mmf_table"]["origin_note"]
-    assert 'The source label was not typed, so the default "Daily Nation" is used' in note
-    assert "Business Daily or a fund's website" in note
+    assert 'The source label was not typed, so the default "Business Daily" is used' in note
+    assert "the Daily Nation or a fund's website" in note
     save(typed_week, {"mmf_source": "Invented Paper"})
     assert "not typed" not in blocks(fi.build(typed_week))["mmf_table"]["origin_note"]
 
@@ -976,3 +977,12 @@ def test_the_liquidity_driver_is_one_line_of_at_most_200_characters_and_is_not_c
     assert "at most 200 characters" in refused(tmp_path, {"liquidity_driver": "x" * 201})
     assert "one line" in refused(tmp_path, {"liquidity_driver": "one\ntwo"})
     assert "liquidity_driver" not in analyst.SLOW_FIELDS + analyst.WEEKLY_FIELDS
+
+
+def test_the_inflation_drivers_are_optional_typed_and_never_carried_forward(tmp_path):
+    typed = {"fuel_cycle_start": "2026-09-15", "fuel_diesel": "227.76", "fuel_diesel_prev": "227.76", "electricity_charge": "4.5567"}
+    save(tmp_path, typed)
+    assert analyst.read_form(WEEK, tmp_path)["fields"] == typed
+    assert not set(analyst.DRIVER_KEYS) & set(analyst.SLOW_FIELDS + analyst.WEEKLY_FIELDS)
+    assert all(not analyst.FIELDS[k].required for k in analyst.DRIVER_KEYS)
+    assert "45 days" in refused(tmp_path, {"fuel_cycle_start": "2026-01-15"})
