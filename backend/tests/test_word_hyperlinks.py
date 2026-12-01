@@ -107,7 +107,7 @@ def test_the_executive_summary_links_a_bare_address():
 ONE, TWO = "https://a.example/one", "https://b.example/two"
 
 
-def test_a_real_estate_export_with_two_sources_has_four_links_and_two_targets():
+def test_a_real_estate_export_with_two_sources_has_two_links_and_two_targets():
     review = sh.real_estate_review()
     review.report_type, review.period = "weekly", PERIOD
     narratives = [b for b in review.section["blocks"] if b["kind"] == "narrative"]
@@ -119,15 +119,13 @@ def test_a_real_estate_export_with_two_sources_has_four_links_and_two_targets():
     export.build_weekly_document([(BY_SLUG["real_estate"], review)], PERIOD).save(buf)
     doc = Document(io.BytesIO(buf.getvalue()))
     paras = doc.paragraphs
-    assert sum(len(p._p.findall(qn("w:hyperlink"))) for p in paras) == 4       # two in the text, two in Sources
+    assert sum(len(p._p.findall(qn("w:hyperlink"))) for p in paras) == 2       # two in the text; no numbered Sources block (Ryan, 2026-11-26)
     assert {h.address for p in paras for h in p.hyperlinks} == {ONE, TWO}
     targets = [r.target_ref for r in doc.part.rels.values() if r.reltype == RT.HYPERLINK]
     assert sorted(targets) == [ONE, TWO]
     text = [p.text for p in paras]
     assert "The county recovered public land valued at Sh40 million. Streamlinefeed reported more." in text
-    sources = next(p for p in paras if p.text.startswith("Sources:"))
-    assert f"[1] recovered public land: {ONE}" in sources.text and f"[2] Streamlinefeed: {TWO}" in sources.text
-    assert [h.text for h in sources.hyperlinks] == [ONE, TWO]
+    assert not any(p.text.startswith("Sources:") for p in paras)
 
 
 # --- the file name ------------------------------------------------------------------------------------------

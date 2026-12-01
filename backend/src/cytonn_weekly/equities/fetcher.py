@@ -98,7 +98,7 @@ INDEX_COLUMNS = [
 MOVER_COLUMNS = [
     {"key": "ticker", "label": "Ticker", "fmt": TEXT},
     {"key": "company", "label": "Company", "fmt": TEXT},
-    {"key": "price", "label": "Price (KES)", "fmt": PRICE, "decimals": 1},
+    {"key": "price", "label": "Price (Kshs)", "fmt": PRICE, "decimals": 1},
     {"key": "wow_pct", "label": "w/w %", "fmt": PCT, "decimals": 1},
 ]
 

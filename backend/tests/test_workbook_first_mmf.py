@@ -104,7 +104,7 @@ def test_the_workbooks_table_wins_over_a_pasted_one_which_becomes_its_second_rea
     review = fi.build(books)
     table = blocks(review)["mmf_table"]
     assert len(table["rows"]) == len(wh.FUNDS)                                   # the workbook's seven, not the six typed
-    assert table["source"]["name"] == "Daily Nation"                             # the printed source line is unchanged
+    assert table["source"]["name"] == "Business Daily"                             # the printed source line is unchanged
     assert table["source"]["via"] == "rows from the fixed income workbook ('Money Market Performance'!S12:U18)"
     second = table["second_sources"]
     assert [s["row"] for s in second] == ["Alpha Money Market Fund"] and second[0]["value"] == pytest.approx(10.85)

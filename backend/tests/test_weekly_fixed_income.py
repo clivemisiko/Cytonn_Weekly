@@ -71,9 +71,14 @@ def no_releases(start, end, folder):
     raise LookupError("CBK's results are not fetched in this test")
 
 
+NO_PROSPECTUSES = {"listing_url": "https://www.centralbank.go.ke/bills-bonds/treasury-bonds/", "prospectuses": [], "unread": []}
+
+
 def fetchers(**over):
     base = dict(usd_rates=lambda: RATES, bulletin=lambda day: (_ for _ in ()).throw(LookupError("no bulletin")),
-                tbonds=lambda start, end: TBONDS, previous_issue=lambda day, ref: ISSUE, releases=no_releases)
+                tbonds=lambda start, end: TBONDS, previous_issue=lambda day, ref: ISSUE, releases=no_releases,
+                cpi=lambda month: (_ for _ in ()).throw(LookupError("KNBS's CPI is not fetched in this test")),
+                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None)
     return fiw.Fetchers(**{**base, **over})
 
 
@@ -474,9 +479,11 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
                                            draft=wh.no_draft, on_event=log)
     kinds = Counter(e.kind for e in log.events)
     sources = [e.label for e in log.events if e.kind == "source_finished"]
-    assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com"]
+    assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
+                       "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)"]
     # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range is skipped
-    assert [e.label for e in log.events if e.kind == "source_failed"] == ["CBK Treasury bill and bond auction results"]
+    assert [e.label for e in log.events if e.kind == "source_failed"] == ["KNBS CPI release, September 2026",
+                                                                          "CBK Treasury bill and bond auction results"]
     assert kinds["part_skipped"] == 1
     counted = Counter()
     for e in log.events:
@@ -496,7 +503,9 @@ def test_with_no_inputs_and_no_sources_every_part_is_a_named_unavailable_block(t
     def down(*args):
         raise ConnectionError("no route to host")
 
-    review = build(tmp_path, fetchers=fiw.Fetchers(usd_rates=down, bulletin=down, tbonds=down, previous_issue=down, releases=down))
+    review = build(tmp_path, fetchers=fiw.Fetchers(usd_rates=down, bulletin=down, tbonds=down, previous_issue=down, releases=down,
+                                                   cpi=down, prospectuses=lambda start, end: NO_PROSPECTUSES,
+                                                   brent=lambda friday: None))
     by = blocks(review)
     assert {b["kind"] for b in by.values()} == {"unavailable"}
     assert list(by) == ["tbills", "tbonds", "bidding_range", "money_market", "liquidity", "eurobonds", "shilling",
@@ -512,7 +521,7 @@ def test_with_no_inputs_and_no_sources_every_part_is_a_named_unavailable_block(t
     assert by["tbonds"]["reason"] == "CBK T-bond results: ConnectionError: no route to host"
     assert "there is no text to carry forward" in by["outlook"]["reason"]
     assert len(review.review_items) == len(by) and {i.status for i in review.review_items} == {"flagged"}
-    assert sum("ConnectionError" in w for w in review.section["warnings"]) == 5 and review.section["summary"] == ""
+    assert sum("ConnectionError" in w for w in review.section["warnings"]) == 6 and review.section["summary"] == ""
 
 
 def test_the_bulletin_is_fetched_and_kept_when_it_was_not_uploaded(tmp_path):
@@ -708,7 +717,7 @@ def test_the_real_workbook_reproduces_the_published_week(tmp_path):
     # of five named funds.  The difference is expected and is not tuned away.
     assert money["top5"] == "10.77%"
     assert len(by["mmf_table"]["rows"]) == 34 and by["mmf_table"]["title"].endswith("as published on 2nd October 2026")
-    assert by["mmf_table"]["source"]["name"] == "Daily Nation"
+    assert by["mmf_table"]["source"]["name"] == "Business Daily"
     liquidity = figures(by["liquidity"])
     assert (liquidity["rate_bps"], liquidity["volume_change"]) == ("0.04 bps", "34.4%")
     assert "liquidity in the money markets eased, with the average interbank rate decreasing by 0.04 bps to 8.8%" in by["liquidity"]["body_md"]
@@ -995,3 +1004,314 @@ def test_tbonds_blocks_says_when_a_tap_sale_a_switch_or_a_file_is_left_out():
     assert any("tap sale result with value date 2026-10-05 is not printed here" in p for p in problems)
     assert any("switch result with value date 2026-10-05 is not printed here" in p for p in problems)
     assert "T-Bonds Primary Market: the CBK result file odd name.pdf was left out because its name has no value date." in problems
+
+
+# ---------------------------------------------------------------------------
+# Inflation: one sentence of the closing outlook, from KNBS's own release
+# ---------------------------------------------------------------------------
+
+def _cpi(month, yy):
+    return {"source_url": f"https://knbs.example/{month:%Y-%m}.pdf", "month": month.isoformat(), "divisions": [], "drivers": [],
+            "total": {"name": "Total", "weight": 100.0, "mm_pct": 0.1, "yy_pct": yy}}
+
+
+def _cpi_fetcher(by_month):
+    def get(month):
+        if month.strftime("%Y-%m") not in by_month:
+            raise LookupError(f"no release for {month:%B %Y}")
+        return _cpi(month, by_month[month.strftime("%Y-%m")])
+    return get
+
+
+def test_the_inflation_sentence_names_the_direction_the_months_and_where_the_rate_sits_against_the_band():
+    sept, aug = date(2026, 9, 1), date(2026, 8, 1)
+    up = fiw.inflation_block(_cpi(sept, 7.3), _cpi(aug, 7.1))
+    assert up["body_md"] == "Inflation rose to 7.3% in September 2026 from 7.1% in August 2026, within the CBK's target range of 2.5%-7.5%."
+    assert figures(up) == {"inflation": "7.3%", "inflation_before": "7.1%", "target_low": "2.5%", "target_high": "7.5%"}
+    assert fiw.inflation_block(_cpi(sept, 6.4), _cpi(aug, 6.6))["body_md"].startswith(
+        "Inflation eased to 6.4% in September 2026 from 6.6% in August 2026, within")
+    assert fiw.inflation_block(_cpi(sept, 6.5), _cpi(aug, 6.5))["body_md"].startswith(
+        "Inflation was unchanged at 6.5% in September 2026, the same as in August 2026, within")
+    assert ", above the CBK's target range of 2.5%-7.5%." in fiw.inflation_block(_cpi(sept, 7.8), _cpi(aug, 7.3))["body_md"]
+    assert ", below the CBK's target range of 2.5%-7.5%." in fiw.inflation_block(_cpi(sept, 2.1), _cpi(aug, 2.4))["body_md"]
+
+
+def test_the_latest_cpi_month_is_the_month_before_the_week_ends_in():
+    assert fiw.cpi_months(WEEK) == (date(2026, 9, 1), date(2026, 8, 1))
+    assert fiw.cpi_months(Week(date(2027, 1, 8))) == (date(2026, 12, 1), date(2026, 11, 1))   # across the year end
+
+
+def test_the_carried_outlook_loses_its_inflation_clause_only_when_a_fresh_one_is_worked_out():
+    para = ("Rates in the fixed income market have declined MTD. The decline comes despite the CBK's decision to pause at 8.75%, "
+            "with inflation remaining elevated at 7.3% but within the CBK's target range of 2.5%-7.5%. The government is 235.8% "
+            "ahead of its prorated net domestic borrowing target of Kshs 224.8 bn. We expect investors to prefer short papers.")
+    assert "with inflation remaining elevated at 7.3%" in fiw.outlook_text([para])
+    assert fiw.outlook_text([para], drop_inflation=True) == (
+        "Rates in the fixed income market have declined MTD. The decline comes despite the CBK's decision to pause at 8.75%. "
+        "We expect investors to prefer short papers.")
+
+
+def test_the_closing_outlook_gets_a_fresh_inflation_sentence_that_continues_the_carried_paragraph(root):
+    by = blocks(build(root, fetchers=fetchers(cpi=_cpi_fetcher({"2026-09": 6.5, "2026-08": 6.6}))))
+    assert by["inflation"]["body_md"] == (
+        "Inflation eased to 6.5% in September 2026 from 6.6% in August 2026, within the CBK's target range of 2.5%-7.5%.")
+    assert by["inflation"]["continues"] == "outlook"
+    assert "Inflation stood at 6.6%" not in by["outlook"]["body_md"]   # last week's sentence is replaced, not repeated
+    order = list(by)
+    assert order.index("inflation") == order.index("outlook") + 1
+    if by["borrowing"]["kind"] == "computed":
+        assert by["borrowing"]["continues"] == "inflation"
+
+
+def test_a_cpi_release_that_cannot_be_read_leaves_the_carried_inflation_sentence_alone(root):
+    review = build(root, fetchers=fetchers(cpi=_cpi_fetcher({"2026-09": 6.5})))   # August's release is missing
+    by = blocks(review)
+    assert "inflation" not in by
+    assert "Inflation stood at 6.6%" in by["outlook"]["body_md"]
+
+
+def test_the_word_export_prints_the_carried_paragraph_then_the_inflation_sentence_then_the_borrowing_sentence(root):
+    import io
+
+    from docx import Document
+
+    from cytonn_weekly.report_sections import BY_SLUG
+    from cytonn_weekly.weekly import export
+
+    review = build(root, fetchers=fetchers(cpi=_cpi_fetcher({"2026-09": 6.5, "2026-08": 6.6})))
+    review.report_type, review.period, review.run_id = "weekly", "Week ending 2026-10-02", 1
+    buf = io.BytesIO()
+    export.build_weekly_document([(BY_SLUG["fixed_income"], review)], "Week ending 2026-10-02", summary=False).save(buf)
+    text = [p.text for p in Document(io.BytesIO(buf.getvalue())).paragraphs]
+    inflation = "Inflation eased to 6.5% in September 2026 from 6.6% in August 2026, within the CBK's target range of 2.5%-7.5%."
+    paragraph = next(t for t in text if t.startswith("Rates in the fixed income market have declined MTD"))
+    assert inflation in paragraph                                  # in the outlook's paragraph, not a paragraph of its own
+    assert paragraph.index(inflation) > paragraph.index("We expect investors")   # after the carried text
+    assert "Inflation" not in text                                 # and no heading of its own
+    if blocks(review)["borrowing"]["kind"] == "computed":
+        assert paragraph.index("net domestic borrowing target") > paragraph.index(inflation)
+
+
+# ---------------------------------------------------------------------------
+# T-bond prospectus: the terms CBK prints before an offer closes
+# ---------------------------------------------------------------------------
+
+from pathlib import Path   # noqa: E402
+
+from cytonn_weekly.fixed_income import tbond_prospectus as tbp   # noqa: E402
+
+PROSPECTUS_PDF = (Path(__file__).parent / "fixtures" / "sources" / "cbk_tbond_prospectus_2026-12-14_fxd1-2020-015.pdf").read_bytes()
+PROSPECTUS_TEXT = (
+    "The re-opening of FXD1/2020/015 offered 26 Nov to 9 Dec 2026 prints: a 15-year tenor with 8.2 years to maturity, a coupon "
+    "of 12.756, 10% withholding tax and Kshs 30 billion.")
+
+
+def test_a_one_bond_prospectus_is_read_from_the_real_cbk_file():
+    terms = tbp.parse_prospectus(tbp._pdf_text(PROSPECTUS_PDF))
+    assert (terms["issue"], terms["kind"], terms["tenor_years"], terms["years_to_maturity"]) == ("FXD1/2020/015", "reopening", 15, 8.2)
+    assert (terms["coupon_pct"], terms["withholding_tax_pct"], terms["amount_bn"]) == (12.756, 10.0, 30.0)
+    assert (terms["sale_start"], terms["sale_end"]) == (date(2026, 11, 26), date(2026, 12, 9))
+    assert (terms["auction_date"], terms["settlement_date"], terms["maturity_date"]) == (
+        date(2026, 12, 9), date(2026, 12, 14), date(2035, 2, 5))
+
+
+def test_a_file_that_is_not_a_one_bond_prospectus_is_refused_not_guessed():
+    text = tbp._pdf_text(PROSPECTUS_PDF)
+    with pytest.raises(ValueError, match="lists 2 bonds"):
+        tbp.parse_prospectus(text.replace("FXD1/2020/015", "FXD1/2020/015 and FXD1/2023/005", 1))
+    with pytest.raises(ValueError, match="does not open as a prospectus"):
+        tbp.parse_prospectus("TREASURY BOND AUCTION RESULTS\nISSUE NUMBER (S) FXD1/2020/015")
+    with pytest.raises(ValueError, match="a term could not be read: coupon_pct"):
+        tbp.parse_prospectus(text.replace("COUPON RATES 12.7560\n", ""))
+
+
+def _prospectus_getter(files):
+    """CBK's treasury bonds page linking each file, and each file's bytes."""
+    names = list(files)
+    html = "".join(f'<a href="/uploads/treasury_bonds_prospectuses/{n}">{n}</a>' for n in names)
+    urls = {url: files[n] for url, n in zip(tbp.latest_pdf_links(html, tbp.PROSPECTUS_FOLDER), names)}
+
+    def get(url):
+        return html.encode() if url == tbp.TBOND_LISTING else urls[url]
+    return get
+
+
+def test_the_weeks_prospectus_is_the_one_whose_period_of_sale_opens_in_the_week():
+    get = _prospectus_getter({"111_DECEMBER_2026_FXD1-2020-015_DATED__14-Dec-2026.pdf": PROSPECTUS_PDF,
+                              "222_NOT_A_PROSPECTUS.pdf": b"%PDF-1.4 not really"})
+    this = tbp.fetch_prospectuses(date(2026, 11, 23), date(2026, 11, 27), get)
+    assert [p["issue"] for p in this["prospectuses"]] == ["FXD1/2020/015"]
+    assert [u["rank"] for u in this["unread"]] == [1] and this["unread"][0]["file"] == "222_NOT_A_PROSPECTUS.pdf"
+    assert tbp.fetch_prospectuses(date(2026, 11, 30), date(2026, 12, 4), get)["prospectuses"] == []   # it opened the week before
+
+
+def test_the_prospectus_paragraph_gives_only_the_terms_cbk_prints():
+    terms = {**tbp.parse_prospectus(tbp._pdf_text(PROSPECTUS_PDF)), "url": "https://cbk.example/p.pdf"}
+    fetched = {**NO_PROSPECTUSES, "prospectuses": [terms]}
+    block = fiw.prospectus_blocks(fetched, [])[0]
+    assert block["id"] == "tbond_prospectus" and block["body_md"] == (
+        "During the week, the Central Bank of Kenya released a prospectus for the re-opening of FXD1/2020/015, a 15-year fixed "
+        "coupon treasury bond with 8.2 years to maturity. The bond carries a coupon rate of 12.8% and Kshs 30.0 bn is on offer. "
+        "The offer runs from 26th November 2026 to 9th December 2026, with the auction on 9th December 2026 and settlement on "
+        "14th December 2026. The bond attracts a withholding tax of 10.0%.")
+    assert figures(block) == {"years_to_maturity": "8.2", "coupon": "12.8%", "amount_bn": "30.0", "tenor_years": "15",
+                              "withholding_tax": "10.0%"}
+
+
+def test_the_draft_has_a_prospectus_part_only_when_cbk_published_one_and_says_when_a_new_file_is_unreadable(root):
+    terms = {**tbp.parse_prospectus(tbp._pdf_text(PROSPECTUS_PDF)), "url": "https://cbk.example/p.pdf"}
+    by = blocks(build(root, fetchers=fetchers(prospectuses=lambda start, end: {**NO_PROSPECTUSES, "prospectuses": [terms]})))
+    order = list(by)
+    assert "tbond_prospectus" in by and order.index("tbond_prospectus") < order.index("bidding_range")
+    assert "tbond_prospectus" not in blocks(build(root))
+    unread = {**NO_PROSPECTUSES, "unread": [{"file": "new.pdf", "why": "ValueError: it lists 2 bonds", "rank": 0},
+                                            {"file": "old.pdf", "why": "ValueError: x", "rank": 4}]}
+    warnings = build(root, fetchers=fetchers(prospectuses=lambda start, end: unread)).section["warnings"]
+    assert any("new.pdf" in w and "lists 2 bonds" in w for w in warnings) and not any("old.pdf" in w for w in warnings)
+
+
+def test_the_two_bond_reopening_results_of_23_november_2026_are_read_whole():
+    path = Path(__file__).parent / "fixtures" / "sources" / "cbk_tbond_2026-11-23_reopening_fxd1-2019-015_sdb1-2011-030.pdf"
+    tables, text = cbk_auctions._tables_and_text(path.read_bytes())
+    got = cbk_auctions.parse_tbond_results(tables, text)
+    assert got["total_offered_kes_bn"] == 50.0 and round(got["total_subscription_pct"], 1) == 171.1
+    assert [(r["issue"], r["years_to_maturity"], r["coupon_pct"], r["avg_rate_pct"]) for r in got["rows"]] == [
+        ("FXD1/2019/015", 7.2, 12.857, 12.6193), ("SDB1/2011/030", 14.2, 12.0, 13.5931)]
+    assert [round(r["accepted_kes_bn"], 2) for r in got["rows"]] == [38.66, 13.53]
+
+
+# ---------------------------------------------------------------------------
+# Inflation drivers: Brent crude (EPRA's pump prices and the electricity charge are to follow)
+# ---------------------------------------------------------------------------
+
+from cytonn_weekly.fixed_income import brent as brent_prices   # noqa: E402
+
+
+def _brent_history(rows):
+    return lambda start, end: [(d, c) for d, c in rows if start <= d < end]
+
+
+NOVEMBER_BRENT = [(date(2026, 10, 29), 114.0), (date(2026, 10, 30), 113.4), (date(2026, 11, 2), 111.0), (date(2026, 11, 26), 95.0),
+                  (date(2026, 11, 27), 96.2)]
+
+
+def test_brent_is_the_close_on_the_friday_and_the_last_close_of_the_month_before():
+    got = brent_prices.fetch_brent(date(2026, 11, 27), _brent_history(NOVEMBER_BRENT))
+    assert (got["close"], got["close_date"], got["base_close"], got["base_date"]) == (96.2, "2026-11-27", 113.4, "2026-10-30")
+    held = brent_prices.fetch_brent(date(2026, 11, 28), _brent_history(NOVEMBER_BRENT))   # a day with no bar: the last close before it
+    assert held["close_date"] == "2026-11-27"
+    for rows, why in ((NOVEMBER_BRENT[:2], "no BZ=F close from"), (NOVEMBER_BRENT[2:], "no month-end to compare with")):
+        with pytest.raises(LookupError, match=why):
+            brent_prices.fetch_brent(date(2026, 11, 27), _brent_history(rows))
+
+
+def test_the_brent_sentence_gives_the_close_the_month_to_date_move_and_both_dates():
+    block = fiw.inflation_drivers_block(brent_prices.fetch_brent(date(2026, 11, 27), _brent_history(NOVEMBER_BRENT)))
+    assert block["id"] == "inflation_drivers" and block["body_md"] == (
+        "Brent crude closed at USD 96.2 per barrel on 27th November 2026, down 15.2% month to date from USD 113.4 per barrel "
+        "on 30th October 2026.")
+    assert figures(block) == {"brent": "96.2", "brent_base": "113.4", "brent_change": "15.2%"}
+    rose = {**brent_prices.fetch_brent(date(2026, 11, 27), _brent_history(NOVEMBER_BRENT)), "close": 120.0}
+    assert "up 5.8% month to date from USD 113.4" in fiw.inflation_drivers_block(rose)["body_md"]
+    flat = {**rose, "close": 113.4}
+    assert fiw.inflation_drivers_block(flat)["body_md"].endswith("unchanged month to date from USD 113.4 per barrel on 30th October 2026.")
+    assert fiw.inflation_drivers_block(None) is None
+
+
+def test_the_draft_has_an_inflation_drivers_part_only_when_brent_could_be_read(root):
+    brent = brent_prices.fetch_brent(date(2026, 10, 2), _brent_history([(date(2026, 9, 30), 70.0), (date(2026, 10, 2), 72.0)]))
+    by = blocks(build(root, fetchers=fetchers(brent=lambda friday: brent)))
+    order = list(by)
+    assert by["inflation_drivers"]["kind"] == "computed" and order.index("inflation_drivers") > order.index("shilling")
+    assert "inflation_drivers" not in blocks(build(root))
+
+
+class _Form:
+    """The typed values of the Inflation drivers group, as a builder reads them (WeeklyInputs.analyst.field)."""
+
+    def __init__(self, **values):
+        self.values = values
+
+    def field(self, key):
+        from cytonn_weekly.weekly import analyst
+
+        value = self.values.get(key)
+        return None if value is None else analyst.Typed(value, key.replace("_", " "), "EPRA")
+
+
+NOVEMBER = Week(date(2026, 11, 27))
+CYCLE = {"fuel_cycle_start": date(2026, 11, 15), "fuel_super_petrol": 226.96, "fuel_diesel": 227.76, "fuel_kerosene": 219.87}
+
+
+def test_unchanged_pump_prices_are_one_sentence_with_the_cycle_dates():
+    form = _Form(**CYCLE, fuel_super_petrol_prev=226.96, fuel_diesel_prev=227.76, fuel_kerosene_prev=219.87)
+    block = fiw.inflation_drivers_block(None, form, NOVEMBER)
+    assert block["body_md"] == (
+        "EPRA left the maximum retail pump prices in Nairobi unchanged for the cycle from 15th November 2026 to 14th December 2026, "
+        "with super petrol at Kshs 226.96, diesel at Kshs 227.76 and kerosene at Kshs 219.87 per litre.")
+    assert figures(block)["fuel_diesel"] == "227.76"
+
+
+def test_a_pump_price_that_moved_says_by_how_much_and_from_what():
+    form = _Form(**CYCLE, fuel_super_petrol_prev=223.96, fuel_diesel_prev=227.76)
+    text = fiw.inflation_drivers_block(None, form, NOVEMBER)["body_md"]
+    assert text == ("EPRA's maximum retail pump prices in Nairobi for the cycle from 15th November 2026 to 14th December 2026 put "
+                    "super petrol at Kshs 226.96 (up 1.3% from Kshs 223.96), diesel at Kshs 227.76 and kerosene at Kshs 219.87 per litre.")
+
+
+def test_pump_prices_need_the_cycle_date_and_at_least_one_price():
+    assert fiw.inflation_drivers_block(None, _Form(fuel_diesel=227.76), NOVEMBER) is None
+    assert fiw.inflation_drivers_block(None, _Form(fuel_cycle_start=date(2026, 11, 15)), NOVEMBER) is None
+    only = fiw.inflation_drivers_block(None, _Form(fuel_cycle_start=date(2026, 12, 15), fuel_diesel=227.76), NOVEMBER)
+    assert only["body_md"].endswith("for the cycle from 15th December 2026 to 14th January 2027 put diesel at Kshs 227.76 per litre.")
+
+
+def test_the_electricity_charge_says_how_it_moved_when_last_month_is_typed():
+    block = fiw.inflation_drivers_block(None, _Form(electricity_charge=4.5567, electricity_charge_prev=4.1), NOVEMBER)
+    assert block["body_md"] == "The electricity pass-through charge for November 2026 rose 11.1% to Kshs 4.6 per kWh (from Kshs 4.1)."
+    alone = fiw.inflation_drivers_block(None, _Form(electricity_charge=4.5567), NOVEMBER)
+    assert alone["body_md"] == "The electricity pass-through charge for November 2026 stood at Kshs 4.6 per kWh."
+    flat = fiw.inflation_drivers_block(None, _Form(electricity_charge=4.1, electricity_charge_prev=4.1), NOVEMBER)
+    assert flat["body_md"] == "The electricity pass-through charge for November 2026 was unchanged at Kshs 4.1 per kWh."
+
+
+def test_brent_pump_prices_and_electricity_share_one_checked_block_in_that_order():
+    brent = brent_prices.fetch_brent(date(2026, 11, 27), _brent_history(NOVEMBER_BRENT))
+    block = fiw.inflation_drivers_block(brent, _Form(**CYCLE, electricity_charge=4.5567), NOVEMBER)
+    sentences = block["body_md"].split(". ")
+    assert sentences[0].startswith("Brent crude closed at") and "pump prices" in sentences[1] and "electricity" in sentences[2]
+    assert [s["name"] for s in block["sources"]][0].startswith("Yahoo Finance") and len(block["sources"]) == 3
+
+
+def test_the_draft_builds_the_drivers_from_the_form_even_when_brent_is_down(root):
+    from cytonn_weekly.weekly import analyst
+
+    analyst.save_form(wh.WEEK, {"fields": {"fuel_cycle_start": "2026-09-15", "fuel_super_petrol": "226.96",
+                                           "electricity_charge": "4.5567"}}, root)
+    by = blocks(build(root))
+    assert "super petrol at Kshs 226.96 per litre" in by["inflation_drivers"]["body_md"]
+    assert "electricity pass-through charge for October 2026 stood at Kshs 4.6 per kWh" in by["inflation_drivers"]["body_md"]
+
+
+_REAL_INFLATION_WEEK = fiw.inflation_week
+
+
+@pytest.fixture(autouse=True)
+def _every_week_is_an_inflation_week(monkeypatch):
+    """The tests are written on 2 October 2026, which is not the week before a monthly report."""
+    monkeypatch.setattr(fiw, "inflation_week", lambda week: True)
+
+
+def test_the_inflation_part_is_in_the_issue_the_week_before_the_monthly_report():
+    assert _REAL_INFLATION_WEEK(Week(date(2026, 11, 27))) is True     # the monthly is done in the week to 4 December
+    assert _REAL_INFLATION_WEEK(Week(date(2026, 11, 20))) is False
+    assert _REAL_INFLATION_WEEK(Week(date(2026, 12, 4))) is False
+    assert _REAL_INFLATION_WEEK(Week(date(2026, 10, 2))) is False
+    assert _REAL_INFLATION_WEEK(Week(date(2026, 12, 25))) is True
+
+
+def test_other_weeks_have_no_inflation_or_drivers_part(root, monkeypatch):
+    monkeypatch.setattr(fiw, "inflation_week", _REAL_INFLATION_WEEK)
+    brent = brent_prices.fetch_brent(date(2026, 10, 2), _brent_history([(date(2026, 9, 30), 70.0), (date(2026, 10, 2), 72.0)]))
+    by = blocks(build(root, fetchers=fetchers(brent=lambda friday: brent)))
+    assert "inflation_drivers" not in by and "inflation" not in by

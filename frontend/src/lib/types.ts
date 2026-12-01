@@ -437,7 +437,19 @@ export interface ChartBlock {
   reason: string | null;
   unblock: string | null;
   alt: string | null;
-  source: { workbook: string; sheet: string; provenance: string; cells: string | null } | null;
+  /** Where the history comes from: an analyst workbook (workbook, sheet, cells) or, with `origin: "store"`, the history store (name, line). */
+  source: {
+    workbook?: string;
+    sheet?: string;
+    provenance: string;
+    cells?: string | null;
+    origin?: "store";
+    name?: string;
+    line?: string;
+  } | null;
+  /** "store": drawn from the history store, so it has `lines` and no last value, average or stated cell. */
+  origin?: "store";
+  lines?: { subject: string; points: number; first: string | null; last: string | null; latest: { display: string; value: string; source: string } | null }[];
   points: number;
   window: { years: number; first: string; last: string; points: number } | null;
   newest_date: string | null;
@@ -452,10 +464,14 @@ export interface ChartBlock {
 export interface ChartSeriesFile {
   chart_id: string;
   week_ending: string;
-  workbook: string;
-  sheet: string;
+  workbook?: string;
+  sheet?: string;
   unit: string;
-  points: [string, string, string, string][];
+  /** A workbook chart: one line of [date, value, cell, display] per point. */
+  points?: [string, string, string, string][];
+  /** A store chart: each line's points as [date, value, results file, display]. */
+  origin?: "store";
+  lines?: { subject: string; points: [string, string, string, string][] }[];
 }
 
 export type Block = TableBlock | NarrativeBlock | UnavailableBlock | SuppliedBlock | ComputedBlock | CarriedBlock | ChartBlock;

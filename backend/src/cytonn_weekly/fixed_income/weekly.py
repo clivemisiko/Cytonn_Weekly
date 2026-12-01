@@ -59,8 +59,10 @@ from cytonn_weekly.review.blocks import (
     unavailable_block,
 )
 from cytonn_weekly.common.run_events import Observer, report_blocks
+from cytonn_weekly.charts.store import attach as attach_chart_files
 from cytonn_weekly.review.model import CoordinatorReview
-from cytonn_weekly.fixed_income import cbk_auctions, net_borrowing
+from cytonn_weekly.fixed_income import brent as brent_prices
+from cytonn_weekly.fixed_income import cbk_auctions, net_borrowing, tbond_prospectus
 from cytonn_weekly.drafting.base import IN_THE_WEEK, NarrativeBrief, NarrativeProvider
 from cytonn_weekly.drafting.drafter import draft_pieces
 from cytonn_weekly.weekly import analyst, cbk_bulletin, cbk_rates, fi_workbook, previous_issue
@@ -157,6 +159,18 @@ class Fetchers:
         lambda start, end, folder: cbk_auctions.fetch_period_tbills(start, end, get=net_borrowing.ResultsCache(folder).get))
     previous_issue: Callable[[date, Optional[str]], previous_issue.Issue] = (
         lambda day, ref: previous_issue.find_previous_issue(day, reference=ref))
+    # Brent crude: the close on the Friday and the last close of the month before (Yahoo Finance)
+    brent: Callable[[date], dict[str, Any]] = brent_prices.fetch_brent
+    # CBK's treasury bond prospectuses whose period of sale opens in the week (start, end)
+    prospectuses: Callable[[date, date], dict[str, Any]] = tbond_prospectus.fetch_prospectuses
+    # KNBS's Consumer Price Indices and Inflation Rates release of one month (the monthly report's reader)
+    cpi: Callable[[date], dict[str, Any]] = lambda month: _fetch_cpi(month)
+
+
+def _fetch_cpi(month: date) -> dict[str, Any]:
+    from cytonn_weekly.periodic import kenya_macro   # imported here: periodic imports the review machinery this module is part of
+
+    return kenya_macro.fetch_cpi(month)
 
 
 def _missing(block_id: str, title: str, reason_unblock: tuple[str, str]) -> dict[str, Any]:
@@ -462,6 +476,150 @@ def tbonds_blocks(results: Optional[dict[str, Any]], bulletin: Optional[cbk_bull
     return blocks, bonds
 
 
+DRIVERS_TITLE = "Inflation drivers"
+
+
+def inflation_week(week: Week) -> bool:
+    """The inflation part (CPI sentence and the drivers block) is in the weekly issue the week before the monthly report
+    (the team, 2026-12-01): the monthly is done in the week that follows the month's end, so this is the issue whose
+    following Friday falls in another month (27 Nov 2026: the monthly is done in the week to 4 Dec)."""
+    return (week.ending + timedelta(days=7)).month != week.ending.month
+
+
+def _cycle_end(first: date) -> date:
+    """The last day of EPRA's pricing cycle that starts on ``first`` (the 15th to the 14th of the next month)."""
+    year, month = (first.year + 1, 1) if first.month == 12 else (first.year, first.month + 1)
+    return date(year, month, min(first.day, 28)) - timedelta(days=1)
+
+
+def _fuel_sentence(form: Any, figs: Figures) -> Optional[str]:
+    """EPRA's Nairobi pump prices, from what the team typed (the press release is a scanned image, so it is not read)."""
+    start = form.field("fuel_cycle_start")
+    products = [(key, name, form.field(f"fuel_{key}"), form.field(f"fuel_{key}_prev")) for key, name in analyst.FUEL_PRODUCTS]
+    products = [p for p in products if p[2] is not None]
+    if start is None or not products:
+        return None
+    first = start.day
+    cycle = f"the cycle from {ordinal(first)} to {ordinal(_cycle_end(first))}"
+    clauses, unchanged = [], 0
+    for key, name, now, last in products:
+        price = figs.add(f"fuel_{key}", f"Nairobi {name} price (Kshs per litre)", PLAIN, 2, {"price": typed(now, WB)})
+        if last is None:
+            clauses.append(f"{name} at Kshs {price}")
+            continue
+        pair = {"price": typed(now, WB), "last": typed(last, WB)}
+        was = figs.add(f"fuel_{key}_last", f"Nairobi {name} price, previous cycle (Kshs per litre)", PLAIN, 2, {"last": pair["last"]})
+        change = figs.add(f"fuel_{key}_change", f"Nairobi {name} price, change on the previous cycle", PLAIN_PCT, 1, pair,
+                          pct_change("price", "last"))
+        moved = figs.value(f"fuel_{key}_change")
+        if round(moved, 1) == 0:
+            figs.hide(f"fuel_{key}_change")
+            figs.hide(f"fuel_{key}_last")
+            unchanged += 1
+            clauses.append(f"{name} at Kshs {price}")
+        else:
+            clauses.append(f"{name} at Kshs {price} ({direction(moved, 'up', 'down')} {change} from Kshs {was})")
+    if unchanged == len(products) and all(p[3] is not None for p in products):
+        return (f"EPRA left the maximum retail pump prices in Nairobi unchanged for {cycle}, with {join_names(clauses)} per litre.")
+    return f"EPRA's maximum retail pump prices in Nairobi for {cycle} put {join_names(clauses)} per litre."
+
+
+def _electricity_sentence(form: Any, figs: Figures, week: Week) -> Optional[str]:
+    """The monthly pass-through charge on electricity, from what the team typed (a Gazette Notice, reported by the press)."""
+    now, last = form.field("electricity_charge"), form.field("electricity_charge_prev")
+    if now is None:
+        return None
+    month = week.ending.strftime("%B %Y")
+    charge = figs.add("electricity", "Electricity pass-through charge (Kshs per kWh)", PLAIN, 1, {"charge": typed(now, WB)})
+    if last is None:
+        return f"The electricity pass-through charge for {month} stood at Kshs {charge} per kWh."
+    pair = {"charge": typed(now, WB), "last": typed(last, WB)}
+    was = figs.add("electricity_last", "Electricity pass-through charge, previous month (Kshs per kWh)", PLAIN, 1, {"last": pair["last"]})
+    change = figs.add("electricity_change", "Electricity pass-through charge, change on the previous month", PLAIN_PCT, 1, pair,
+                      pct_change("charge", "last"))
+    moved = figs.value("electricity_change")
+    if round(moved, 1) == 0:
+        figs.hide("electricity_change")
+        figs.hide("electricity_last")
+        return f"The electricity pass-through charge for {month} was unchanged at Kshs {charge} per kWh."
+    return (f"The electricity pass-through charge for {month} {direction(moved, 'rose', 'fell')} {change} to Kshs {charge} per kWh "
+            f"(from Kshs {was}).")
+
+
+def inflation_drivers_block(brent: Optional[dict[str, Any]], form: Any = None, week: Optional[Week] = None) -> Optional[dict[str, Any]]:
+    """The facts under the analysts' inflation projection: what the prices that bear on inflation did.  None when no driver
+    could be read or typed.  Brent crude is fetched; EPRA's Nairobi pump prices and the electricity pass-through charge are
+    typed on the form (the team researches them).  The projection itself (the range, the drivers it names, what may
+    moderate them) stays the analysts' own words."""
+    figs, sentences, sources, notes = Figures(), [], [], []
+    if brent is not None:
+        src = brent["source"]
+        inputs = {"close": published(brent["close"], src), "base": published(brent["base_close"], src)}
+        price = figs.add("brent", "Brent crude (USD per barrel)", PLAIN, 1, {"close": inputs["close"]})
+        base = figs.add("brent_base", "Brent crude at the last month-end (USD per barrel)", PLAIN, 1, {"base": inputs["base"]})
+        change = figs.add("brent_change", "Brent crude, change since the last month-end", PLAIN_PCT, 1, inputs, pct_change("close", "base"))
+        moved = figs.value("brent_change")
+        lead = f"Brent crude closed at USD {price} per barrel on {ordinal(date.fromisoformat(brent['close_date']))}, "
+        base_day = ordinal(date.fromisoformat(brent["base_date"]))
+        if moved:
+            sentences.append(f"{lead}{direction(moved, 'up', 'down')} {change} month to date from USD {base} per barrel on {base_day}.")
+        else:
+            figs.hide("brent_change")
+            sentences.append(f"{lead}unchanged month to date from USD {base} per barrel on {base_day}.")
+        sources.append({"name": src})
+        notes.append("Yahoo Finance's front-month Brent futures; the issue may read another quote service, so a few "
+                     "cents' difference is possible.")
+    if form is not None:
+        fuel = _fuel_sentence(form, figs)
+        if fuel:
+            sentences.append(fuel)
+            sources.append({"name": "Energy and Petroleum Regulatory Authority (EPRA), maximum retail pump prices"})
+        power = _electricity_sentence(form, figs, week) if week is not None else None
+        if power:
+            sentences.append(power)
+            sources.append({"name": "Energy and Petroleum Regulatory Authority (EPRA), electricity pass-through charges"})
+    if not sentences:
+        return None
+    return computed_block("inflation_drivers", DRIVERS_TITLE, " ".join(sentences), figs.items, sources=sources, notes=notes)
+
+
+PROSPECTUS_TITLE = "T-Bond prospectus"
+_OFFER = {"reopening": "re-opening", "tap": "tap sale", "new issue": "new issue"}
+
+
+def prospectus_blocks(fetched: Optional[dict[str, Any]], problems: list[str]) -> list[dict[str, Any]]:
+    """One checked paragraph per prospectus whose period of sale opened this week; none when CBK published none.
+
+    Only the terms CBK prints are written (amount, coupon, years to maturity, dates, withholding tax).  The analysts'
+    bid range stays their own call (``bidding_range_block``); no return or tax equivalent yield is worked out here.
+    """
+    if fetched is None:
+        return []
+    for u in fetched.get("unread", []):
+        if u.get("rank", 0) < 2:   # one of the two newest files: it may be this week's
+            problems.append(f"{PROSPECTUS_TITLE}: the CBK prospectus file {u['file']} could not be read ({u['why']}).")
+    blocks = []
+    for n, p in enumerate(fetched.get("prospectuses", [])):
+        src = f"CBK Treasury bond prospectus, {p['issue']}"
+        figs = Figures()
+        years = figs.add("years_to_maturity", "Years to maturity", PLAIN, 1, {"years": published(p["years_to_maturity"], src)})
+        coupon = figs.add("coupon", "Coupon rate", PLAIN_PCT, 1, {"coupon": published(p["coupon_pct"], src)})
+        amount = figs.add("amount_bn", "Amount on offer (Kshs bn)", PLAIN, 1, {"amount": published(p["amount_bn"], src)})
+        tenor = (figs.add("tenor_years", "Tenor (years)", PLAIN, 0, {"tenor": published(p["tenor_years"], src)}) + "-year "
+                 if p.get("tenor_years") else "")
+        tax = (figs.add("withholding_tax", "Withholding tax", PLAIN_PCT, 1, {"tax": published(p["withholding_tax_pct"], src)})
+               if p.get("withholding_tax_pct") is not None else None)
+        text = (f"During the week, the Central Bank of Kenya released a prospectus for the {_OFFER[p['kind']]} of {p['issue']}, a "
+                f"{tenor}fixed coupon treasury bond with {years} years to maturity. The bond carries a coupon rate of {coupon} and "
+                f"Kshs {amount} bn is on offer. The offer runs from {ordinal(p['sale_start'])} to {ordinal(p['sale_end'])}, with the "
+                f"auction on {ordinal(p['auction_date'])} and settlement on {ordinal(p['settlement_date'])}.")
+        if tax is not None:
+            text += f" The bond attracts a withholding tax of {tax}."
+        blocks.append(computed_block("tbond_prospectus" if n == 0 else f"tbond_prospectus_{n + 1}", PROSPECTUS_TITLE, text,
+                                     figs.items, sources=[{"name": src, "url": p.get("url")}]))
+    return blocks
+
+
 def _bulletin_bond_rate(bulletin: Optional[cbk_bulletin.Bulletin], code: str) -> Optional[dict[str, Any]]:
     if bulletin is None:
         return None
@@ -587,7 +745,7 @@ def money_market_blocks(inputs: WeeklyInputs, tbill_inputs: Optional[dict[str, d
     block["origin_note"] = f"Not auto-verified: {table['origin']}. The tool does not read the e-paper, so check the row against the paper."
     if not inputs.analyst.form["fields"].get("mmf_source"):
         block["origin_note"] += (f" The source label was not typed, so the default \"{inputs.analyst.mmf_source()}\" is used; "
-                                 "correct it on the form if the table came from Business Daily or a fund's website.")
+                                 "correct it on the form if the table came from the Daily Nation or a fund's website.")
     # A typed rate that differs from the uploaded workbook's is shown to the reviewer on its row.
     block["second_sources"] = [{"row": row["fund"], "column": "rate", "source": typed_source(f["rate"].other, WB),
                                 "value": f["rate"].other.number * 100}
@@ -1114,12 +1272,27 @@ def shilling_pressure_text(paragraphs: list[str]) -> Optional[str]:
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")   # a full stop followed by a capital, so "235.8%" is not an end
 
 
-def outlook_text(paragraphs: list[str]) -> Optional[str]:
-    """The previous issue's closing rates paragraph, without its own borrowing sentence (worked out afresh here)."""
+_INFLATION_CLAUSE = re.compile(r",?\s+with inflation\b.*?target range of\s*[\d.]+%\s*(?:-|\u2013|to)\s*[\d.]+%", re.I)
+
+
+def _without_inflation(sentence: str) -> Optional[str]:
+    """The sentence without its clause on inflation against CBK's target range (worked out afresh), None if nothing is left."""
+    if "target range" not in sentence.lower():
+        return sentence
+    cut = _INFLATION_CLAUSE.sub("", sentence, count=1)
+    return cut if cut != sentence else None   # a clause the pattern does not find: the whole sentence is left out
+
+
+def outlook_text(paragraphs: list[str], drop_inflation: bool = False) -> Optional[str]:
+    """The previous issue's closing rates paragraph, without its own borrowing sentence (worked out afresh here).
+
+    ``drop_inflation``: also without its inflation clause, when this week's inflation sentence is worked out afresh."""
     para = next((p for p in reversed(paragraphs) if p.lower().startswith("rates in the fixed income market")), None)
     if para is None:
         return None
     kept = [s for s in _SENTENCE_END.split(para) if "net domestic borrowing target" not in s.lower()]
+    if drop_inflation:
+        kept = [t for t in (_without_inflation(s) for s in kept) if t]
     return " ".join(" ".join(kept).split())
 
 
@@ -1165,6 +1338,65 @@ def _carried(issue: Optional[previous_issue.Issue], block_id: str, title: str,
               f"searched {' and '.join(searched) if searched else 'no section'} of issue {issue.issue_id}")
     reason += f"; the issue has no {' or '.join(absent)} section." if absent else "."
     return unavailable_block(block_id, title, reason, "Write the paragraph by hand.")
+
+
+# ---------------------------------------------------------------------------
+# 7b. Inflation (a sentence of the closing outlook)
+# ---------------------------------------------------------------------------
+
+INFLATION_TITLE = "Inflation"
+CBK_TARGET_LOW, CBK_TARGET_HIGH = 2.5, 7.5   # CBK's inflation target band (5% with a 2.5 point margin), per cent
+CBK_TARGET_SOURCE = "CBK inflation target: 5% with a margin of 2.5 percentage points either way"
+
+
+def cpi_months(week: Week) -> tuple[date, date]:
+    """The month of the latest CPI release and the one before it, as first days.  KNBS prints a month's CPI at its end,
+    so for a week ending in a month the latest release is the month before (the sentence names the month it uses)."""
+    latest = (week.ending.replace(day=1) - timedelta(days=1)).replace(day=1)
+    return latest, (latest - timedelta(days=1)).replace(day=1)
+
+
+def inflation_inputs(week: Week, fetchers: Fetchers, on_event: Optional[Observer],
+                     problems: list[str]) -> Optional[tuple[dict[str, Any], dict[str, Any]]]:
+    """KNBS's CPI release of the latest month and of the month before, or None when either cannot be read."""
+    out = []
+    for month in cpi_months(week):
+        got = try_fetch(on_event, f"KNBS CPI release, {month:%B %Y}", fetchers.cpi, month, problems=problems)
+        if got is None or not got.get("total") or got["total"].get("yy_pct") is None:
+            if got is not None:
+                problems.append(f"KNBS CPI release, {month:%B %Y}: the release holds no Total row to read.")
+            return None
+        out.append(got)
+    return out[0], out[1]
+
+
+def inflation_block(now: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
+    """"Inflation rose to X% in <month> from Y% in <month>, within the CBK's target range of 2.5%-7.5%."  Every figure is
+    KNBS's own year-on-year rate, so the sentence says what the release says and nothing about causes."""
+    month, prior = date.fromisoformat(now["month"]), date.fromisoformat(before["month"])
+    now_src = f"Kenya National Bureau of Statistics, Consumer Price Indices and Inflation Rates, {month:%B %Y}"
+    before_src = f"Kenya National Bureau of Statistics, Consumer Price Indices and Inflation Rates, {prior:%B %Y}"
+    band = published(None, CBK_TARGET_SOURCE)
+    figs = Figures()
+    latest = figs.add("inflation", f"Inflation, {month:%B %Y} (y/y)", PLAIN_PCT, 1,
+                      {"yy": published(now["total"]["yy_pct"], now_src, decimals=1)})
+    was = figs.add("inflation_before", f"Inflation, {prior:%B %Y} (y/y)", PLAIN_PCT, 1,
+                   {"yy": published(before["total"]["yy_pct"], before_src, decimals=1)})
+    low = figs.add("target_low", "CBK target range, lower bound", PLAIN_PCT, 1, {"v": {**band, "value": CBK_TARGET_LOW}})
+    high = figs.add("target_high", "CBK target range, upper bound", PLAIN_PCT, 1, {"v": {**band, "value": CBK_TARGET_HIGH}})
+    rate, prev = figs.value("inflation"), figs.value("inflation_before")
+    if rate > prev:
+        lead = f"Inflation rose to {latest} in {month:%B %Y} from {was} in {prior:%B %Y}"
+    elif rate < prev:
+        lead = f"Inflation eased to {latest} in {month:%B %Y} from {was} in {prior:%B %Y}"
+    else:
+        lead = f"Inflation was unchanged at {latest} in {month:%B %Y}, the same as in {prior:%B %Y}"
+    where = "within" if CBK_TARGET_LOW <= rate <= CBK_TARGET_HIGH else "above" if rate > CBK_TARGET_HIGH else "below"
+    text = f"{lead}, {where} the CBK's target range of {low}-{high}."
+    return computed_block("inflation", INFLATION_TITLE, text, figs.items,
+                          sources=[{"name": now_src, "url": now.get("source_url")}],
+                          notes=[f"The latest KNBS release read is the one for {month:%B %Y}; if a newer one is out, the "
+                                 "sentence is a month behind."])
 
 
 # ---------------------------------------------------------------------------
@@ -1367,8 +1599,14 @@ def build_fixed_income_review(
     on_event: Optional[Observer] = None,
     draft: Optional[Callable[..., dict[str, Any]]] = None,
     inputs_root: Optional[Any] = None,
+    tbill_chart: bool = False,
+    history_db: Optional[Any] = None,
 ) -> CoordinatorReview:
     """Fetch what is published, read what was uploaded, work out the section, draft its highlights, check it.
+
+    ``tbill_chart``: add this week's T-bill results to the history store and draw the T-bill yields chart from it (off by
+    default, so a caller that has no store of its own, such as a recheck, draws none).  ``history_db``: the store, the default one
+    when None.
 
     A missing input or a source that does not answer never fails the draft: the part that
     needed it is an ``unavailable`` block naming it.  Provider errors propagate, as in every
@@ -1410,6 +1648,7 @@ def build_fixed_income_review(
             warnings.append(f"T-bills cross-check skipped: {exc}")
     rows = _auction_rows(bulletin, week) if bulletin is not None else None
     tbill_results = None
+    results_asked = bulletin is not None and rows is None and bool(_missing_tenors(bulletin, week))
     if bulletin is not None and rows is None and _missing_tenors(bulletin, week):
         tbill_results = try_fetch(on_event, TBILL_RESULTS, fetchers.tbill_results, week.previous.value_date_window[0],
                                   week.value_date_window[1], inputs.results_dir, problems=problems)
@@ -1420,28 +1659,59 @@ def build_fixed_income_review(
         notices.append(notice)
     previous_inputs = WeeklyInputs(week.previous, inputs.root)
 
-    blocks: list[dict[str, Any]] = [tbills_block(tbill_inputs, bulletin)]
+    chart_blocks: list[dict[str, Any]] = []
+    chart_files: dict[str, dict[str, bytes]] = {}
+    if tbill_chart:
+        from cytonn_weekly.charts.store_block import store_chart_blocks   # imported here: history imports weekly/analyst.py
+        from cytonn_weekly.history import tbills as tbill_history
+
+        found = tbill_results
+        if found is None and not results_asked:
+            found = try_fetch(on_event, TBILL_RESULTS, fetchers.tbill_results, week.previous.value_date_window[0],
+                              week.value_date_window[1], inputs.results_dir, problems=problems)
+        if found is not None:
+            try:
+                tbill_history.top_up(history_db, found["auctions"])
+            except Exception as exc:  # noqa: BLE001 - a store that cannot be written leaves the chart stale, never fails the draft
+                warnings.append(f"The T-bill history store was not updated with this week's results: {exc}")
+        chart_blocks, chart_files = store_chart_blocks(history_db, week.ending, on_event)
+
+    blocks: list[dict[str, Any]] = [tbills_block(tbill_inputs, bulletin), *chart_blocks]
     bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems)
     if results is not None and not bond_blocks:
         warnings.append(f"No Treasury bond auction settled between {week.value_date_window[0].isoformat()} and "
                         f"{week.value_date_window[1].isoformat()}, so there are no results to report.")
     blocks += bond_blocks
+    prospectuses = try_fetch(on_event, "CBK T-bond prospectuses", fetchers.prospectuses, week.monday, week.ending, problems=problems)
+    blocks += prospectus_blocks(prospectuses, problems)
     blocks.append(bidding_range_block(inputs, bonds))
     blocks += money_market_blocks(inputs, tbill_inputs, week, previous_inputs, warnings)
     blocks.append(liquidity_block(inputs, bulletin, week, warnings))
     blocks += eurobond_blocks(inputs, bulletin, week, warnings)
     blocks += shilling_blocks(inputs, bulletin, rates, week, issue, warnings)
+    inflation_issue = inflation_week(week)
+    drivers = inflation_drivers_block(try_fetch(on_event, brent_prices.SOURCE_NAME, fetchers.brent, week.ending, problems=problems),
+                                      inputs.analyst, week) if inflation_issue else None
+    if drivers is not None:
+        blocks.append(drivers)
 
     drafted = (draft or draft_pieces)(BRIEFS, N_HIGHLIGHTS, provider=provider, today=today,
                                       window=(week.ending - timedelta(days=6), week.ending), on_event=on_event,
                                       earlier=previous_issue.digest(issue, "fixed-income"))
     blocks += [narrative_block(f"highlight_{p['brief_id']}", p) for p in drafted["pieces"]]
-    blocks.append(_carried(issue, "outlook", "Rates and outlook (closing paragraph)", outlook_text))
+    cpi = inflation_inputs(week, fetchers, on_event, problems) if inflation_issue else None
+    inflation = inflation_block(*cpi) if cpi is not None else None
+    blocks.append(_carried(issue, "outlook", "Rates and outlook (closing paragraph)",
+                           lambda paragraphs: outlook_text(paragraphs, drop_inflation=inflation is not None or not inflation_issue)))
+    if inflation is not None:
+        if blocks[-1]["kind"] == "carried":
+            inflation["continues"] = blocks[-1]["id"]   # the export prints the inflation sentence in the outlook's paragraph
+        blocks.append(inflation)
     fy_start = inputs.analyst.borrowing()["fy_start"].day
     releases = try_fetch(on_event, net_borrowing.SOURCE_NAME, fetchers.releases, fy_start, week.value_date_window[1],
                          inputs.results_dir, problems=problems)
     closing = borrowing_blocks(inputs, week, releases, warnings, bulletin)
-    if blocks[-1]["kind"] == "carried" and closing[0]["kind"] == "computed":
+    if (blocks[-1]["kind"] == "carried" or blocks[-1].get("continues")) and closing[0]["kind"] == "computed":
         closing[0]["continues"] = blocks[-1]["id"]   # the export prints the borrowing sentence in the outlook's paragraph
     blocks += closing
 
@@ -1457,4 +1727,6 @@ def build_fixed_income_review(
         "summary": compose_summary(blocks),
     }
     report_blocks(on_event, content)
-    return build_review(content, check_section(content, on_event))
+    review = build_review(content, check_section(content, on_event))
+    attach_chart_files(review, chart_files)   # written under the run id once the review is saved
+    return review

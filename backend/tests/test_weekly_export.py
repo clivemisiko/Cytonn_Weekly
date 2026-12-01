@@ -250,11 +250,11 @@ def test_computed_paragraphs_tables_charts_and_marked_text_are_all_in_the_file(w
     # charts the tool does not draw are placeholders, where the issue puts them; the two it drew are pictures (test_weekly_export_charts.py)
     tbills = text.index("Money Markets, T-Bills Primary Auction")
     charts = [t for t in text if t.startswith("[Chart to add: ")]
-    assert len(charts) == 6 and text[tbills + 3].startswith("[Chart to add: The chart below shows the yield growth rate")
+    assert len(charts) == 6 and text[tbills + 2].startswith("[Chart to add: The chart below shows the yield growth rate")
     assert len(doc.inline_shapes) == 2 and not [t for t in text if t.startswith("[Chart not drawn")]
     assert sum(t == "[Carried forward from the previous issue: edit before publishing]" for t in text) == 4   # three carried paragraphs and the REITs standing text; a findings Focus prints no disclaimer
     assert not any("Not included" in t or "T-Bonds: recommended bidding range" in t for t in text)   # a skipped part prints nothing
-    assert "Source: Daily Nation" in text and "Source: Central Bank of Kenya (CBK) Weekly Highlights" in text
+    assert "Source: Business Daily" in text and "Source: Central Bank of Kenya (CBK) Weekly Highlights" in text   # tables keep their source line
     assert "*Target Price as per Cytonn Analyst estimates" in text
     # tables are Word tables
     # a block's table opens on its title, one merged row; the Digital Payments table has its numbered title line instead

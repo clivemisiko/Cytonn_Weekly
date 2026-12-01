@@ -205,6 +205,9 @@ def chart_parts(b: dict[str, Any]) -> list[Part]:
     if b["status"] != "drawn":
         parts = [Part(FRESHNESS, f"{title}: newest point", FLAGGED, None)] if checks.get(FRESHNESS) else []
         return parts + [Part(DEFECTS, f"{title}: not drawn", FLAGGED, None)]
+    if b.get("origin") == "store":     # read from the history store, not a workbook: no average, no quoted figure
+        from cytonn_weekly.charts.store_block import store_parts
+        return store_parts(b)
     last, avg, src = b["last_value"], b["average"], b["source"]
     stated = b.get("stated") or {}
     average_note = (f"Worked out by the tool as the mean of {avg['cells']}, every point dated {avg['from']} or later "

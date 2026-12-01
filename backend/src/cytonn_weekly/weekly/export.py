@@ -264,12 +264,14 @@ def _add_text(doc, body_md: str) -> None:
             for line in lines:
                 if line.lstrip().startswith("- "):
                     para(line.lstrip()[2:], "List Bullet")
-    if sources:
-        p = small_line(doc, "Sources:")
-        for n, anchor, url in sources:
-            p.add_run().add_break()
-            p.add_run(f"[{n}] {anchor}: ").font.size = Pt(9)
-            add_hyperlink(p, url, url).font.size = Pt(9)
+    # The published report does not print a numbered Sources: list after narrative text;
+    # inline links in the paragraphs are enough.  Tables and charts keep their own source lines.
+    # if sources:
+    #     p = small_line(doc, "Sources:")
+    #     for n, anchor, url in sources:
+    #         p.add_run().add_break()
+    #         p.add_run(f"[{n}] {anchor}: ").font.size = Pt(9)
+    #         add_hyperlink(p, url, url).font.size = Pt(9)
 
 
 def _source_line(doc, source: dict[str, Any]):
@@ -396,12 +398,15 @@ def _chart(doc, caption: str, chart: Optional[dict[str, Any]], review: Coordinat
     except chart_store.ChartFileError:
         _placeholder(doc, caption)
         return _red_line(doc, PICTURE_UNVERIFIED)
+    if chart.get("origin") == "store":
+        # The section's text does not carry this chart's lead-in (the tool drew it from the history store), so it is printed here.
+        doc.add_paragraph(chart["caption"]).paragraph_format.keep_with_next = True
     para = doc.add_paragraph()
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
     para.paragraph_format.keep_with_next = True      # the line below stays on the picture's page
     shape = para.add_run().add_picture(BytesIO(png), width=CHART_WIDTH)
     shape._inline.docPr.set("descr", caption)
-    small_line(doc, CHART_NOT_VERIFIED)
+    small_line(doc, (chart.get("source") or {}).get("line") or CHART_NOT_VERIFIED)
 
 
 def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path, str]] = None,
@@ -461,9 +466,10 @@ def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path
                 if not block.get("group"):   # a Real Estate paragraph sits under its group's heading, as the issue prints it
                     doc.add_heading(block["title"], level=2)
                 _add_text(doc, block["body_md"])
-            names = [s["name"] for s in block.get("sources") or [] if s.get("name")]
-            if names:
-                small_line(doc, "Source: " + "; ".join(names))
+            # The published report does not print a source line under computed paragraphs.
+            # names = [s["name"] for s in block.get("sources") or [] if s.get("name")]
+            # if names:
+            #     small_line(doc, "Source: " + "; ".join(names))
         elif kind == "carried" and block.get("role") == "analyst" and not block.get("edits"):
             _red_line(doc, f"[Analyst to write: {block['title']}]")
         elif kind == "carried" and block.get("role") == "standing":
@@ -481,8 +487,12 @@ def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path
             if not block.get("edits"):   # a paragraph the reviewer rewrote (sentence_edit.apply_paragraph) is no longer carried text
                 note = _mark(doc, CARRIED_NOTE)
                 note.bold, note.font.color.rgb = True, _RED
-            after = layout[n + 1] if n + 1 < len(layout) else {}
-            _add_text(doc, block["body_md"] + (" " + after["body_md"] if after.get("continues") == block["id"] else ""))
+            text, tail = block["body_md"], block["id"]
+            for after in layout[n + 1:]:   # the sentences worked out afresh that continue this paragraph, in order
+                if after.get("continues") != tail:
+                    break
+                text, tail = text + " " + after["body_md"], after["id"]
+            _add_text(doc, text)
         elif kind == "supplied":
             if len(section.get("blocks", [])) > 1:
                 doc.add_heading(block["title"], level=2)

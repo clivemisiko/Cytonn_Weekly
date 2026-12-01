@@ -3,7 +3,7 @@ import { PhArrowSquareOut, PhCaretDown, PhCaretUp, PhChartLineUp } from "@phosph
 import { computed, inject, ref, useId } from "vue";
 import Button from "@/components/ui/Button.vue";
 import { ApiError, chartImageUrl, getChartSeries } from "@/lib/api";
-import { chartFacts, chartState, pictureProblem, plottedPoints, provenanceLine, teamChartAction } from "@/lib/chart";
+import { chartFacts, chartState, pictureProblem, plottedLines, plottedPoints, provenanceLine, teamChartAction } from "@/lib/chart";
 import { friendlyDate } from "@/lib/format";
 import { READ_ONLY } from "@/lib/previous";
 import type { ChartBlock, ChartSeriesFile, Review } from "@/lib/types";
@@ -39,7 +39,10 @@ const showPoints = ref(false);
 const series = ref<ChartSeriesFile | null>(null);
 const pointsError = ref<string | null>(null);
 const loadingPoints = ref(false);
-const points = computed(() => (series.value ? plottedPoints(series.value, props.block.window?.first ?? null) : []));
+const isStore = computed(() => props.block.origin === "store");
+const points = computed(() => (series.value && !isStore.value ? plottedPoints(series.value, props.block.window?.first ?? null) : []));
+const lineTable = computed(() => (series.value && isStore.value ? plottedLines(series.value, props.block.window?.first ?? null) : { subjects: [], rows: [] }));
+const shownCount = computed(() => (isStore.value ? lineTable.value.rows.length : points.value.length));
 async function togglePoints() {
   showPoints.value = !showPoints.value;
   if (!showPoints.value || series.value || loadingPoints.value) return;
@@ -180,16 +183,27 @@ async function chooseTeamChart() {
       >
         <table class="w-full border-collapse text-xs">
           <caption class="sr-only">
-            {{ points.length }} points shown, from {{ block.window ? friendlyDate(block.window.first) : "the first point" }}, newest first.
+            {{ shownCount }} points shown, from {{ block.window ? friendlyDate(block.window.first) : "the first point" }}, newest first.
           </caption>
           <thead>
             <tr class="sticky top-0 border-b bg-muted">
               <th scope="col" class="eyebrow px-3 py-2 text-left">Date</th>
-              <th scope="col" class="eyebrow px-3 py-2 text-right">Value</th>
-              <th scope="col" class="eyebrow px-3 py-2 text-left">Cell</th>
+              <template v-if="isStore">
+                <th v-for="s in lineTable.subjects" :key="s" scope="col" class="eyebrow px-3 py-2 text-right">{{ s }}</th>
+              </template>
+              <template v-else>
+                <th scope="col" class="eyebrow px-3 py-2 text-right">Value</th>
+                <th scope="col" class="eyebrow px-3 py-2 text-left">Cell</th>
+              </template>
             </tr>
           </thead>
-          <tbody>
+          <tbody v-if="isStore">
+            <tr v-for="r in lineTable.rows" :key="r.date" class="border-b last:border-b-0">
+              <td class="px-3 py-1 whitespace-nowrap">{{ friendlyDate(r.date) }}</td>
+              <td v-for="(v, i) in r.values" :key="i" class="px-3 py-1 text-right">{{ v }}</td>
+            </tr>
+          </tbody>
+          <tbody v-else>
             <tr v-for="p in points" :key="p.date" class="border-b last:border-b-0">
               <td class="px-3 py-1 whitespace-nowrap">{{ friendlyDate(p.date) }}</td>
               <td class="px-3 py-1 text-right">{{ p.value }}</td>

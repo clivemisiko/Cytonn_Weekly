@@ -334,6 +334,9 @@ def test_the_specs_name_a_caption_and_figure_keys_the_equities_section_really_ha
         assert {key for _, key in spec.quoted} <= keys
 
 
+DRAWING_MODULES = ("draw.py", "draw_lines.py")   # the only modules that import matplotlib: the workbook charts and the store charts
+
+
 def test_the_chart_package_reads_no_chart_xml_and_only_draw_uses_matplotlib_never_pyplot():
     allowed = set(sys.stdlib_module_names) | {"cytonn_weekly", "openpyxl"}
     for f in Path(charts.__file__).parent.glob("*.py"):
@@ -348,4 +351,4 @@ def test_the_chart_package_reads_no_chart_xml_and_only_draw_uses_matplotlib_neve
         assert "xl/charts" not in src and "drawingml" not in src, f.name
         assert not roots & {"zipfile", "xml", "lxml"}, f.name
         assert not any("pyplot" in n for n in names) and "plt." not in src, f.name
-        assert roots <= allowed | ({"matplotlib"} if f.name == "draw.py" else set()), f.name
+        assert roots <= allowed | ({"matplotlib"} if f.name in DRAWING_MODULES else set()), f.name

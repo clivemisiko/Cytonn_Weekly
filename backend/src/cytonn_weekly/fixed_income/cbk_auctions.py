@@ -61,10 +61,10 @@ Getter = Callable[[str], bytes]
 #     the T-bill conventions above.
 TBILL_COLUMNS = [
     {"key": "tenor", "label": "Tenor", "fmt": TEXT},
-    {"key": "offered_kes_bn", "label": "Offered (KES bn)", "fmt": NUMBER, "decimals": 1},
-    {"key": "bids_kes_bn", "label": "Bids (KES bn)", "fmt": NUMBER, "decimals": 1},
+    {"key": "offered_kes_bn", "label": "Offered (Kshs bn)", "fmt": NUMBER, "decimals": 1},
+    {"key": "bids_kes_bn", "label": "Bids (Kshs bn)", "fmt": NUMBER, "decimals": 1},
     {"key": "subscription_pct", "label": "Subscription", "fmt": PCT, "decimals": 1},
-    {"key": "accepted_kes_bn", "label": "Accepted (KES bn)", "fmt": NUMBER, "decimals": 1},
+    {"key": "accepted_kes_bn", "label": "Accepted (Kshs bn)", "fmt": NUMBER, "decimals": 1},
     {"key": "avg_rate_pct", "label": "Average rate", "fmt": PCT, "decimals": 2},
     {"key": "prior_avg_rate_pct", "label": "Last auction", "fmt": PCT, "decimals": 2},
 ]
@@ -72,9 +72,9 @@ TBILL_COLUMNS = [
 TBOND_COLUMNS = [
     {"key": "issue", "label": "Issue", "fmt": TEXT},
     {"key": "tenor", "label": "Tenor", "fmt": TEXT},
-    {"key": "bids_kes_bn", "label": "Bids (KES bn)", "fmt": NUMBER, "decimals": 1},
+    {"key": "bids_kes_bn", "label": "Bids (Kshs bn)", "fmt": NUMBER, "decimals": 1},
     {"key": "subscription_pct", "label": "Subscription", "fmt": PCT, "decimals": 1},
-    {"key": "accepted_kes_bn", "label": "Accepted (KES bn)", "fmt": NUMBER, "decimals": 1},
+    {"key": "accepted_kes_bn", "label": "Accepted (Kshs bn)", "fmt": NUMBER, "decimals": 1},
     {"key": "avg_rate_pct", "label": "Average rate", "fmt": PCT, "decimals": 2},
     {"key": "coupon_pct", "label": "Coupon", "fmt": PCT, "decimals": 1},
 ]
@@ -306,11 +306,13 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
 SKIPPED_NEWEST = 10      # how many of the listing's newest files are named when their file name carries no value date
 SKIPPED_NEAR_DAYS = 7    # a file whose value date is this close to the window is named when it is left out
 _LINK_DATE = re.compile(r"DATED\s+(\d{2})-(\d{2})-(\d{4})", re.I)
+_LINK_DATE_DOTTED = re.compile(r"DATED\s+(\d{2})[-.](\d{2})[-.](\d{4})", re.I)   # files of 2024 and before write dots
 
 
-def link_value_date(url: str) -> Optional[date]:
-    """The value date CBK puts in a results PDF's file name ("... DATED 21-09-2026.pdf")."""
-    m = _LINK_DATE.search(url.replace("%20", " "))
+def link_value_date(url: str, dotted: bool = False) -> Optional[date]:
+    """The value date CBK puts in a results PDF's file name ("... DATED 21-09-2026.pdf"); ``dotted`` also reads
+    "DATED 21.09.2024", which the callers that look only at recent weeks never need."""
+    m = (_LINK_DATE_DOTTED if dotted else _LINK_DATE).search(url.replace("%20", " "))
     return date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
 
 
@@ -363,18 +365,18 @@ def fetch_period_tbonds(start: date, end: date, get: Getter = http_get) -> dict[
             "skipped_files": skipped}
 
 
-def fetch_period_tbills(start: date, end: date, get: Getter = http_get) -> dict[str, Any]:
+def fetch_period_tbills(start: date, end: date, get: Getter = http_get, dotted: bool = False) -> dict[str, Any]:
     """Every weekly T-bill auction with a value date in ``start``..``end``, newest first.
 
     The counterpart of fetch_period_tbonds: each results PDF is taken by the value date in its
     file name ("... DATED 28-09-2026.pdf"), parsed, and returned with its ``url`` and
     ``value_date``; one that cannot be read keeps its place with an ``error``.  Files of 2024
-    and before write the date with dots and are not matched, which no caller needs.
+    and before write the date with dots and are not matched unless ``dotted`` is set (the history backfill).
     """
     links = latest_pdf_links(get(TBILL_LISTING).decode("utf-8", errors="replace"), "91_day_historical_treasury_bill_results")
     auctions: list[dict[str, Any]] = []
     for url in links:
-        when = link_value_date(url)
+        when = link_value_date(url, dotted)
         if when is None or not start <= when <= end:
             continue
         auction: dict[str, Any] = {"url": url, "kind": "tbill", "value_date": when.isoformat()}

@@ -106,7 +106,9 @@ def test_the_section_fetches_the_results_files_only_when_table_4_lacks_a_tenor(t
     monkeypatch.setattr(wi.WeeklyInputs, "matches", lambda self, name: True)
     down = lambda *a: (_ for _ in ()).throw(LookupError("not in this test"))   # noqa: E731
     fetchers = fiw.Fetchers(usd_rates=down, bulletin=down, tbonds=down, previous_issue=down, releases=down,
-                            tbill_results=results)
+                            tbill_results=results, cpi=down,
+                            prospectuses=lambda start, end: {"listing_url": "", "prospectuses": [], "unread": []},
+                            brent=lambda friday: None)
     review = fiw.build_fixed_income_review(WEEK.ending, inputs=wi.WeeklyInputs(WEEK, tmp_path), fetchers=fetchers,
                                            draft=wh.no_draft)
     assert calls == [(WEEK.previous.value_date_window[0], WEEK.value_date_window[1])]
