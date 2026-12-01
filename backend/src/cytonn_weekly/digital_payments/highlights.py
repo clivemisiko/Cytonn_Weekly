@@ -237,8 +237,12 @@ def draft_outlook(
     table_rows: list[dict[str, Any]],
     provider: Optional[DraftingProvider] = None,
     on_event: Optional[Observer] = None,
+    prior_avg_pe: Optional[float] = None,
 ) -> dict[str, Any]:
-    """Draft the closing outlook paragraph (bold italic, uncited synthesis).
+    """Draft the closing outlook sentence (bold italic): the average forward P/E, as published in #46 and #47.
+
+    ``prior_avg_pe`` is the previous week's average, for the week-on-week comparison; without it the sentence
+    has none and a warning says so.  The average is over every table row that has a forward P/E (seven companies).
 
     Returns {"text_md", "text", "stats", "warnings", "drafted_by"}.  No web
     search is used.
@@ -253,8 +257,14 @@ def draft_outlook(
     if "avg_forward_pe" not in stats:
         warnings.append("forward P/E not available in table output; outlook has no P/E figure")
 
+    if prior_avg_pe is None:
+        warnings.append("previous week's average forward P/E not supplied; the outlook has no week-on-week comparison")
+    companies = [r["company"] for r in table_rows
+                 if not r.get("error") and isinstance(r.get("forward_pe"), (int, float))
+                 and not isinstance(r.get("forward_pe"), bool) and r.get("company")]
+
     emit(on_event, PIECE_STARTED, OUTLOOK_LABEL)
-    result = provider.draft_outlook(stats, draft["highlights"])
+    result = provider.draft_outlook(stats, draft["highlights"], prior_avg_pe=prior_avg_pe, companies=companies)
     emit(on_event, PIECE_FINISHED, OUTLOOK_LABEL)
     text = result.text
     n = _word_count(text)

@@ -79,7 +79,7 @@ def test_a_run_is_in_storage_while_it_is_still_running(app, db, monkeypatch):
 
 
 def test_a_failed_run_keeps_its_reason(app, db, monkeypatch):
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None, **_: (_ for _ in ()).throw(RuntimeError("boom")))
     client = TestClient(app)
     run = finished(client, start(client, **WEEKLY_DP))
     assert run["status"] == "failed"
@@ -178,7 +178,7 @@ def test_the_usage_of_a_saved_draft_is_kept_against_its_run_and_a_draft_with_non
     (row,) = rows(path, "SELECT * FROM draft_usage")
     assert (row["run_id"], row["model"], row["calls"], row["input_tokens"], row["output_tokens"], row["calls_without_token_counts"]) == (
         first["run_id"], "us.anthropic.claude-test", 2, 200, 40, 0)
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None: make_review())   # no Bedrock call
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None, **_: make_review())   # no Bedrock call
     second = finished(api, start(api, section="digital_payments"))
     assert second["status"] == "finished" and [r["run_id"] for r in rows(path, "SELECT run_id FROM draft_usage")] == [first["run_id"]]
 

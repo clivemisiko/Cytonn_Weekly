@@ -38,7 +38,7 @@ class FakeProvider(DraftingProvider):
                      "cited_text": f"{company} said it paid $5 million."}],
         )
 
-    def draft_outlook(self, table_stats, highlights):
+    def draft_outlook(self, table_stats, highlights, **context):
         return OutlookResult(text="Outlook: the sector gained $2 billion.", stats=table_stats,
                              drafted_by=self.drafted_by)
 

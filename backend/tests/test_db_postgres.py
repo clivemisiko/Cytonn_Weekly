@@ -473,7 +473,7 @@ def test_a_review_that_cannot_be_saved_logs_no_traceback_for_a_database_error_an
     from tests.review_helpers import ROWS, TODAY, FakeProvider
 
     real = review_run.build_digital_payments_review
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None: real(
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None, **_: real(
         provider=FakeProvider(), today=TODAY, fetch_table=lambda today: ROWS, on_event=on_event))
     monkeypatch.setenv(database.DATABASE_URL_ENV, URL)
 

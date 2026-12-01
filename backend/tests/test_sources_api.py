@@ -247,7 +247,7 @@ def test_a_saved_text_changed_on_disk_is_refused_with_a_plain_sentence_on_every_
 def test_sources_cannot_be_added_or_removed_while_a_draft_that_reads_them_runs(client, clock, monkeypatch):
     one = post(client, section="digital_payments", subject=DP_SUBJECT).json()["source"]
     gated = GatedProvider()
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda today=None, on_event=None: REAL_DP(
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda today=None, on_event=None, **_: REAL_DP(
         provider=gated, today=TODAY, fetch_table=lambda today: ROWS, on_event=on_event))
     run_id = start(client, section="digital_payments", report_type="weekly", period=PERIOD)
     assert gated.entered.wait(timeout=10)
@@ -267,7 +267,7 @@ def test_sources_cannot_be_added_or_removed_while_a_draft_that_reads_them_runs(c
 
 
 def test_once_the_draft_has_ended_sources_can_be_changed_again(client, monkeypatch):
-    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None: REAL_DP(
+    monkeypatch.setattr(review_run, "build_digital_payments_review", lambda on_event=None, **_: REAL_DP(
         provider=FakeProvider(), today=TODAY, fetch_table=lambda today: ROWS, on_event=on_event))
     finished(client, start(client, section="digital_payments", report_type="weekly"))
     one = post(client).json()["source"]

@@ -437,13 +437,15 @@ class LocalProvider(DraftingProvider):
         )
 
     def draft_outlook(
-        self, table_stats: dict[str, Any], highlights: list[dict[str, Any]]
+        self, table_stats: dict[str, Any], highlights: list[dict[str, Any]], *,
+        prior_avg_pe: Optional[float] = None, companies: Sequence[str] = (),
     ) -> OutlookResult:
         self._ensure_model()
         text = self._chat(
             [
                 {"role": "system", "content": OUTLOOK_SYSTEM},
-                {"role": "user", "content": outlook_user_message(table_stats, highlights)},
+                {"role": "user", "content": outlook_user_message(table_stats, highlights, prior_avg_pe=prior_avg_pe,
+                                                                companies=companies)},
             ],
             max_tokens=800,   # the Anthropic path's cap
         ).strip()
