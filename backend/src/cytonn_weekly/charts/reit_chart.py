@@ -85,7 +85,7 @@ def figure(bars: list[Bar], year: int) -> Figure:
     text = {"fontfamily": font, "fontsize": theme.CHART_TEXT_PT, "fontweight": "bold", "color": theme.CHART_TEXT}
     fig = Figure(figsize=(WIDTH_IN, HEIGHT_IN), dpi=DPI)
     canvas = FigureCanvasAgg(fig)
-    fig.subplots_adjust(left=0.08, right=0.97, top=0.86, bottom=0.27)
+    fig.subplots_adjust(left=0.08, right=0.97, top=0.86, bottom=0.31)
     title_block(fig, canvas, f"{theme.CHART_TITLE_PREFIX}Kenya USP REITs: Inception vs. {year} YTD Performance (%)", font)
     ax = fig.add_subplot()
     bottom, top, marks = y_axis(bars)
@@ -99,11 +99,11 @@ def figure(bars: list[Bar], year: int) -> Figure:
                         ha="center", va="bottom" if v >= 0 else "top", **text)
     ax.axhline(0, color=theme.CHART_AXIS_LINE, linewidth=0.8)
     ax.set_xticks(range(len(bars)), labels=[b.name for b in bars], **text)
-    ax.tick_params(axis="x", length=0, pad=12)
+    ax.tick_params(axis="x", length=0, pad=6)
     ax.set_yticks(marks, labels=[f"{v:.1f}%" for v in marks], **text)
     ax.tick_params(axis="y", color=theme.CHART_AXIS_LINE)
     ax.set_ylabel("Return (%)", **text)
-    ax.set_xlabel("REIT Security", labelpad=8, **text)
+    ax.set_xlabel("REIT Security", labelpad=3, **text)
     for side in ("top", "right", "bottom"):
         ax.spines[side].set_visible(False)
     ax.spines["left"].set_color(theme.CHART_AXIS_LINE)
