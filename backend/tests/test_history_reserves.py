@@ -32,13 +32,32 @@ def test_points_hold_each_thursday_in_both_units_with_the_source():
     assert (usd["origin"], usd["source_ref"], usd["confirmed_by"]) == ("fetched", "https://x/2026-10-02.pdf", store.FETCHED)
 
 
-def test_the_first_bulletin_to_print_a_date_wins_and_a_different_later_figure_is_a_revision():
+def test_the_latest_bulletin_to_print_a_date_wins_and_each_change_is_a_revision():
     first = bulletin("2026-10-02", [(date(2026, 10, 1), 14930.0, 6.1)])
     later = bulletin("2026-10-09", [(date(2026, 10, 1), 14931.0, 6.1), (date(2026, 10, 8), 14900.0, 6.0)])
     items, _, revisions = reserves.points([later, first])          # given newest first: the order is the rule's, not the caller's
-    usd = {i["as_of"]: i["value"] for i in items if i["key"] == "fi.reserves.usd_mn"}
-    assert usd == {"2026-10-01": "14930", "2026-10-08": "14900"}
-    assert revisions == ["2026-10-01 usd_mn: first printed 14930, the bulletin of 2026-10-09 prints 14931"]
+    usd = {i["as_of"]: i for i in items if i["key"] == "fi.reserves.usd_mn"}
+    assert {d: i["value"] for d, i in usd.items()} == {"2026-10-01": "14931", "2026-10-08": "14900"}
+    assert usd["2026-10-01"]["source_ref"] == "https://x/2026-10-09.pdf"        # the point names the bulletin whose figure it holds
+    assert revisions == ["2026-10-01 usd_mn: 14930 replaced by 14931 printed in the bulletin of 2026-10-09"]
+
+
+def test_an_implausible_import_cover_is_a_typo_and_is_not_used():
+    first = bulletin("2024-10-04", [(date(2024, 9, 26), 7900.0, 4.1)])
+    typo = bulletin("2024-10-18", [(date(2024, 9, 26), 7900.0, 41.0)])
+    items, left_out, revisions = reserves.points([first, typo])
+    assert {i["key"]: i["value"] for i in items}["fi.reserves.months"] == "4.1" and revisions == []
+    assert any("41" in r and "not a plausible import cover" in r for r in left_out)
+
+
+def test_an_older_bulletin_names_its_basis_in_the_source():
+    old = bulletin("2025-03-14", [(date(2025, 3, 13), 10000.0, 5.1)])
+    old["basis"] = "usable"
+    items, _, _ = reserves.points([old])
+    assert all(i["source_ref"] == "https://x/2025-03-14.pdf (usable reserves)" for i in items)
+    plain = bulletin("2026-10-02", [(date(2026, 10, 1), 14930.0, 6.1)])
+    plain["basis"] = "total"
+    assert reserves.points([plain])[0][0]["source_ref"] == "https://x/2026-10-02.pdf"
 
 
 def test_an_unreadable_bulletin_or_a_missing_figure_is_left_out_with_a_reason():

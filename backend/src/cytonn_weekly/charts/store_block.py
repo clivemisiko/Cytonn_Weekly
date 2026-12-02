@@ -27,7 +27,7 @@ from cytonn_weekly.charts.block import (
 )
 from cytonn_weekly.charts.store import sha256
 from cytonn_weekly.charts.store_series import (
-    IMPORT_COVER, TBILL_GROWTH, TBILL_SUBSCRIPTION, TBILL_YIELDS, MonthBar, StoreSeries, StoreSpec, YearBar, monthly_changes,
+    IMPORT_COVER, INTERBANK, TBILL_GROWTH, TBILL_SUBSCRIPTION, TBILL_YIELDS, MonthBar, StoreSeries, StoreSpec, YearBar, monthly_changes,
     read_store_series, yearly_averages,
 )
 from cytonn_weekly.common.formatting import PCT, fmt_value, round_half_up
@@ -45,7 +45,7 @@ def source_of(spec: StoreSpec) -> dict[str, str]:
 
 SOURCE_NAME, PROVENANCE = source_of(TBILL_YIELDS)["name"], source_of(TBILL_YIELDS)["provenance"]
 NOT_DRAWN = "The chart is not drawn: the tool's picture is left out and the Word file keeps the placeholder for the team's own chart."
-DRAWN = (TBILL_GROWTH, TBILL_YIELDS, TBILL_SUBSCRIPTION, IMPORT_COVER)     # the store charts the Fixed Income section draws, in the order the issue prints them
+DRAWN = (TBILL_GROWTH, TBILL_YIELDS, TBILL_SUBSCRIPTION, INTERBANK, IMPORT_COVER)     # the store charts the Fixed Income section draws, in the order the issue prints them
 BARS_RULE = ("Each bar is the average yield of the month's 91-day auctions, grouped by value date, less the previous month's, "
              "in basis points; the last bar is the month so far. Worked out by the tool from the stored points. Checked against the "
              "published chart in issue id 901 on cytonnreport.com: 11 of 13 bars matched to the printed decimal; August and "
@@ -106,8 +106,8 @@ def with_bars(series: StoreSeries) -> StoreSeries:
 
 def _drawer(spec: StoreSpec):
     from cytonn_weekly.charts import draw_bars, draw_dual, draw_lines   # matplotlib loads only when a chart is drawn
-    from cytonn_weekly.charts import draw_groups
-    return {"monthly_change": draw_bars, "dual_axis": draw_dual, "yearly_bars": draw_groups}.get(spec.chart, draw_lines)
+    from cytonn_weekly.charts import draw_daily, draw_groups
+    return {"monthly_change": draw_bars, "dual_axis": draw_dual, "yearly_bars": draw_groups, "daily_line": draw_daily}.get(spec.chart, draw_lines)
 
 
 

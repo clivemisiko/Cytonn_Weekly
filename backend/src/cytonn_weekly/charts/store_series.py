@@ -43,7 +43,8 @@ class StoreSpec:
     decimals: int = 2               # display precision of the quoted figures
     label_decimals: int = 1         # display precision of the end labels on the picture, as the published chart prints them
     chart: str = "lines"            # "lines": one line per subject; "monthly_change": one bar a month (``monthly_changes``);
-                                    # "dual_axis": two lines on two axes; "yearly_bars": one bar a tenor and year (``yearly_averages``)
+                                    # "dual_axis": two lines on two axes; "yearly_bars": one bar a tenor and year (``yearly_averages``);
+                                    # "daily_line": one line of daily points, no legend (the interbank rate)
     bars: int = 0                   # monthly_change: how many bars, the last being the month so far
     extra_months: int = 0           # read this many months before the window too (a change needs the month before)
     sources: tuple[tuple[str, str, str], ...] = ()   # (history key, its subject, the line's name) per line, for lines that are different series
@@ -85,7 +86,17 @@ TBILL_SUBSCRIPTION = StoreSpec(
     name="T-Bills Subscription Rates", min_points=100, chart="yearly_bars", decimals=1,
     what="the subscription rate CBK printed in its results for one auction",
 )
-STORE_SPECS = {s.id: s for s in (TBILL_YIELDS, TBILL_GROWTH, IMPORT_COVER, TBILL_SUBSCRIPTION)}
+INTERBANK = StoreSpec(
+    id="interbank",
+    title="Interbank rates chart",
+    caption="The chart below shows the interbank rates in the market over the years",
+    key="fi.interbank.rate", subjects=("Interbank rate",), unit="pct", window_years=4,
+    name="Interbank rates", min_points=800, chart="daily_line", decimals=2, label_decimals=1,
+    sources=(("fi.interbank.rate", "", "Interbank rate"),),
+    newest_days=-3, ceiling_days=0, source="CBK weekly bulletin, Table 3",
+    what="the average interbank rate CBK printed in Table 3 of its weekly bulletin for one day",
+)
+STORE_SPECS = {s.id: s for s in (TBILL_YIELDS, TBILL_GROWTH, IMPORT_COVER, TBILL_SUBSCRIPTION, INTERBANK)}
 
 # The published chart's month labels: "Sept" where the other months have three letters.
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec")

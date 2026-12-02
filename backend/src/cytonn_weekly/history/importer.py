@@ -37,6 +37,7 @@ CATALOG = {
     "fi.tbill.yield": ("pct", "week", "fixed_income", "T-bill average yield, by tenor", 1),
     "fi.tbill.subscription": ("pct", "week", "fixed_income", "T-bill subscription, by tenor", 1),
     # From the weekly bulletins' Table 2 (history/reserves.py): CBK's reserves as it prints them, one point a Thursday.
+    "fi.interbank.rate": ("pct", "day", "fixed_income", "Interbank rate", 1),
     "fi.reserves.usd_mn": ("usd_mn", "week", "fixed_income", "CBK foreign exchange reserves", 1),
     "fi.reserves.months": ("multiple", "week", "fixed_income", "CBK foreign exchange reserves, months of import cover", 1),
     "fi.remittances.total": ("usd_mn", "month", "fixed_income", "Diaspora remittances, total", 1),

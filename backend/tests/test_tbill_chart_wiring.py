@@ -49,7 +49,7 @@ def test_this_weeks_results_are_added_to_the_store_and_the_chart_is_drawn(tmp_pa
     growth = chart(review, "tbill_growth")
     assert growth["status"] == "drawn" and growth["bars"][-1]["label"] == "Oct MTD"
     order = [b["chart_id"] for b in review.section["blocks"] if b.get("kind") == "chart"]
-    assert order == ["tbill_growth", "tbill_yields", "import_cover"]   # as the issue prints them
+    assert order == ["tbill_growth", "tbill_yields", "tbill_subscription", "interbank", "import_cover"]   # as the issue prints them
     assert chart(review, "import_cover")["status"] == "not_drawn"      # this test's store holds no reserves
     assert any(i.kind == "chart" and "where the plotted history comes from" in i.ref for i in review.review_items)
 
