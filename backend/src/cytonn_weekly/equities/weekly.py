@@ -707,21 +707,29 @@ def foreign_block(m: Market) -> dict[str, Any]:
     week = m.week
     rate_notes: list[str] = []
     inputs, expr, missing = _usd_week(m, week, lambda d: _day_flow(m, d), "", rate_notes)
-    if inputs is None:
-        need_rate = [d for d in missing if m.rates.get(d) is None and _day_flow(m, d) is not None]
-        if need_rate:
-            why, fix = f"The CBK rate for {_days(need_rate)} was not found.", foreign_missing(_days(missing))[1]
-        else:
-            why, fix = foreign_missing(_days(missing))
-        return unavailable_block("foreign", title, why, fix)
-    figs = Figures()
     form = m.inputs.analyst
     series = form.wb_foreign()
+    from_sum = False
+    if inputs is None:
+        if series is not None and series.total is not None and series.total.number is not None:
+            # No daily report to work the week's net from: the analysts' own weekly sum on the workbook's foreign positions sheet is the
+            # figure, and the paragraph's notes say so. It is not worked out from the days, so nothing second-reads it.
+            inputs, expr, from_sum = {"weekly_sum": typed(series.total, WB)}, None, True
+        else:
+            need_rate = [d for d in missing if m.rates.get(d) is None and _day_flow(m, d) is not None]
+            if need_rate:
+                why, fix = f"The CBK rate for {_days(need_rate)} was not found.", foreign_missing(_days(missing))[1]
+            else:
+                why, fix = foreign_missing(_days(missing))
+            return unavailable_block("foreign", title, why, fix)
+    figs = Figures()
     net = figs.add("net_flow", "Foreign investors' net position over the week (USD mn)", PLAIN, 1, inputs, expr)
-    if series is not None and series.total is not None:
+    if series is not None and series.total is not None and not from_sum:
         figs.items[-1]["second"] = {"value": series.total.number, "source": f"analyst input from {WB} {series.total.ref}", "decimals": 1}
     value = figs.value("net_flow")
-    notes = [f"Each day's net foreign flow in KES is divided by that day's CBK rate; {week.days_note()}.", *rate_notes]
+    notes = ([f"The week's net position is the analysts' weekly sum on the {WB.lower()}'s '{equities_workbook.FOREIGN_SHEET}' sheet: no "
+              "daily KCB IB report was among this week's inputs, so it is not worked out from the days."] if from_sum else
+             [f"Each day's net foreign flow in KES is divided by that day's CBK rate; {week.days_note()}.", *rate_notes])
     earlier = form.foreign_history()   # the analysts' weekly sums before this week: (the Friday, USD mn, its cell)
     on_form = any(analyst.is_typed(c) for _, _, c in earlier)
     previous = earlier[-1] if earlier and earlier[-1][0] in week.previous.report_dates else None
@@ -769,9 +777,9 @@ def foreign_block(m: Market) -> dict[str, Any]:
                                       "The running total on the last weekly row before the workbook's count restarted for this year."))
             text += f", compared to a {_position(prior.number)} position of USD {was_year} mn recorded in {week.as_at.year - 1}"
     text += "."
+    sources = [] if from_sum else [{"name": f"{kcb.SOURCE_NAME} weekly report"}, {"name": cbk_rates.SOURCE_NAME, "url": cbk_rates.PAGE}]
     return computed_block("foreign", title, text, figs.items,
-                          sources=[{"name": f"{kcb.SOURCE_NAME} weekly report"}, {"name": cbk_rates.SOURCE_NAME, "url": cbk_rates.PAGE}]
-                          + _typed_sources(m.inputs, running, *(c for _, _, c in earlier)), notes=notes)
+                          sources=sources + _typed_sources(m.inputs, running, *(c for _, _, c in earlier)), notes=notes)
 
 
 # ---------------------------------------------------------------------------
