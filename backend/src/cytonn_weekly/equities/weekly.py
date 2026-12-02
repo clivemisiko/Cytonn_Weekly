@@ -96,7 +96,7 @@ CHART_REFERENCE = "Cytonn Weekly #38.2026"
 CHART_AFTER = {"valuation": list(CHARTS)}   # both charts follow the valuation paragraph in #38.2026
 
 UPLOAD = "Upload it under \"This week's inputs\" on the start screen and draft again."
-NEED_WORKBOOK_FOR_CHARTS = ("The equities workbook for this week is not among this week's inputs; the chart is drawn from its history, which the weekly analyst inputs form does not hold.", f"The equities workbook for the week. {UPLOAD}")
+NEED_WORKBOOK_FOR_CHARTS = ("The equities workbook for this week is not among this week's inputs, and the tool's own history of the market P/E and dividend yield is not long enough yet to draw the chart from.", f"The equities workbook for the week, or the workbook's history imported once into the tool. {UPLOAD}")
 NEED_KCB_WEEKLY = ("KCB IB's weekly trading report for this week is not among this week's inputs.",
                    f"KCB IB's weekly report for the Friday. {UPLOAD}")
 # With the weekly report slot hidden (inputs.SHOW_KCB_WEEKLY off), the movers need the workbook's 'Gainers & Losers' sheet.
