@@ -455,12 +455,15 @@ export interface ChartBlock {
     sheet?: string;
     provenance: string;
     cells?: string | null;
-    origin?: "store";
+    origin?: "store" | "history" | "reits";
     name?: string;
     line?: string;
   } | null;
-  /** "store": drawn from the history store, so it has `lines` and no last value, average or stated cell. */
-  origin?: "store";
+  /** "store": drawn from the history store, so it has `lines` and no last value, average or stated cell. "history": the NASI charts drawn
+   *  from the history store's weekly figures: one line, a last value and an average, but no workbook cells and no stated average cell. */
+  origin?: "store" | "history" | "reits";
+  /** "reits": Real Estate's bar chart; each bar pair is a REIT's gain from the inception price and its year-to-date change, as printed. */
+  bars?: { reit: string; inception_gain: string; ytd: string }[];
   lines?: { subject: string; points: number; first: string | null; last: string | null; latest: { display: string; value: string; source: string } | null }[];
   /** A monthly-change store chart (the 91-day yield growth): one bar a month, oldest first. */
   bars?: ChartBar[];

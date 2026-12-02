@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Any, Iterable, Optional
 
+from cytonn_weekly.charts.nasi_store import KEYS, SOURCE_NAME as HISTORY_NAME, read_nasi_store
 from cytonn_weekly.charts.series import ChartSeries, average, check_quoted, compare_average, read_series, windowed
 from cytonn_weekly.charts.specs import AVERAGE_FROM, SPECS, ChartSpec
 from cytonn_weekly.charts.store import sha256
@@ -49,6 +50,9 @@ SERIES_DEFECT_FLAG = "series_defect"   # anything else wrong with the series or 
 
 POINT, AVERAGE, FRESHNESS, DEFECTS, SOURCE = "point", "average", "freshness", "defects", "source"
 PROVENANCE = FIXED_LABELS["analyst_workbook"]      # "from the analyst workbook, not verified"
+HISTORY = "history"      # a block's ``origin`` when the picture was drawn from the history store, not a workbook
+HISTORY_PROVENANCE = "from the team's weekly figures kept in the history store, not verified"
+HISTORY_LINE = "From the team's weekly figures in the history store, not verified."
 NOT_COMPARED = "The chart is not drawn, so its last point and average were not compared with the draft."
 TEAM_CHART_NOTE = "Using the team's own chart: the tool's chart is set aside and the Word file keeps the placeholder."
 _FRESHNESS_DEFECTS = ("stale", "future")
@@ -98,8 +102,9 @@ def _alt(series: ChartSeries, avg: Any) -> str:
 
 
 def chart_block(series: ChartSeries, workbook: str, quoted: dict[str, Any], png: Optional[bytes],
-                series_json: Optional[bytes]) -> dict[str, Any]:
+                series_json: Optional[bytes], origin: Optional[str] = None) -> dict[str, Any]:
     spec, bid = series.spec, f"chart_{series.spec.id}"
+    kept = origin == HISTORY
     subject = lambda key: f"{bid}#{key}"   # noqa: E731
     drawn = series.drawn and png is not None
     avg = average(series) if series.points else None
@@ -127,12 +132,14 @@ def chart_block(series: ChartSeries, workbook: str, quoted: dict[str, Any], png:
     else:
         checks[DEFECTS].append(_flag(SERIES_DEFECT_FLAG, subject(DEFECTS), NOT_COMPARED))
 
-    return {
+    source = ({"origin": HISTORY, "name": f"{workbook}, series {KEYS[spec.id]}", "provenance": HISTORY_PROVENANCE, "line": HISTORY_LINE}
+              if kept else {"workbook": workbook, "sheet": spec.sheet, "provenance": PROVENANCE,
+                            "cells": f"{series.col}{min(rows)}:{series.col}{max(rows)}" if rows else None})
+    block = {
         "kind": "chart", "id": bid, "chart_id": spec.id, "title": spec.title, "caption": spec.caption,
         "status": "drawn" if drawn else "not_drawn", "unit": spec.unit,
         "reason": None, "unblock": None,
-        "source": {"workbook": workbook, "sheet": spec.sheet, "provenance": PROVENANCE,
-                   "cells": f"{series.col}{min(rows)}:{series.col}{max(rows)}" if rows else None},
+        "source": source,
         "points": len(series.points),
         "window": {"years": spec.window_years, "first": shown[0].day.isoformat(), "last": shown[-1].day.isoformat(),
                    "points": len(shown)} if shown else None,
@@ -148,6 +155,9 @@ def chart_block(series: ChartSeries, workbook: str, quoted: dict[str, Any], png:
         "defects": [asdict(d) | {"cells": list(d.cells)} for d in series.defects],
         "checks": checks,
     }
+    if kept:
+        block["origin"] = HISTORY
+    return block
 
 
 def no_workbook_block(spec: ChartSpec, reason: str, unblock: str) -> dict[str, Any]:
@@ -163,30 +173,41 @@ def no_workbook_block(spec: ChartSpec, reason: str, unblock: str) -> dict[str, A
 
 def chart_blocks(book: Optional[Workbook], workbook: str, week_ending: date, quoted: dict[str, Any],
                  missing: tuple[str, str], on_event: Optional[Observer] = None,
-                 specs: Iterable[ChartSpec] = SPECS.values()) -> tuple[list[dict[str, Any]], dict[str, dict[str, bytes]]]:
+                 specs: Iterable[ChartSpec] = SPECS.values(),
+                 db_path: Optional[Any] = None) -> tuple[list[dict[str, Any]], dict[str, dict[str, bytes]]]:
     """Each chart's block, and the files of the drawn ones ({chart_id: {"png", "json"}}).
 
-    With no workbook (``book`` None) each chart is a ``no_workbook`` block saying why
-    (``missing``: reason, what unblocks it) and is reported as a skipped part.  ``quoted`` maps the section's figure keys to
-    what its draft prints.
+    A chart is drawn from the uploaded workbook when it can give it.  When there is no workbook, or the workbook cannot
+    give the chart (not updated for this week, say) and the history store can (charts/nasi_store.py), it is drawn from the
+    store, and its block says so (``origin`` "history").  With neither (``book`` None and nothing in the store) each chart is a
+    ``no_workbook`` block saying why (``missing``: reason, what unblocks it) and is reported as a skipped part.  ``quoted``
+    maps the section's figure keys to what its draft prints.
     """
     from cytonn_weekly.charts.draw import render_png      # matplotlib loads only when a chart is drawn
 
     blocks: list[dict[str, Any]] = []
     files: dict[str, dict[str, bytes]] = {}
     for spec in specs:
-        if book is None:
+        series, origin, label = None, None, workbook
+        if book is not None:
+            emit(on_event, PIECE_STARTED, spec.title)
+            series = fetch_source(on_event, f"{workbook}, '{spec.sheet}' ({spec.header})", read_series, book, spec, week_ending)
+        if series is None or not series.drawn:
+            kept = read_nasi_store(db_path, spec, week_ending)
+            if kept.drawn:
+                if book is None:
+                    emit(on_event, PIECE_STARTED, spec.title)
+                series, origin, label = kept, HISTORY, HISTORY_NAME
+        if series is None:
             blocks.append(no_workbook_block(spec, *missing))
             emit(on_event, PART_SKIPPED, spec.title, detail=missing[0])
             continue
-        emit(on_event, PIECE_STARTED, spec.title)
-        series = fetch_source(on_event, f"{workbook}, '{spec.sheet}' ({spec.header})", read_series, book, spec, week_ending)
         png = render_png(series) if series.drawn else None
-        series_json = series_file(series, workbook) if png else None
-        blocks.append(chart_block(series, workbook, quoted, png, series_json))
+        series_json = series_file(series, label) if png else None
+        blocks.append(chart_block(series, label, quoted, png, series_json, origin))
         if png:
             files[spec.id] = {"png": png, "json": series_json}
-            emit(on_event, PIECE_FINISHED, spec.title, detail="drawn")
+            emit(on_event, PIECE_FINISHED, spec.title, detail="drawn from the history store" if origin else "drawn")
         else:
             stop = next(d.message for d in series.defects if d.blocking)
             emit(on_event, PART_SKIPPED, spec.title, detail=f"Not drawn: {stop}")
@@ -208,6 +229,11 @@ def chart_parts(b: dict[str, Any]) -> list[Part]:
     if b.get("origin") == "store":     # read from the history store, not a workbook: no average, no quoted figure
         from cytonn_weekly.charts.store_block import store_parts
         return store_parts(b)
+    if b.get("origin") == "reits":     # Real Estate's REIT bar chart: worked out from NSE's Ibuka summaries
+        from cytonn_weekly.charts.reit_chart import reit_parts
+        return reit_parts(b)
+    if b.get("origin") == HISTORY:     # read from the history store: the last point is the typed weekly figure, no AVERAGE cell
+        return _history_parts(b)
     last, avg, src = b["last_value"], b["average"], b["source"]
     stated = b.get("stated") or {}
     average_note = (f"Worked out by the tool as the mean of {avg['cells']}, every point dated {avg['from']} or later "
@@ -225,6 +251,25 @@ def chart_parts(b: dict[str, Any]) -> list[Part]:
         Part(SOURCE, f"{title}: where the plotted history comes from", NOT_AUTO_VERIFIED,
              f"From the analyst workbook, not verified: {src['workbook']}, '{src['sheet']}'!{src['cells']}. No second source "
              "checks the history; only the last point and the average are compared with the draft."),
+    ]
+
+
+def _history_parts(b: dict[str, Any]) -> list[Part]:
+    title, last, avg, src = b["title"], b["last_value"], b["average"], b["source"]
+    average_note = (f"Worked out by the tool as the mean of the {avg['count']} stored points dated {avg['from']} or later, not only "
+                    f"the {b['window']['years']} years shown. It is compared with the average the draft prints; the workbook's own "
+                    "AVERAGE cell is not read for a chart drawn from the history store.")
+    return [
+        Part(POINT, f"{title}: last plotted point, {last['display']} on {b['newest_date']}", NOT_AUTO_VERIFIED,
+             "It is the figure typed on the weekly form for this week, so it equals the figure the draft quotes by construction. "
+             f"{HISTORY_PROVENANCE[0].upper()}{HISTORY_PROVENANCE[1:]}."),
+        Part(AVERAGE, f"{title}: average line, {avg['display']}", NOT_AUTO_VERIFIED, average_note),
+        Part(FRESHNESS, f"{title}: newest point dated {b['newest_date']}", CLEAN, None),
+        Part(DEFECTS, f"{title}: points of the series", CLEAN, None),
+        Part(SOURCE, f"{title}: where the plotted history comes from", NOT_AUTO_VERIFIED,
+             f"{HISTORY_PROVENANCE[0].upper()}{HISTORY_PROVENANCE[1:]} ({src['name']}): the team's workbook history, imported once, "
+             "and each week's figure typed on the weekly form since. No second source checks the history; only the average is compared "
+             "with the draft."),
     ]
 
 

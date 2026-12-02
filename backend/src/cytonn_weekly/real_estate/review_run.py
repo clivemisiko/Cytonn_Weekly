@@ -17,6 +17,9 @@ from dataclasses import replace
 from datetime import date
 from typing import Any, Callable, Optional
 
+from cytonn_weekly.charts import reit_chart
+from cytonn_weekly.charts.reit_chart import reit_chart_block
+from cytonn_weekly.charts.store import attach as attach_chart_files
 from cytonn_weekly.common import sources as source_store
 from cytonn_weekly.common.computed import PLAIN_PCT, carried_block, computed_block
 from cytonn_weekly.common.formatting import PRICE
@@ -247,8 +250,11 @@ def industry_briefs(friday: date) -> list[NarrativeBrief]:
             for n, ids in enumerate(reports.values())]
 
 
-def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, Any], have: Optional[set[str]] = None) -> dict[str, Any]:
-    """Sector by sector in the issue's order: a sector with a drafted piece, else a part saying why it is not included."""
+def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, Any], have: Optional[set[str]] = None,
+            week_ending: Optional[date] = None, files: Optional[dict[str, dict[str, bytes]]] = None) -> dict[str, Any]:
+    """Sector by sector in the issue's order: a sector with a drafted piece, else a part saying why it is not included.
+
+    With ``week_ending`` the REITs bar chart is drawn after the REITs paragraph, and the files of a drawn chart are added to ``files``."""
     pieces = {p["brief_id"]: p for p in draft["pieces"]}
     skipped = draft.get("skipped", {})
     blocks: list[dict[str, Any]] = []
@@ -270,17 +276,27 @@ def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, An
             blocks.append(closing[b.id])
     if (prices := reits_prices_block(reits)) is not None:
         blocks.append(prices)
+    chart = None
+    if prices is not None and week_ending is not None:   # the REITs bar chart, worked out from the same Ibuka rows
+        chart, drawn_files = reit_chart_block(reits, week_ending)
+        blocks.append(chart)
+        if files is not None:
+            files.update(drawn_files)
     blocks.append({**table_block("reits", "REITs weekly performance", fetcher.COLUMNS, reits["rows"], "reit", "name",
                                  {"name": fetcher.SOURCE_NAME, "url": reits["source_url"], "as_of": reits["as_of"]}),
                    "sector": "reits", "export": False})   # the review screen's table; the Word file prints the paragraph
     blocks.append(standing)
     blocks.append(analyst_block("outlook_reits", REITS_OUTLOOK, "reits", outlook=True))
     sectors = {b["sector"] for b in blocks if b["kind"] == "narrative"}
-    return {
+    content = {
         "section": SECTION, "title": TITLE, "week_start": draft["week_start"], "week_end": draft["week_end"],
         "blocks": numbered(blocks), "pieces_found": len(sectors), "pieces_expected": len(SECTOR_BRIEFS),
         "shortfall": len(SECTOR_BRIEFS) - len(sectors), "warnings": list(draft["warnings"]) + list(reits["warnings"]),
     }
+    if chart is not None:   # where the Word export prints it: after the REITs paragraph, as the issue does
+        content["chart_notes"] = [reit_chart.CAPTION]
+        content["chart_after"] = {"reits_prices": [reit_chart.CAPTION]}
+    return content
 
 
 def build_real_estate_review(
@@ -316,6 +332,9 @@ def build_real_estate_review(
     drafting = [r for b in SECTOR_BRIEFS if b.id in have for r in (industry_briefs(friday) if b.id == "industry" else [b])]
     draft = draft_pieces(drafting, len(drafting), provider=provider or get_narrative_provider(), today=today, on_event=on_event)
     draft["warnings"] = warnings + draft["warnings"]
-    content = compose(draft, reits, standing_block(approved, issue), have)
+    chart_files: dict[str, dict[str, bytes]] = {}
+    content = compose(draft, reits, standing_block(approved, issue), have, friday, chart_files)
     report_blocks(on_event, content)
-    return build_review(content, check_section(content, on_event))
+    review = build_review(content, check_section(content, on_event))
+    attach_chart_files(review, chart_files)   # written under the run id once the review is saved
+    return review

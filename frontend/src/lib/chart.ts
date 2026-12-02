@@ -15,6 +15,7 @@ export function chartState(block: ChartBlock): { key: "team" | "drawn" | "not_dr
  */
 export function chartFacts(block: ChartBlock): { label: string; value: string }[] {
   if (block.origin === "store") return storeFacts(block);
+  if (block.origin === "reits") return reitFacts(block);
   if (block.status !== "drawn" || !block.last_value || !block.average || !block.window || !block.newest_date) return [];
   return [
     { label: "Points read", value: String(block.points) },
@@ -22,6 +23,15 @@ export function chartFacts(block: ChartBlock): { label: string; value: string }[
     { label: "Newest point", value: friendlyDate(block.newest_date) },
     { label: "Last value", value: block.last_value.display },
     { label: "Average", value: `${block.average.display}, ${block.average.count} points since ${friendlyDate(block.average.first)}` },
+  ];
+}
+
+/** Facts of the REITs bar chart: the NSE summary it rests on and each REIT's two bars as printed. */
+function reitFacts(block: ChartBlock): { label: string; value: string }[] {
+  if (block.status !== "drawn" || !block.newest_date) return [];
+  return [
+    { label: "NSE summary", value: friendlyDate(block.newest_date) },
+    ...(block.bars ?? []).map((b) => ({ label: b.reit, value: `${b.inception_gain} since inception, ${b.ytd} year to date` })),
   ];
 }
 
@@ -51,7 +61,7 @@ function storeFacts(block: ChartBlock): { label: string; value: string }[] {
 export function provenanceLine(block: ChartBlock): string {
   const s = block.source;
   if (block.status !== "drawn" || !s) return "";
-  if (block.origin === "store") return `${s.provenance[0].toUpperCase()}${s.provenance.slice(1)} (${s.name}).`;
+  if (block.origin === "store" || block.origin === "history" || block.origin === "reits") return `${s.provenance[0].toUpperCase()}${s.provenance.slice(1)} (${s.name}).`;
   const where = `${s.workbook}, '${s.sheet}'${s.cells ? `!${s.cells}` : ""}`;
   return `${s.provenance[0].toUpperCase()}${s.provenance.slice(1)} (${where}).`;
 }

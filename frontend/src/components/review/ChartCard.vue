@@ -148,7 +148,7 @@ async function chooseTeamChart() {
     <div v-if="block.status !== 'no_workbook'" class="space-y-2 md:pl-11">
       <div class="flex flex-wrap items-center gap-2">
         <Button
-          v-if="drawn"
+          v-if="drawn && block.origin !== 'reits'"
           variant="ghost"
           size="sm"
           :aria-expanded="showPoints"

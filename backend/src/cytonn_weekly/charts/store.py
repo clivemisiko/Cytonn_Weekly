@@ -19,6 +19,7 @@ from cytonn_weekly import paths
 from cytonn_weekly.charts.specs import SPECS
 from cytonn_weekly.charts.store_series import STORE_SPECS
 
+REIT_CHART_ID = "reits_performance"    # Real Estate's REIT bar chart (charts/reit_chart.py, which imports this module)
 MMF_ID = "money_market"      # the money-market chart (charts/mmf_block.py), which is not read from a series or the store
 
 _DEFAULT_ROOT = paths.DATA_DIR / "charts"
@@ -56,6 +57,11 @@ def attach(review: Any, files: dict[str, dict[str, bytes]]) -> None:
     setattr(review, _FILES, dict(files))
 
 
+def attached(review: Any) -> dict[str, dict[str, bytes]]:
+    """The files still held on a review that is not saved yet (empty once saved)."""
+    return dict(getattr(review, _FILES, None) or {})
+
+
 def persist(review: Any, root: Optional[Union[Path, str]] = None) -> list[Path]:
     """Write the attached files under the review's run id, once.  Raises FileExistsError rather than overwrite."""
     files: dict[str, dict[str, bytes]] = getattr(review, _FILES, None) or {}
@@ -78,8 +84,8 @@ def persist(review: Any, root: Optional[Union[Path, str]] = None) -> list[Path]:
 
 
 def _known(chart_id: str) -> str:
-    if chart_id not in SPECS and chart_id not in STORE_SPECS and chart_id != MMF_ID:
-        raise UnknownChart(f"no chart {chart_id!r}; known charts: {', '.join(sorted({*SPECS, *STORE_SPECS, MMF_ID}))}")
+    if chart_id not in SPECS and chart_id not in STORE_SPECS and chart_id not in (REIT_CHART_ID, MMF_ID):
+        raise UnknownChart(f"no chart {chart_id!r}; known charts: {', '.join(sorted({*SPECS, *STORE_SPECS, REIT_CHART_ID, MMF_ID}))}")
     return chart_id
 
 
@@ -89,6 +95,8 @@ def read_file(run_id: int, chart_id: str, ext: str, what: str, expected_sha256: 
     _known(chart_id)
     if not expected_sha256:
         raise ChartFileMissing(f"run {run_id} has no drawn chart {chart_id!r}")
+    if run_id is None:
+        raise ChartFileMissing(f"the review is not saved yet, so chart {chart_id!r} has no stored {what} file")
     path = root_dir(root) / str(int(run_id)) / f"{chart_id}.{ext}"
     try:
         data = path.read_bytes()
