@@ -19,6 +19,7 @@ import { SHOW_CHAT } from "@/lib/features";
 import { type Folds, type Step, focusProblems, foldKeys, foldedAll, noDocumentsLine, openingStep, plural, prepareCounts, prepareSteps, readFocus, splitSteps, writeFocus } from "@/lib/prepare";
 import { MARKS } from "@/lib/railmarks";
 import type { RailState } from "@/lib/shell";
+import { screenHref } from "@/lib/run";
 import { usesSources } from "@/lib/sources";
 import { MAX_SECTIONS, MAX_SECTION_TITLE, MAX_TOPIC, sectionTitles, sectionsProblem, topicLength } from "@/lib/topic";
 import type { AnalystForm, AppConfig, Drafting, ExportStatus, ReportChoice, SectionSummary, SourcePiece } from "@/lib/types";
@@ -40,6 +41,8 @@ const props = defineProps<{
 const emit = defineEmits<{ changed: []; conversation: [] }>();
 
 const week = computed(() => weekOf(props.report.period));
+/** This section's last draft, reviewed exactly as the dashboard shows it, instead of the conversation view. */
+const draftReviewTo = computed(() => (props.section.latest ? screenHref(props.report, { review: props.section.latest.run_id }) : props.conversationTo));
 const readiness = shallowRef<Readiness | null>(null);
 const form = shallowRef<AnalystForm | null>(null);
 const pieces = shallowRef<SourcePiece[] | null>(null);
@@ -429,7 +432,7 @@ const mark = computed(() => MARKS[props.state ?? "unknown"]);
             <p class="text-sm text-muted-foreground">Draft this section using what’s in place. Anything still missing comes back as a named gap, never as invented text.</p>
             <p v-if="card.kind === 'blocked' || card.kind === 'none'" class="text-sm">{{ card.why }}</p>
             <p v-else-if="card.kind === 'running' || card.kind === 'queued'" class="text-sm">This section is being drafted. <template v-if="SHOW_CHAT"><RouterLink :to="conversationTo" :class="LINK">Open the conversation</RouterLink> to follow it.</template><RouterLink v-else :to="conversationTo" :class="LINK">Follow the draft</RouterLink></p>
-            <RouterLink v-else-if="!SHOW_CHAT && hasDraftWork(section, drafting)" :to="conversationTo" :class="['inline-flex min-h-11 items-center text-sm', LINK]">Open the draft</RouterLink>
+            <RouterLink v-else-if="!SHOW_CHAT && hasDraftWork(section, drafting)" :to="draftReviewTo" :class="['inline-flex min-h-11 items-center text-sm', LINK]">View review</RouterLink>
           </div>
           <div v-if="card.kind === 'ready' || card.kind === 'failed'" class="space-y-1 text-center max-sm:w-full">
             <Button class="min-h-11 px-6 max-sm:w-full" :aria-disabled="blocked || undefined" aria-describedby="prepare-draft-caption" @click="!blocked && create()">

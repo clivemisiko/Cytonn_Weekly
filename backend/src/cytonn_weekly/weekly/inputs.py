@@ -77,9 +77,11 @@ SLOTS: tuple[Slot, ...] = (
     Slot(EQUITIES_WORKBOOK, "Equities workbook", "xlsx", False, False, False,
          "The equities team's workbook, updated for the Friday (index levels, turnover, foreign flows, "
          "market P/E, Universe of Coverage).", sections=("equities",)),
-    Slot(FI_WORKBOOK, "Fixed income workbook", "xlsx", False, False, False,
-         "The fixed income mastersheet, updated for the week's auction (T-bills, money market funds, Eurobonds, "
-         "government borrowing).", sections=("fixed_income",)),
+    Slot(FI_WORKBOOK, "Fixed income workbook", "xlsx", True, False, False,
+         "Optional. The fixed income mastersheet, updated for the week's auction. The draft no longer needs it: "
+         "T-bills, money market funds, Eurobonds and government borrowing are typed on the weekly form or read from "
+         "CBK's own bulletins and results. Upload it only to cross-check those against the mastersheet; a difference "
+         "shows as a flagged item.", sections=("fixed_income",)),
     Slot(KCB_DAILY, "KCB IB daily trading reports", "pdf", False, True, False,
          "One per trading day, Monday to Friday. Each is filed under the date printed in it.", sections=("equities",)),
     Slot(KCB_WEEKLY, "KCB IB weekly trading report", "pdf", False, False, False,
