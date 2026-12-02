@@ -125,7 +125,7 @@ _SUPPLIED_FIELDS = ("numeral", "kind", "id", "title", "body_md", "supplied_by", 
 # A chart drawn from the analyst workbook (charts/block.py): metadata only; its checks reach the screen as review items.
 _CHART_FIELDS = ("numeral", "kind", "id", "chart_id", "title", "caption", "status", "unit", "reason", "unblock",
                  "alt", "source", "points", "window", "newest_date", "last_value", "average", "stated", "png_sha256", "defects",
-                 "origin", "lines", "bars")   # origin: "store", "history" or "reits"; lines (T-bill chart) and bars (REITs chart) have no workbook cells
+                 "origin", "lines", "bars", "reit_bars")   # origin: "store", "history" or "reits"; lines (T-bill chart) and bars (REITs chart) have no workbook cells
 
 
 def _charts_to_add_by_hand(review: CoordinatorReview) -> list[str]:
