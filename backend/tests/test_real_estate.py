@@ -81,9 +81,9 @@ def test_review_closes_with_reits_and_checks_clean():
     blocks = review.section["blocks"]
     assert review.section["section"] == SECTION
     assert [b["id"] for b in blocks] == ["sector_industry", "industry_closing", "sector_residential", "sector_land",
-                                         "sector_hospitality", "sector_mixed_use", "sector_infrastructure", "reits_prices", "reits",
+                                         "sector_hospitality", "sector_mixed_use", "sector_infrastructure", "reits_prices", "chart_reits_performance", "reits",
                                          "standing", "outlook_reits"]
-    assert _reits_block(review)["numeral"] == "IX" and _reits_block(review)["export"] is False
+    assert _reits_block(review)["numeral"] == "X" and _reits_block(review)["export"] is False
     assert _reits_block(review)["rows"][1] == {"reit": "ACORN_I", "name": "Acorn I-REIT", "price": "24.4", "inception_gain_pct": "22.2%"}
     rows = [i for i in review.review_items if i.kind == TABLE_ROW]
     assert len(rows) == 3 and all(i.status == CLEAN for i in rows)
