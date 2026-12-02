@@ -56,7 +56,7 @@ def _lists(section: str, piece: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
         except (OSError, ValueError):
             own = None
         if own:
-            return (own.domain, *own.hosts), ()
+            return (own.domain, *own.hosts), entry[NEWS]   # a company's results may also be found in the section's news sites (never a table figure)
     chosen = entry["pieces"].get(_norm(piece), entry)
     if _norm(piece) in entry["company_sites"]:   # the earnings piece reads every listed company's own site (companies.json)
         try:

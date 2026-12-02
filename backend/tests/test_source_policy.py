@@ -247,3 +247,11 @@ def test_a_found_pdf_dated_by_itself_in_the_week_is_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(src, "read_pdf", lambda body: (PARAGRAPH * 3, "A PDF title", "2026-11-05"))
     saved, _ = gather_real_fetch(tmp_path, Getter(reply(b"%PDF-1.4 not really", content_type="application/pdf")), "2026-11-06")
     assert [s.published_date for s in saved] == ["2026-11-05"]
+
+
+def test_equities_company_pieces_may_search_the_news_sites_but_never_the_ones_never_read():
+    assert sp.kind_for("equities", "Absa Bank Kenya", "absabank.co.ke") == "named"
+    assert sp.kind_for("equities", "Absa Bank Kenya", "www.the-star.co.ke") == "news"
+    assert sp.kind_for("equities", "Absa Bank Kenya", "businessdailyafrica.com") is None
+    assert "capitalfm.co.ke" in sp.search_hosts("equities", "Absa Bank Kenya")
+    assert sp.kind_for("fixed_income", "T-bills", "the-star.co.ke") is None   # news for the equities section only
