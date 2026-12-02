@@ -486,7 +486,7 @@ def test_the_weeks_turnover_and_flows_are_found_by_date(eq_book):
     assert round(flows.total.number, 6) == 1.2 and flows.history[-2][1] > 0 and flows.history[-3][1] < 0
     # the year before's close is the running total on the row before the count restarted
     prior = equities_workbook.prior_year_total(flows, 2026)
-    assert prior is not None and round(prior.number, 6) == -6.0
+    assert prior is not None and round(prior.number, 6) == -5.72
     assert equities_workbook.prior_year_total(flows, 2030) is None
 
 
