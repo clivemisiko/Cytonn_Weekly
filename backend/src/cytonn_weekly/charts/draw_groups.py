@@ -84,16 +84,20 @@ def figure(series: StoreSeries) -> Figure:
     ax.set_ylim(0, top)
     ax.set_xlim(-0.6, len(groups) - 0.4)
     ax.grid(False)
-    width = 0.2
+    width = 0.26      # three bars of a group take 0.84 of the way to the next group; a printed rate ('109.7%') is about as wide as one bar
     for k, (tenor, colour) in enumerate(zip(tenors, colours)):
         xs, ys = [], []
         for i, g in enumerate(groups):
             value = next(v for s, v, _ in g.averages if s == tenor)
-            x = i + (k - (len(tenors) - 1) / 2) * (width + 0.02)
-            xs.append(x), ys.append(float(value))
-            ax.annotate(label(value), (x, float(value)), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                        gid=f"bar-label-{g.year}-{tenor}", **{**text, "fontsize": theme.CHART_TEXT_PT - 1})
+            xs.append(i + (k - (len(tenors) - 1) / 2) * (width + 0.02))
+            ys.append(float(value))
         ax.bar(xs, ys, width=width, color=colour, gid=f"bars-{tenor}")
+        # The rates are drawn after the bars and above them (an explicit zorder: matplotlib 3.11 left them under the bars when they were
+        # added first).
+        for i, (g, x, y) in enumerate(zip(groups, xs, ys)):
+            value = next(v for s, v, _ in g.averages if s == tenor)
+            ax.annotate(label(value), (x, y), xytext=(0, 3), textcoords="offset points", ha="center", va="bottom", zorder=5,
+                        gid=f"bar-label-{g.year}-{tenor}", **{**text, "fontsize": theme.CHART_TEXT_PT - 2})
     ax.axhline(0, color=theme.CHART_AXIS_LINE, linewidth=0.8)
     ax.set_xticks(range(len(groups)), labels=[g.label for g in groups], **text)
     marks = list(range(0, top + 1, step))

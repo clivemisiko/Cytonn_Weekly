@@ -3,7 +3,7 @@
 The same matplotlib rules as the other drawers (``Figure`` and the Agg canvas directly, never pyplot, no global setting, the font named
 on every text), the same theme and title, the same 6.0 x 3.0 in at 200 dpi.  As the published chart (issue #38, looked at): months of
 cover on the left axis, reserves in USD billion on the right, a red dashed line at the statutory 4.0 months labelled "Statutory
-Requirement", an end label on each line (months to one decimal, reserves in billions to one), the legend below.  The axis rules are
+Requirement", an end label on each line (months to one decimal, reserves in billions to one), the legend below.  The end labels sit inside the picture, the higher line's above it and the lower's below.  The axis rules are
 inferred from that one chart.  A float only places a point; the labels are worked out from the points' own Decimals and rounded half up.
 """
 
@@ -18,7 +18,7 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
 from cytonn_weekly.charts import draw
-from cytonn_weekly.charts.draw_lines import LABEL_GAP_PX, spread, ticks
+from cytonn_weekly.charts.draw_lines import ticks
 from cytonn_weekly.charts.store_series import StoreSeries
 from cytonn_weekly.common import report_theme as theme
 from cytonn_weekly.common.formatting import round_half_up
@@ -97,19 +97,21 @@ def figure(series: StoreSeries) -> Figure:
     ax.set_xlim(marks[0] if first < marks[0] else first, max(months.points[-1].day, reserves.points[-1].day))
 
     requirement = ax.axhline(STATUTORY_MONTHS, color=theme.RED, linewidth=theme.AVERAGE_LINE_PT, linestyle="--", gid="statutory-line")
-    ax.annotate(STATUTORY_LABEL, (ax.get_xlim()[0], STATUTORY_MONTHS), xytext=(4, 3), textcoords="offset points", ha="left", va="bottom",
+    ax.annotate(STATUTORY_LABEL, (ax.get_xlim()[0], STATUTORY_MONTHS), xytext=(4, -3), textcoords="offset points", ha="left", va="top",
                 gid="statutory-label", **text)
     ax.plot([p.day for p in months.points], month_values, color=COLOURS[0], linewidth=theme.CHART_LINE_PT)
     ax2.plot([p.day for p in reserves.points], bn_values, color=COLOURS[1], linewidth=theme.CHART_LINE_PT)
 
-    # End labels: each at its line's last point, pushed apart where the two finish close together (they share the picture, not an axis).
+    # End labels: inside the picture, left of each line's last point (the right axis' own numbers sit outside it).  The higher line's label
+    # goes above its line and the lower line's below, so the two never meet, however close the lines finish (they share the picture, not an axis).
     ends = [("months", ax, months.points[-1], month_values[-1], label(months.points[-1].value)),
             ("reserves", ax2, reserves.points[-1], bn_values[-1], label(billions(reserves.points[-1].value)))]
     px = [float(a.transData.transform((draw.date2num(p.day), v))[1]) for _, a, p, v, _ in ends]
-    placed = spread(px, LABEL_GAP_PX)
-    for (name, a, p, v, shown), was, now in zip(ends, px, placed):
-        a.annotate(shown, (p.day, v), xytext=(4, (now - was) * 72 / draw.DPI), textcoords="offset points", ha="left", va="center",
-                   annotation_clip=False, gid=f"end-label-{name}", **text)
+    upper = px.index(max(px))
+    for i, (name, a, p, v, shown) in enumerate(ends):
+        above = i == upper
+        a.annotate(shown, (p.day, v), xytext=(-3, 6 if above else -6), textcoords="offset points", ha="right",
+                   va="bottom" if above else "top", annotation_clip=False, gid=f"end-label-{name}", **text)
 
     ax.set_xticks(marks, labels=[f"{d:%b-%y}" for d in marks], rotation=90, **text)
     ax.set_yticks(month_marks, labels=[f"{v:.1f}" for v in month_marks], **text)

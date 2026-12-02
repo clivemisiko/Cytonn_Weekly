@@ -49,11 +49,22 @@ def test_two_lines_two_axes_the_statutory_line_and_an_end_label_on_each():
     assert any(l.get_gid() == "statutory-line" and list(l.get_ydata()) == [4.0, 4.0] for l in ax.lines)
 
 
-def test_the_end_labels_are_kept_apart_when_the_lines_finish_together():
-    fig = dd.figure(series(months_end="6.0", reserves_end="14400"))      # 6.0 of 2..7 and 14.4 of 0..18 both sit four fifths up
-    fig.canvas.draw()
-    ys = sorted(t.get_window_extent().y0 for a in fig.axes for t in a.texts if (t.get_gid() or "").startswith("end-label-"))
-    assert ys[1] - ys[0] >= dd.LABEL_GAP_PX - 2
+def test_the_end_labels_never_meet_and_sit_inside_the_picture_whenever_the_lines_finish():
+    for months_end, reserves_end in (("6.0", "14400"), ("5.0", "10000"), ("6.5", "5000")):
+        fig = dd.figure(series(months_end=months_end, reserves_end=reserves_end))   # together, apart, and in either order
+        fig.canvas.draw()
+        boxes = sorted((t.get_window_extent() for a in fig.axes for t in a.texts if (t.get_gid() or "").startswith("end-label-")),
+                       key=lambda b: b.y0)
+        assert len(boxes) == 2 and boxes[1].y0 >= boxes[0].y1                       # one above the other, not overlapping
+        plot_right = fig.axes[0].get_window_extent().x1
+        assert all(b.x1 <= plot_right + 1 for b in boxes)                           # inside the plot, clear of the right axis' numbers
+
+
+def test_the_statutory_label_sits_under_its_line():
+    fig = dd.figure(series())
+    ax = fig.axes[0]
+    label = next(t for t in ax.texts if t.get_gid() == "statutory-label")
+    assert label.get_va() == "top"
 
 
 def test_the_png_is_six_by_three_inches_at_200_dpi():
