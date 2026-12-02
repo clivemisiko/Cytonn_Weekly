@@ -400,6 +400,7 @@ def _chart(doc, caption: str, chart: Optional[dict[str, Any]], review: Coordinat
         return _red_line(doc, PICTURE_UNVERIFIED)
     if chart.get("origin") in ("store", "reits") and chart.get("print_caption", True):
         # The section's text does not carry this chart's lead-in (the tool drew it from the history store or NSE's summaries), so it is printed here.
+        doc.add_paragraph(chart["caption"]).paragraph_format.keep_with_next = True
     para = doc.add_paragraph()
     para.alignment = WD_ALIGN_PARAGRAPH.CENTER
     para.paragraph_format.keep_with_next = True      # the line below stays on the picture's page
