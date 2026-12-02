@@ -131,3 +131,32 @@ def test_structured_stubs_fail_loudly():
         stubs.fetch_cbk_mortgage_stats(2025)
     with pytest.raises(NotImplementedError, match="price index"):
         stubs.fetch_residential_price_index("2025Q4")
+
+
+OLD_LAYOUT_TABLE = [[
+    ["Closing Total Total Issued Market\nSecurity Highest Price (KES) Lowest Price (KES) Unit Price (KES) Weekly Volume (KES) "
+     "Weekly Turnover (KES) Units Capitalisation (KES)", None, None, None, None, None, None, None],
+    ["ACORN D-REIT", "2 7.36", "2 6.68", "2 7.36", "-", "-", "275,869,935", "7 ,547,801,422"],
+    ["ACORN I-REIT", "2 3.24", "2 2.91", "2 3.24", "-", "-", "350,377,644", "8 ,142,776,447"],
+    ["ILAM FAHARI-I REIT", "1 1.00", "11.00", "11.00", "-", "-", "180,972,300", "1 ,990,695,300"],
+]]
+
+
+def test_parse_tables_reads_the_2025_layout_that_has_no_segment_column():
+    got = fetcher.parse_tables(OLD_LAYOUT_TABLE)
+    assert {k: v["price"] for k, v in got.items()} == {"ACORN D-REIT": 27.36, "ACORN I-REIT": 23.24, "ILAM FAHARI-I REIT": 11.0}
+    assert got["ACORN D-REIT"]["market_cap"] == 7547801422
+
+
+def test_the_year_start_summary_is_found_among_earlier_fridays_and_dated(monkeypatch):
+    prices = {"2026-09-25": 29.65, "2025-12-05": 27.36}
+
+    def parse(body):
+        day = body.decode()
+        return {"as_of": day, "reits": {n: {"price": prices[day], "market_cap": 1e9} for _, _, n in fetcher.REITS}}
+
+    monkeypatch.setattr(fetcher, "parse_pdf", parse)
+    files = {fetcher.ibuka_url(date(2026, 9, 25)): b"2026-09-25", fetcher.ibuka_url(date(2025, 12, 5)): b"2025-12-05"}
+    out = fetcher.fetch_reits(date(2026, 9, 25), get=_getter(files))
+    assert out["ytd_base_as_of"] == "2025-12-05" and out["rows"][0]["ytd_base_price"] == 27.36
+    assert any("2025-12-05" in w and "not the year end" in w for w in out["warnings"])

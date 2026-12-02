@@ -35,6 +35,10 @@ from cytonn_weekly.common.http import NotFound, http_get_pdf
 URL_PATTERN = "https://www.nse.co.ke/wp-content/uploads/Unquoted-Securities-Platform-Ibuka-Weekly-Summary_{:%d-%m-%Y}.pdf"
 SOURCE_NAME = "NSE USP (Ibuka) weekly summary"
 MAX_LOOKBACK_DAYS = 14
+# The year-start summary: NSE published none between 5 Dec 2025 and January 2026 (summaries came every second Friday then), so the
+# search for it goes on, Fridays only, up to this many days before 31 December.
+BASE_FRIDAY_LOOKBACK_DAYS = 63
+BASE_EXACT_WITHIN_DAYS = 7   # a base summary dated further back than this from 31 December is flagged to the analyst
 
 # (row key, name in the report, name as printed in the PDF)
 REITS: list[tuple[str, str, str]] = [
@@ -89,9 +93,17 @@ def parse_tables(tables: list[list[list[Optional[str]]]]) -> dict[str, dict[str,
                 continue
             name = _norm_reit_name(str(row[0]))
             canonical = wanted.get(name)
-            if canonical is not None and len(row) >= 9:
+            if canonical is None:
+                continue
+            if len(row) >= 9:
                 # Security | Segment | High | Low | Closing unit price | Volume | Turnover | Issued units | Market cap
-                found[canonical] = {"price": clean_pdf_number(row[4]), "market_cap": clean_pdf_number(row[8])}
+                price, cap = row[4], row[8]
+            elif len(row) == 8:
+                # The 2025 layout has no Segment column: Security | High | Low | Closing unit price | Volume | Turnover | Issued units | Market cap
+                price, cap = row[3], row[7]
+            else:
+                continue
+            found[canonical] = {"price": clean_pdf_number(price), "market_cap": clean_pdf_number(cap)}
     return found
 
 
@@ -107,11 +119,16 @@ def parse_pdf(pdf_bytes: bytes) -> dict[str, Any]:
     return {"as_of": parse_as_of(text), "reits": parse_tables(tables)}
 
 
-def latest_summary(on_or_before: date, get: Getter = http_get_pdf,
-                   lookback: int = MAX_LOOKBACK_DAYS) -> Optional[tuple[date, str, dict[str, Any]]]:
-    """(date, url, parsed) of the newest weekly summary on or before the date, or None within ``lookback`` days."""
-    for k in range(lookback + 1):
+def latest_summary(on_or_before: date, get: Getter = http_get_pdf, lookback: int = MAX_LOOKBACK_DAYS,
+                   fridays_up_to: int = 0) -> Optional[tuple[date, str, dict[str, Any]]]:
+    """(date, url, parsed) of the newest weekly summary on or before the date, or None within ``lookback`` days.
+
+    With ``fridays_up_to`` the search goes on past ``lookback``, to that many days back, looking at Fridays only (the summaries are
+    Friday's), so a long search is not hundreds of requests."""
+    for k in range(max(lookback, fridays_up_to) + 1):
         d = on_or_before - timedelta(days=k)
+        if k > lookback and d.weekday() != 4:
+            continue
         url = ibuka_url(d)
         try:
             body = get(url)
@@ -136,12 +153,16 @@ def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dic
     # The week before is looked for from a week back, or from six days back when the summary is not a Friday's
     # (a holiday Friday's week is summarised on the day before), so the earlier Friday is not stepped over.
     prior = latest_summary(cur_date - timedelta(days=7 if cur_date.weekday() == 4 else 6), get)
-    base = latest_summary(date(cur_date.year - 1, 12, 31), get)
+    year_end = date(cur_date.year - 1, 12, 31)
+    base = latest_summary(year_end, get, fridays_up_to=BASE_FRIDAY_LOOKBACK_DAYS)
     if prior is None:
         warnings.append("previous week's Ibuka summary not found; w/w change (not in the report table) left empty")
     if base is None:
         warnings.append(f"no Ibuka summary found for the end of {cur_date.year - 1}; "
                         "YTD change (not in the report table) left empty")
+    elif (year_end - base[0]).days > BASE_EXACT_WITHIN_DAYS:
+        warnings.append(f"the last Ibuka summary of {cur_date.year - 1} is dated {base[0].isoformat()}, not the year end: "
+                        "the YTD change runs from that date")
 
     rows = []
     for key, name, pdf_name in REITS:
@@ -167,5 +188,6 @@ def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dic
     return {
         "as_of": cur["as_of"] or cur_date.isoformat(), "source_url": cur_url,
         "prior_url": prior[1] if prior else None, "ytd_url": base[1] if base else None,
+        "ytd_base_as_of": base[0].isoformat() if base else None,
         "rows": rows, "warnings": warnings,
     }

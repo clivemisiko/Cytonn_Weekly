@@ -150,6 +150,17 @@ def reit_chart_block(reits: dict[str, Any], week_ending: date) -> tuple[dict[str
         checks[FRESHNESS].append(_flag(STALE_FLAG, subject(FRESHNESS),
                                        f"The newest NSE summary is dated {newest.isoformat()}, not the week's Friday "
                                        f"{week_ending.isoformat()}, so the bars may be a week old."))
+    base_as_of = reits.get("ytd_base_as_of")
+    try:
+        base_day = date.fromisoformat(base_as_of) if base_as_of else None
+    except ValueError:
+        base_day = None
+    year_end = date(week_ending.year - 1, 12, 31)
+    if drawn and base_day is not None and (year_end - base_day).days > 7:
+        checks[FRESHNESS].append(_flag(STALE_FLAG, subject("base"),
+                                       f"The year-start prices are from NSE's summary dated {base_day.isoformat()}, the last published "
+                                       f"for {year_end.year}, not from {year_end.isoformat()}: the year-to-date bars run from that date. "
+                                       "Check them against the team's year-open prices."))
     if not drawn:
         checks[DEFECTS].append(_flag(SERIES_DEFECT_FLAG, subject(DEFECTS), defects[0]["message"] + " This stops the chart from being drawn."))
     year = week_ending.year
@@ -160,7 +171,7 @@ def reit_chart_block(reits: dict[str, Any], week_ending: date) -> tuple[dict[str
         "status": "drawn" if drawn else "not_drawn", "unit": "pct", "origin": ORIGIN, "reason": None, "unblock": None,
         "source": {"origin": ORIGIN, "name": f"NSE USP (Ibuka) weekly summary as at {as_of}", "provenance": PROVENANCE, "line": SOURCE_LINE,
                    "url": reits.get("source_url")},
-        "points": len(bars) * 2, "window": None, "newest_date": as_of,
+        "points": len(bars) * 2, "window": None, "newest_date": as_of, "ytd_base_as_of": base_as_of,
         "reit_bars": [{"reit": b.name, "inception_gain": _label(b.inception), "ytd": _label(b.ytd)} for b in bars],
         "last_value": None, "average": None, "stated": None,
         "png_sha256": sha256(png) if png else None, "series_sha256": sha256(series_json) if series_json else None,

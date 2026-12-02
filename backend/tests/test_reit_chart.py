@@ -52,3 +52,11 @@ def test_compose_places_the_chart_after_the_reits_paragraph_only_when_asked_to()
     assert content["chart_after"] == {"reits_prices": [CAPTION]} and content["chart_notes"] == [CAPTION] and CHART_ID in files
     plain = compose(DRAFT, reits(), STANDING)
     assert "chart_after" not in plain and all(b["kind"] != "chart" for b in plain["blocks"])
+
+
+def test_a_year_start_summary_that_is_not_the_year_end_draws_the_chart_with_a_flag():
+    block, _ = reit_chart_block({**reits(), "ytd_base_as_of": "2025-12-05"}, FRIDAY)
+    flags = [f["message"] for f in block["checks"]["freshness"]]
+    assert block["status"] == "drawn" and len(flags) == 1 and "2025-12-05" in flags[0] and "year-open prices" in flags[0]
+    exact, _ = reit_chart_block({**reits(), "ytd_base_as_of": "2025-12-31"}, FRIDAY)
+    assert exact["checks"]["freshness"] == []
