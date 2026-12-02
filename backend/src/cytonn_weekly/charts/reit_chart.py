@@ -161,7 +161,7 @@ def reit_chart_block(reits: dict[str, Any], week_ending: date) -> tuple[dict[str
         "source": {"origin": ORIGIN, "name": f"NSE USP (Ibuka) weekly summary as at {as_of}", "provenance": PROVENANCE, "line": SOURCE_LINE,
                    "url": reits.get("source_url")},
         "points": len(bars) * 2, "window": None, "newest_date": as_of,
-        "bars": [{"reit": b.name, "inception_gain": _label(b.inception), "ytd": _label(b.ytd)} for b in bars],
+        "reit_bars": [{"reit": b.name, "inception_gain": _label(b.inception), "ytd": _label(b.ytd)} for b in bars],
         "last_value": None, "average": None, "stated": None,
         "png_sha256": sha256(png) if png else None, "series_sha256": sha256(series_json) if series_json else None,
         "alt": (f"{CAPTION}. Bar chart of {', '.join(f'{b.name} {_label(b.inception)} since inception and {_label(b.ytd)} year to date' for b in bars)}."
@@ -174,7 +174,7 @@ def reit_chart_block(reits: dict[str, Any], week_ending: date) -> tuple[dict[str
 def reit_parts(b: dict[str, Any]) -> list[Part]:
     """The review items of a drawn REITs chart, each with the status it has when no flag points at it."""
     title = b["title"]
-    shown = "; ".join(f"{x['reit']} {x['inception_gain']} and {x['ytd']}" for x in b["bars"])
+    shown = "; ".join(f"{x['reit']} {x['inception_gain']} and {x['ytd']}" for x in b["reit_bars"])
     return [
         Part(FRESHNESS, f"{title}: NSE summary dated {b['newest_date']}", CLEAN, None),
         Part(SOURCE, f"{title}: where the bars come from", NOT_AUTO_VERIFIED,

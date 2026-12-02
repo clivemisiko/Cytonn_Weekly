@@ -23,7 +23,7 @@ def test_a_drawn_block_holds_the_picture_hash_the_published_source_line_and_two_
     block, files = reit_chart_block(reits(), FRIDAY)
     assert block["status"] == "drawn" and block["origin"] == "reits" and block["chart_id"] == CHART_ID and block["caption"] == CAPTION
     assert block["source"]["line"] == SOURCE_LINE and block["newest_date"] == "2026-09-25"
-    assert [(b["reit"], b["inception_gain"], b["ytd"]) for b in block["bars"]][2] == ("ILAM Fahari I-REIT", "(31.0%)", "25.5%")
+    assert [(b["reit"], b["inception_gain"], b["ytd"]) for b in block["reit_bars"]][2] == ("ILAM Fahari I-REIT", "(31.0%)", "25.5%")
     assert files[CHART_ID]["png"][:8] == b"\x89PNG\r\n\x1a\n" and block["png_sha256"] and block["series_sha256"]
     assert [p.key for p in chart_parts(block)] == ["freshness", "source"] and sum(chart_counts(block).values()) == 2
 
