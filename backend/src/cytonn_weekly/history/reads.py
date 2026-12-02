@@ -12,7 +12,7 @@ from typing import Any, Callable, Optional, Union
 
 from cytonn_weekly.common.formatting import round_half_up
 from cytonn_weekly.history import store
-from cytonn_weekly.history.importer import CATALOG
+from cytonn_weekly.history.importer import CATALOG, friday_of
 from cytonn_weekly.history.weekly import FIELD_SERIES
 from cytonn_weekly.weekly import analyst, equities_workbook
 from cytonn_weekly.weekly.week import Week
@@ -138,9 +138,10 @@ def foreign_history(week: Week, form_value: list, db_path: Optional[Union[Path, 
     def differ(form: list, found: Optional[list]) -> list[str]:
         if found is None:
             return ["eq.foreign.week: the store holds no weekly sums"] if form else []
-        theirs = {d: n for d, n, _ in found}
-        return [f"eq.foreign.week {d.isoformat()}: " + ("the store has no point" if d not in theirs else "the form and the store differ")
-                for d, n, _ in form if not _same(n, theirs.get(d))]
+        theirs = {d: n for d, n, _ in found}      # the store keys a week by its Friday, closed or not
+        # The form's history is dated by the week's last trading day, which is the Thursday when the Friday was a holiday.
+        return [f"eq.foreign.week {d.isoformat()}: " + ("the store has no point" if friday_of(d) not in theirs else "the form and the store differ")
+                for d, n, _ in form if not _same(n, theirs.get(friday_of(d)))]
 
     return resolve("eq.foreign.week", form_value, read, differ)
 

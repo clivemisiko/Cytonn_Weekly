@@ -95,13 +95,17 @@ def test_the_derived_week_ending_is_the_friday_before_the_monthlys_sunday(period
 
 # -- registry -------------------------------------------------------------------------------------------------------------
 
-def test_the_monthly_has_four_stub_sections_in_the_issues_order():
+def test_the_monthly_has_four_sections_in_the_issues_order_fixed_income_built_and_the_rest_stubs():
     specs = rs.sections_for(MONTHLY)
     assert [s.slug for s in specs] == MONTHLY_SLUGS
     assert rs.spec_for(MONTHLY, "focus") is None and rs.spec_for(MONTHLY, "executive_summary") is None
     for spec in specs:
-        assert spec.available is False and spec.build is None
-        assert spec.reason and spec.unblock and spec.built_parts and spec.subsections and spec.charts
+        assert spec.subsections and spec.charts
+        if spec.slug == "fixed_income":
+            assert spec.available is True and spec.build is not None and spec.steps
+        else:
+            assert spec.available is False and spec.build is None
+            assert spec.reason and spec.unblock and spec.built_parts
     assert rs.spec_for(MONTHLY, "fixed_income") is not rs.spec_for("weekly", "fixed_income")
     assert [s.slug for s in rs.sections_for("weekly")] == [s.slug for s in rs.SECTIONS]   # the weekly is untouched
 
@@ -123,7 +127,9 @@ def test_the_overview_lists_the_monthlys_five_sections_each_with_its_reason(clie
     assert body["report"]["period"] == "Oct'2026" and body["report"]["type"] == "monthly"
     assert [s["slug"] for s in body["sections"]] == MONTHLY_SLUGS
     for section, spec in zip(body["sections"], rs.sections_for(MONTHLY)):
-        assert section["available"] is False and section["reason"] == spec.reason and section["unblock"] == spec.unblock
+        assert section["available"] is spec.available
+        if not spec.available:
+            assert section["reason"] == spec.reason and section["unblock"] == spec.unblock
     monthly = next(t for t in body["report_types"] if t["slug"] == "monthly")
     assert monthly["period_required"] is True and monthly["suggested_period"] == suggested_period(MONTHLY, date.today())
 
@@ -140,14 +146,30 @@ def test_the_weekly_overview_is_unchanged(client):
     assert body["report"]["type"] == "weekly" and [s["slug"] for s in body["sections"]] == [s.slug for s in rs.SECTIONS]
 
 
-def test_a_monthly_section_cannot_be_drafted_or_exported(client):
-    for slug in MONTHLY_SLUGS:
+def test_a_monthly_stub_section_cannot_be_drafted_or_exported(client):
+    for slug in [s for s in MONTHLY_SLUGS if s != "fixed_income"]:
         r = client.post(f"/api/sections/{slug}/draft", json={"report_type": "monthly", "period": "Oct'2026"})
         assert r.status_code == 409, slug
         run = client.post("/api/runs", json={"section": slug, "report_type": "monthly", "period": "Oct'2026"})
         assert run.status_code == 409, slug
     assert client.get("/api/export/weekly", params={"period": "Oct'2026"}).status_code == 422
     assert client.post("/api/export/weekly", params={"period": "Oct'2026"}).status_code == 422
+
+
+def test_the_monthly_fixed_income_section_is_drafted_by_its_own_builder(client, monkeypatch):
+    from cytonn_weekly.periodic import monthly_fixed_income
+
+    calls = []
+
+    def build(period, **kwargs):
+        calls.append(period)
+        review = make_review()
+        review.report_type, review.period = "monthly", period
+        return review
+
+    monkeypatch.setattr(monthly_fixed_income, "build_monthly_fixed_income_review", build)
+    r = client.post("/api/sections/fixed_income/draft", json={"report_type": "monthly", "period": "Oct'2026"})
+    assert r.status_code == 200 and calls == ["Oct'2026"]
 
 
 def test_an_approved_monthly_review_is_not_a_previous_weekly_report(client, db):

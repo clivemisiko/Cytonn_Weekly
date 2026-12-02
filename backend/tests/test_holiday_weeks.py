@@ -89,8 +89,15 @@ def test_the_list_of_closures_is_a_file_that_can_be_edited(tmp_path, monkeypatch
         XMAS.as_at
 
 
-def test_the_shipped_list_holds_the_two_closures_the_team_named_and_nothing_else():
-    assert week_module.closures() == {date(2026, 12, 25): "Christmas Day", date(2027, 1, 1): "New Year's Day"}
+def test_the_shipped_list_holds_the_weekday_public_holidays_of_2026_and_2027():
+    """Kenya's weekday public holidays for 2026 and 2027 (officeholidays.com, December 2026).  Christmas Day 2026 and New Year's Day 2027
+    are the two the team named.  The Idd dates follow the moon: 2026's are confirmed by the government's own notices, 2027's are the
+    calendar's and must be checked when the notice is out.  A holiday on a Saturday has no day in lieu, and one on a Sunday has
+    one only where the source lists it."""
+    shut = week_module.closures()
+    assert shut[date(2026, 12, 25)] == "Christmas Day" and shut[date(2027, 1, 1)] == "New Year's Day"
+    assert shut[date(2026, 10, 20)] == "Mashujaa Day" and len(shut) == 17
+    assert all(d.weekday() < 5 for d in shut), "a closure on a weekend never matters to a Monday to Friday week"
 
 
 # ---------------------------------------------------------------------------
