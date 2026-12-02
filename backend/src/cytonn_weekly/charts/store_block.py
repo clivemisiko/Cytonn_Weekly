@@ -167,6 +167,9 @@ def store_chart_block(series: StoreSeries, png: Optional[bytes], series_json: Op
 
 def store_parts(b: dict[str, Any]) -> list[Part]:
     """The review items of a drawn store chart, each with the status it has when no flag points at it."""
+    if b["chart_id"] == "money_market":      # drawn from the paragraph's own figures (charts/mmf_block.py)
+        from cytonn_weekly.charts.mmf_block import parts
+        return parts(b)
     title, src = b["title"], b["source"]
     ends = "; ".join(f"{l['subject']} {l['latest']['display']} on {l['last']}" for l in b["lines"] if l["latest"])
     if b.get("bars"):
@@ -204,13 +207,13 @@ def store_parts(b: dict[str, Any]) -> list[Part]:
 
 
 def store_chart_blocks(db_path: Optional[Union[Path, str]], week_ending: date, on_event: Optional[Observer] = None,
-                       specs: Iterable[StoreSpec] = DRAWN) -> tuple[list[dict[str, Any]], dict[str, dict[str, bytes]]]:
+                       specs: Iterable[StoreSpec] = DRAWN, closed: bool = False) -> tuple[list[dict[str, Any]], dict[str, dict[str, bytes]]]:
     """Each store chart's block, and the files of the drawn ones ({chart_id: {"png", "json"}})."""
     blocks: list[dict[str, Any]] = []
     files: dict[str, dict[str, bytes]] = {}
     for spec in specs:
         emit(on_event, PIECE_STARTED, spec.title)
-        series = with_bars(fetch_source(on_event, f"{source_of(spec)['name']}, {spec.key}", read_store_series, db_path, spec, week_ending))
+        series = with_bars(fetch_source(on_event, f"{source_of(spec)['name']}, {spec.key}", read_store_series, db_path, spec, week_ending, closed))
         png = _drawer(spec).render_png(series) if series.drawn else None
         series_json = series_file(series) if png else None
         blocks.append(store_chart_block(series, png, series_json))

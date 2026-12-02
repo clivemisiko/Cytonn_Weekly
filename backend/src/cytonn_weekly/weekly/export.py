@@ -398,7 +398,7 @@ def _chart(doc, caption: str, chart: Optional[dict[str, Any]], review: Coordinat
     except chart_store.ChartFileError:
         _placeholder(doc, caption)
         return _red_line(doc, PICTURE_UNVERIFIED)
-    if chart.get("origin") == "store":
+    if chart.get("origin") == "store" and chart.get("print_caption", True):
         # The section's text does not carry this chart's lead-in (the tool drew it from the history store), so it is printed here.
         doc.add_paragraph(chart["caption"]).paragraph_format.keep_with_next = True
     para = doc.add_paragraph()

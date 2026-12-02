@@ -245,8 +245,15 @@ def _dates(days: list[date]) -> str:
     return shown + (f" and {len(days) - LISTED} more" if len(days) > LISTED else "")
 
 
-def read_store_series(db_path: Optional[Union[Path, str]], spec: StoreSpec, week_ending: date) -> StoreSeries:
-    """The chart's lines for the report week ending ``week_ending``, with every defect found."""
+CLOSED_WEEK_SLACK_DAYS = 7      # a closed week may end on the newest point of the week before
+
+
+def read_store_series(db_path: Optional[Union[Path, str]], spec: StoreSpec, week_ending: date, closed: bool = False) -> StoreSeries:
+    """The chart's lines for the report week ending ``week_ending``, with every defect found.
+
+    ``closed``: the week has market holidays (``Week.closed_days``).  A newest point up to ``CLOSED_WEEK_SLACK_DAYS`` older than the
+    chart asks for is then not a stop: the chart is drawn to the latest point held and the freshness item says the market was closed,
+    for the analyst to accept.  Older than that is still a stale chart that is not drawn."""
     start, last_allowed = window_start(spec, week_ending), week_ending + timedelta(days=spec.ceiling_days)
     this_week = week_ending + timedelta(days=spec.newest_days)   # T-bills: this week's auctions settle from the Saturday after the Friday
     lines: list[StoreLine] = []
@@ -261,7 +268,11 @@ def read_store_series(db_path: Optional[Union[Path, str]], spec: StoreSpec, week
             continue
         if len(points) < spec.min_points:
             defects.append(Defect(SERIES_DEFECT, f"{subject}: {len(points)} points are too few for a chart (at least {spec.min_points}).", (), True))
-        if points[-1].day < this_week:
+        if closed and this_week - timedelta(days=CLOSED_WEEK_SLACK_DAYS) <= points[-1].day < this_week:
+            defects.append(Defect(STALE, f"{subject}: the market was closed for part of the week ending {week_ending.isoformat()}, so the newest "
+                                  f"point is dated {points[-1].day.isoformat()}, not {this_week.isoformat()} or later; the chart ends there. "
+                                  "Check that no data for the week is missing.", (points[-1].day.isoformat(),), False))
+        elif points[-1].day < this_week:
             defects.append(Defect(STALE, f"{subject}: the newest point is dated {points[-1].day.isoformat()}; for the week ending "
                                   f"{week_ending.isoformat()} it should be dated {this_week.isoformat()} or later. "
                                   "The history store is not updated for this week.", (points[-1].day.isoformat(),), True))

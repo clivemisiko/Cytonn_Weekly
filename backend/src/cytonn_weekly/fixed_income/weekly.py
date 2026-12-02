@@ -673,7 +673,8 @@ def _top_five(table: dict[str, Any], figs: Figures, key: str, label: str) -> str
 
 
 def money_market_blocks(inputs: WeeklyInputs, tbill_inputs: Optional[dict[str, dict]], week: Week,
-                        previous: Optional[WeeklyInputs], warnings: list[str]) -> list[dict[str, Any]]:
+                        previous: Optional[WeeklyInputs], warnings: list[str],
+                        chart_files: Optional[dict[str, dict[str, bytes]]] = None) -> list[dict[str, Any]]:
     title = "Money Market Performance"
     form = inputs.analyst
     table, placements = form.mmf(), form.field("placements")
@@ -752,6 +753,14 @@ def money_market_blocks(inputs: WeeklyInputs, tbill_inputs: Optional[dict[str, d
                                for row, f in zip(rows, table["funds"]) if getattr(f["rate"], "other", None) is not None]
     if any(a["rate"] < b["rate"] for a, b in zip(rows, rows[1:])):
         warnings.append("The money market fund table is not in descending order of rate as typed; check its ranks.")
+    if chart_files is not None:      # the caller draws charts (a draft with the history store); a recheck passes none
+        from cytonn_weekly.charts import mmf_block
+        chart, files, why = mmf_block.build(figs.items, week.ending)
+        if chart is None:
+            warnings.append(f"The Money Market Performance chart is not drawn: {why}. Add the team's own chart.")
+        else:
+            chart_files[mmf_block.MMF_ID] = files
+            return blocks + [block, chart]
     return blocks + [block]
 
 
@@ -1692,7 +1701,7 @@ def build_fixed_income_review(
                     "url": bulletin_source or f"{cbk_bulletin.LISTING} (issue of {bulletin.issue_date.isoformat()}, uploaded)"}])
             except Exception as exc:  # noqa: BLE001 - as above: a store that cannot be written leaves the chart stale, never fails the draft
                 warnings.append(f"The interbank history store was not updated with this week's bulletin: {exc}")
-        chart_blocks, chart_files = store_chart_blocks(history_db, week.ending, on_event)
+        chart_blocks, chart_files = store_chart_blocks(history_db, week.ending, on_event, closed=bool(week.closed_days))
 
     blocks: list[dict[str, Any]] = [tbills_block(tbill_inputs, bulletin), *chart_blocks]
     bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems)
@@ -1703,7 +1712,7 @@ def build_fixed_income_review(
     prospectuses = try_fetch(on_event, "CBK T-bond prospectuses", fetchers.prospectuses, week.monday, week.ending, problems=problems)
     blocks += prospectus_blocks(prospectuses, problems)
     blocks.append(bidding_range_block(inputs, bonds))
-    blocks += money_market_blocks(inputs, tbill_inputs, week, previous_inputs, warnings)
+    blocks += money_market_blocks(inputs, tbill_inputs, week, previous_inputs, warnings, chart_files if tbill_chart else None)
     blocks.append(liquidity_block(inputs, bulletin, week, warnings))
     blocks += eurobond_blocks(inputs, bulletin, week, warnings)
     blocks += shilling_blocks(inputs, bulletin, rates, week, issue, warnings)
