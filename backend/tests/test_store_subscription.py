@@ -138,3 +138,22 @@ def test_a_blocked_block_is_not_drawn_and_says_why(tmp_path):
     fill(path, first=date(2024, 1, 1))
     blocks, files = sb.store_chart_blocks(path, FRIDAY, specs=(SPEC,))
     assert blocks[0]["status"] == "not_drawn" and files == {} and blocks[0]["groups"] == []
+
+
+def test_the_printed_rates_of_neighbouring_bars_never_overlap_even_when_the_bars_are_equal(tmp_path):
+    path = tmp_path / "h.db"
+    fill(path, value=lambda s, d: {"91-day": "400", "182-day": "109.7", "364-day": "106.3"}[s])     # the 2024 bars of the published chart
+    fig = dg.figure(sb.with_bars(ss.read_store_series(path, SPEC, FRIDAY)))
+    fig.canvas.draw()
+    ax = fig.axes[0]
+    boxes = sorted((t.get_window_extent() for t in ax.texts if (t.get_gid() or "").startswith("bar-label-")), key=lambda b: b.x0)
+    assert len(boxes) == 12
+    assert all(a.x1 <= b.x0 for a, b in zip(boxes, boxes[1:]) if abs(a.y0 - b.y0) < a.height)
+
+
+def test_the_printed_rates_are_drawn_above_the_bars(tmp_path):
+    path = tmp_path / "h.db"
+    fill(path)
+    ax = dg.figure(sb.with_bars(ss.read_store_series(path, SPEC, FRIDAY))).axes[0]
+    labels = [t for t in ax.texts if (t.get_gid() or "").startswith("bar-label-")]
+    assert labels and min(t.get_zorder() for t in labels) > max(p.get_zorder() for p in ax.patches)   # newer matplotlib hid them under the bars
