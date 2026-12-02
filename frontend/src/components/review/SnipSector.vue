@@ -71,7 +71,7 @@ function removeAsked() {
       />
     </div>
     <UploadProgress v-if="uploadingFile?.sector === sec.id" :name="uploadingFile.name" />
-    <p v-if="!sec.snips.length" class="text-sm text-muted-foreground">No snip yet. This sector will say “not included” unless one is confirmed.</p>
+    <p v-if="!sec.snips.length" class="text-sm text-muted-foreground">Nothing to add for this sector? Skip it. The draft leaves it out and marks it “not included”. Upload a snip only if you have one.</p>
     <ul v-if="sec.snips.length" class="space-y-4" :aria-label="`${sec.label} snips`">
       <li v-for="s in sec.snips" :key="s.hash" class="grid gap-3 rounded-lg border p-3 md:grid-cols-2">
         <dl v-if="s.kind === 'pdf'" class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 self-start rounded-md border p-3 text-xs">
