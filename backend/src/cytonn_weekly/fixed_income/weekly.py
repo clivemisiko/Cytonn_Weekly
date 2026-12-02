@@ -1621,9 +1621,11 @@ def build_fixed_income_review(
     notices: list[dict[str, Any]] = []   # the bulletin's refused tables as fields; their sentences are in ``warnings`` too
 
     bulletin = inputs.bulletin
+    bulletin_source: Optional[str] = None      # the address the bulletin was fetched from; None for an uploaded one
     if bulletin is None:
         fetched = try_fetch(on_event, "CBK Weekly Bulletin", fetch_week_bulletin, fetchers.bulletin, week, problems=problems)
         if fetched is not None:
+            bulletin_source = fetched[1]
             try:
                 store(week, CBK_BULLETIN, fetched[0], fetched[1].rsplit("/", 1)[-1], inputs.root, fetched_from=fetched[1])
                 bulletin = cbk_bulletin.parse_bulletin(fetched[0])
@@ -1663,6 +1665,8 @@ def build_fixed_income_review(
     chart_files: dict[str, dict[str, bytes]] = {}
     if tbill_chart:
         from cytonn_weekly.charts.store_block import store_chart_blocks   # imported here: history imports weekly/analyst.py
+        from cytonn_weekly.history import interbank as interbank_history
+        from cytonn_weekly.history import reserves as reserves_history
         from cytonn_weekly.history import tbills as tbill_history
 
         found = tbill_results
@@ -1674,6 +1678,20 @@ def build_fixed_income_review(
                 tbill_history.top_up(history_db, found["auctions"])
             except Exception as exc:  # noqa: BLE001 - a store that cannot be written leaves the chart stale, never fails the draft
                 warnings.append(f"The T-bill history store was not updated with this week's results: {exc}")
+        if bulletin is not None and bulletin.reserves:     # this week's Thursday, as the bulletin prints it, for the import cover chart
+            try:
+                reserves_history.top_up(history_db, [{
+                    "issue_date": bulletin.issue_date.isoformat(), "reserves": bulletin.reserves, "error": None,
+                    "url": bulletin_source or f"{cbk_bulletin.LISTING} (issue of {bulletin.issue_date.isoformat()}, uploaded)"}])
+            except Exception as exc:  # noqa: BLE001 - as above: a store that cannot be written leaves the chart stale, never fails the draft
+                warnings.append(f"The reserves history store was not updated with this week's bulletin: {exc}")
+        if bulletin is not None and bulletin.interbank:    # this week's days, as the bulletin prints them, for the interbank chart
+            try:
+                interbank_history.top_up(history_db, [{
+                    "issue_date": bulletin.issue_date.isoformat(), "interbank": bulletin.interbank, "basis": bulletin.interbank_basis, "error": None,
+                    "url": bulletin_source or f"{cbk_bulletin.LISTING} (issue of {bulletin.issue_date.isoformat()}, uploaded)"}])
+            except Exception as exc:  # noqa: BLE001 - as above: a store that cannot be written leaves the chart stale, never fails the draft
+                warnings.append(f"The interbank history store was not updated with this week's bulletin: {exc}")
         chart_blocks, chart_files = store_chart_blocks(history_db, week.ending, on_event)
 
     blocks: list[dict[str, Any]] = [tbills_block(tbill_inputs, bulletin), *chart_blocks]

@@ -36,7 +36,7 @@ def fill(path, first=date(2025, 6, 2), last=date(2026, 11, 30), skip=()):
 
 
 def build(path, week=FRIDAY):
-    blocks, files = sb.store_chart_blocks(path, week)
+    blocks, files = sb.store_chart_blocks(path, week, specs=(SPEC,))
     assert len(blocks) == 1
     return blocks[0], files
 
