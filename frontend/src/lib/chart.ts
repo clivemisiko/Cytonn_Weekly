@@ -31,7 +31,7 @@ function reitFacts(block: ChartBlock): { label: string; value: string }[] {
   if (block.status !== "drawn" || !block.newest_date) return [];
   return [
     { label: "NSE summary", value: friendlyDate(block.newest_date) },
-    ...(block.bars ?? []).map((b) => ({ label: b.reit, value: `${b.inception_gain} since inception, ${b.ytd} year to date` })),
+    ...(block.reit_bars ?? []).map((b) => ({ label: b.reit, value: `${b.inception_gain} since inception, ${b.ytd} year to date` })),
   ];
 }
 
