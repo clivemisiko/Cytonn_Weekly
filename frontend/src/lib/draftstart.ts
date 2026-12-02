@@ -39,7 +39,7 @@ export function useDraftStart(
         /* a failed read never stops a draft */
       }
     }
-    if (config && usesSources(config, section) && slug !== "real_estate") {
+    if (config && usesSources(config, section) && slug !== "real_estate" && section.needs_topic) {
       try {
         const note = missingSourcesNote(piecesNothingFoundFor((await api.getSources(slug, report)).pieces));
         if (note) out.push(note);

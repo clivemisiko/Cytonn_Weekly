@@ -17,6 +17,8 @@ const props = defineProps<{
   /** A Focus's typed section titles, which are what name its pieces. */
   titles: string;
   disabled: boolean;
+  /** The draft searches this piece itself: no Search button, and a quiet note instead of a warning. */
+  auto?: boolean;
 }>();
 const emit = defineEmits<{ update: [sources: SourceMeta[], gather?: GatherLook | null] }>();
 
@@ -105,12 +107,13 @@ const remove = (s: SourceMeta) =>
     </div>
 
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Button size="sm" variant="outline" :disabled="off" :aria-label="`Search for sources for ${piece.subject}`" @click="search">Search for sources</Button>
+      <Button v-if="!auto" size="sm" variant="outline" :disabled="off" :aria-label="`Search for sources for ${piece.subject}`" @click="search">Search for sources</Button>
       <p v-if="looking" role="status" class="text-xs text-muted-foreground">{{ LOOKING }}</p>
-      <p v-else-if="state === 'never_looked'" class="text-xs text-muted-foreground">{{ NOT_LOOKED_YET }}</p>
+      <p v-else-if="state === 'never_looked' && !auto" class="text-xs text-muted-foreground">{{ NOT_LOOKED_YET }}</p>
     </div>
 
-    <Notice v-if="state === 'nothing_found'" tone="warn">{{ NOTHING_FOUND }}</Notice>
+    <Notice v-if="state === 'nothing_found' && auto" tone="info">The last search found nothing. It searches again when you draft; add a link or paste text here only if it keeps coming back empty.</Notice>
+    <Notice v-else-if="state === 'nothing_found'" tone="warn">{{ NOTHING_FOUND }}</Notice>
     <Notice v-else-if="state === 'not_set_up'" tone="info">{{ SEARCH_NOT_SET_UP }}</Notice>
     <ul v-if="piece.sources.length" class="space-y-2">
       <li v-for="s in piece.sources" :key="s.id" class="space-y-1 rounded-md border px-3 py-2">
@@ -125,7 +128,7 @@ const remove = (s: SourceMeta) =>
           <a :href="sourcePageHref(s.id)" target="_blank" rel="noopener noreferrer" class="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link">
             View saved text<PhArrowSquareOut weight="bold" class="ml-1 inline size-4 align-[-3px]" aria-hidden="true" /><span class="sr-only"> of {{ s.title }}</span>
           </a>
-          <Button size="sm" variant="outline" :disabled="off" :aria-label="`Remove ${s.title} from ${piece.subject}`" @click="remove(s)">Remove</Button>
+          <Button v-if="!auto" size="sm" variant="outline" :disabled="off" :aria-label="`Remove ${s.title} from ${piece.subject}`" @click="remove(s)">Remove</Button>
         </div>
       </li>
     </ul>

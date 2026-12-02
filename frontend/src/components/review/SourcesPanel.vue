@@ -85,6 +85,10 @@ function update(subject: string, sources: SourceMeta[], gather?: GatherLook | nu
   if (gather !== undefined) piece.gather = gather;
 }
 const sites = computed(() => listing.value?.approved_sites ?? []);
+/** A section whose pieces are fixed (Digital Payments' companies) needs no typing: the draft searches every piece itself, so the
+ *  cards are an optional extra, folded away. A Focus names its pieces by the titles typed above, so it keeps the open list. */
+const auto = computed(() => !props.section.needs_topic);
+const saved = computed(() => pieces.value.reduce((n, p) => n + p.sources.length, 0));
 </script>
 
 <template>
@@ -96,23 +100,30 @@ const sites = computed(() => listing.value?.approved_sites ?? []);
       </p>
     </div>
 
+    <p v-if="auto" class="text-sm font-medium">The tool searches the web for every company itself when you click Create draft. There is nothing to do here.</p>
     <p v-if="needsTitles" role="status" class="text-sm">{{ NEEDS_TITLES }}</p>
     <p v-else-if="loading && !listing" role="status" class="text-sm text-muted-foreground">Reading the saved sources…</p>
     <Notice v-if="error" role="alert" class="font-medium">{{ error }}</Notice>
 
-    <ul v-if="pieces.length" class="space-y-3" aria-label="Pieces of this section">
-      <SourcePieceCard
-        v-for="(p, i) in pieces"
-        :key="`${section.slug}:${p.subject}`"
-        :piece="p"
-        :uid="`${section.slug}-${i}`"
-        :slug="section.slug"
-        :report="report"
-        :titles="titles"
-        :disabled="disabled"
-        @update="(s, g) => update(p.subject, s, g)"
-      />
-    </ul>
+    <component :is="auto ? 'details' : 'div'" v-if="pieces.length" class="rounded-md" :class="auto ? 'border' : ''">
+      <summary v-if="auto" class="cursor-pointer rounded-md px-3 py-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        Add your own sources (optional){{ saved ? `, ${saved} saved` : "" }}
+      </summary>
+      <ul class="space-y-3" :class="auto ? 'border-t p-3' : ''" aria-label="Pieces of this section">
+        <SourcePieceCard
+          v-for="(p, i) in pieces"
+          :key="`${section.slug}:${p.subject}`"
+          :piece="p"
+          :uid="`${section.slug}-${i}`"
+          :slug="section.slug"
+          :report="report"
+          :titles="titles"
+          :disabled="disabled"
+          :auto="auto"
+          @update="(s, g) => update(p.subject, s, g)"
+        />
+      </ul>
+    </component>
 
     <details v-if="sites.length" class="text-sm">
       <summary class="cursor-pointer rounded-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">Known sites ({{ sites.length }})</summary>
