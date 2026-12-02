@@ -10,7 +10,7 @@
       "titles": ["Listed banks and insurers"],
       "company_sites": ["Listed company earnings and dividends"],
       "named": ["nse.co.ke", "cma.or.ke", "centralbank.go.ke", "afx.kwayisi.org"],
-      "news": {"figures_from_sources": false, "hosts": []}
+      "news": {"figures_from_sources": false, "hosts": ["the-star.co.ke", "capitalfm.co.ke", "kenyanwallstreet.com"]}
     },
     "real_estate": {
       "named": ["centralbank.go.ke", "kba.co.ke", "kmrc.co.ke", "knbs.or.ke", "knightfrank.com", "content.knightfrank.com", "hassconsult.co.ke", "housing.go.ke", "bomayangu.go.ke", "tourism.go.ke", "ktb.go.ke", "nse.co.ke"],
