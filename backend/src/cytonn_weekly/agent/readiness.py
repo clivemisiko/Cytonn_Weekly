@@ -46,7 +46,9 @@ def _slot(slot: dict[str, Any], ending: str) -> tuple[str, str, bool]:
         days = ", ".join(d["weekday"] for d in slot["days"] if not d["received"])
         return missing, f"missing days: {days}", False
     if not slot["per_day"] and not slot["complete"]:
-        return missing, _other_week(files[0].get("read_date"), ending), True
+        # a kept file for the wrong week is worth flagging even when the slot itself is optional to upload: it is still
+        # read (or still sat there unexplained), so the analyst should look at it, not just at whether one is missing
+        return "needs_analyst", _other_week(files[0].get("read_date"), ending), True
     return ("fetched", "fetched by the tool", False) if any(f["fetched_from"] for f in files) else ("in_place", "uploaded", False)
 
 

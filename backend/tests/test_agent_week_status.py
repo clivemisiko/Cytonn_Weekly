@@ -34,10 +34,13 @@ def test_a_fresh_equities_week_lists_what_it_needs_and_only_its_own_inputs(env):
     assert sum(got["counts"].values()) == sum(len(v) for v in got["groups"].values()) and "snips" not in got and "sources" not in got
 
 
-def test_a_fresh_fixed_income_week_asks_for_its_own_workbook_and_marks_the_curve_optional(env):
+def test_a_fresh_fixed_income_week_asks_for_its_own_workbook_and_marks_the_curve_and_fi_workbook_optional(env):
     got = env.use("week_status", section="fixed_income")
-    assert {"fi_workbook", "cbk_bulletin", "placements", "borrowing_target"} <= keys(got, "needs_analyst")
-    assert {"nse_yield_curve", "cmmf_last_week", "liquidity_driver", "fiscal_year_start", "borrowing_log"} <= keys(got, "optional")
+    assert {"cbk_bulletin", "placements", "borrowing_target"} <= keys(got, "needs_analyst")
+    # the fixed income workbook is a cross-check now, not a required source: T-bills, the fund table, Eurobonds and
+    # borrowing are typed on the form or read from CBK's own bulletins and results, so it joins the optional group
+    assert {"fi_workbook", "nse_yield_curve", "cmmf_last_week", "liquidity_driver", "fiscal_year_start", "borrowing_log"} <= keys(got, "optional")
+    assert "fi_workbook" not in keys(got, "needs_analyst")
     assert "kcb_daily" not in keys(got, "needs_analyst") and "equities_workbook" not in keys(got, "needs_analyst")
     assert next(e for e in got["groups"]["needs_analyst"] if e["key"] == "cbk_bulletin")["why"] == "not received; fetch it or upload it"
 
