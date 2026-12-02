@@ -36,6 +36,10 @@ CATALOG = {
     # From CBK's T-bill results files (history/tbills.py), a percentage as CBK prints it: one point per auction and tenor.
     "fi.tbill.yield": ("pct", "week", "fixed_income", "T-bill average yield, by tenor", 1),
     "fi.tbill.subscription": ("pct", "week", "fixed_income", "T-bill subscription, by tenor", 1),
+    # From the weekly bulletins' Table 2 (history/reserves.py): CBK's reserves as it prints them, one point a Thursday.
+    "fi.interbank.rate": ("pct", "day", "fixed_income", "Interbank rate", 1),
+    "fi.reserves.usd_mn": ("usd_mn", "week", "fixed_income", "CBK foreign exchange reserves", 1),
+    "fi.reserves.months": ("multiple", "week", "fixed_income", "CBK foreign exchange reserves, months of import cover", 1),
     "fi.remittances.total": ("usd_mn", "month", "fixed_income", "Diaspora remittances, total", 1),
     "fi.remittances.north_america": ("usd_mn", "month", "fixed_income", "Diaspora remittances, North America", 1),
     # Typed on the form only (history/weekly.py REDEMPTION), never imported: a bond redemption CBK prints on no result file.

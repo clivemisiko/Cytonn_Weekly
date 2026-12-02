@@ -108,6 +108,16 @@ def test_foreign_weeks_come_oldest_first_and_compare_names_each_date_that_differ
     assert "4.5" not in caplog.text
 
 
+def test_a_week_whose_friday_was_closed_matches_the_store_by_its_friday(mode, caplog):
+    """The store keys a week by its Friday; the workbook's history is dated by the last trading day, a Thursday when the Friday was closed."""
+    fill(*[put("eq.foreign.week", d, v) for d, v in (("2026-09-11", "-3"), ("2026-09-18", "2"))])
+    form = [(date(2026, 9, 10), -3.0, None), (date(2026, 9, 17), 2.0, None)]      # Thursdays: both Fridays treated as closed
+    mode("compare")
+    with caplog.at_level(logging.WARNING, logger=LOG):
+        assert reads.foreign_history(WEEK, form) is form
+    assert reads.counts["differences"] == 0 and "eq.foreign.week" not in caplog.text
+
+
 def test_the_year_before_closes_on_the_row_before_the_restart(mode):
     weeks = (("2025-12-19", "1", "10"), ("2025-12-26", "2", "12"), ("2026-01-02", "3", "15"), ("2026-01-09", "4", "4"), ("2026-01-16", "5", "9"))
     fill(*[p for d, w, y in weeks for p in (put("eq.foreign.week", d, w), put("eq.foreign.ytd", d, y))])

@@ -36,7 +36,7 @@ def fill(path, first=date(2025, 6, 2), last=date(2026, 11, 30), skip=()):
 
 
 def build(path, week=FRIDAY):
-    blocks, files = sb.store_chart_blocks(path, week)
+    blocks, files = sb.store_chart_blocks(path, week, specs=(SPEC,))
     assert len(blocks) == 1
     return blocks[0], files
 
@@ -155,3 +155,14 @@ def test_the_word_file_prints_the_lead_in_the_picture_and_the_store_source_line(
 def test_a_missing_picture_file_gives_the_placeholder_not_a_picture(full, tmp_path):
     doc = _exported(full[0], tmp_path)
     assert len(doc.inline_shapes) == 0 and any(t.startswith("[Chart to add") for t in (p.text for p in doc.paragraphs))
+
+
+def test_a_closed_week_draws_the_chart_and_flags_its_freshness_for_the_analyst(tmp_path):
+    path = tmp_path / "history.db"
+    fill(path, last=date(2026, 11, 23))
+    blocks, files = sb.store_chart_blocks(path, FRIDAY, specs=(SPEC,), closed=True)
+    b = blocks[0]
+    assert b["status"] == "drawn" and "tbill_yields" in files
+    flags = [f for f in chart_block.chart_flags(b) if f.kind == "stale"]
+    assert len(flags) == 3 and "market was closed" in flags[0].message
+    assert chart_block.chart_counts(b)["flagged"] == 1       # the freshness item, flagged for the analyst to accept

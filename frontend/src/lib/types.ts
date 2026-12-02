@@ -410,6 +410,18 @@ export interface SuppliedBlock {
   context?: string | null;
 }
 
+/** One bar of a monthly-change chart: the month's average less the month before's, in bps (`display` as printed: "(1.0)"). */
+export interface ChartBar {
+  month: string;
+  label: string;
+  bps: string;
+  display: string;
+  average: string;
+  previous: string;
+  count: number;
+  to_date: boolean;
+}
+
 export interface ChartDefect {
   kind: string;
   message: string;
@@ -453,6 +465,8 @@ export interface ChartBlock {
   /** "reits": Real Estate's bar chart; each bar pair is a REIT's gain from the inception price and its year-to-date change, as printed. */
   reit_bars?: { reit: string; inception_gain: string; ytd: string }[];
   lines?: { subject: string; points: number; first: string | null; last: string | null; latest: { display: string; value: string; source: string } | null }[];
+  /** A monthly-change store chart (the 91-day yield growth): one bar a month, oldest first. */
+  bars?: ChartBar[];
   points: number;
   window: { years: number; first: string; last: string; points: number } | null;
   newest_date: string | null;
@@ -475,6 +489,7 @@ export interface ChartSeriesFile {
   /** A store chart: each line's points as [date, value, results file, display]. */
   origin?: "store";
   lines?: { subject: string; points: [string, string, string, string][] }[];
+  bars?: ChartBar[];
 }
 
 export type Block = TableBlock | NarrativeBlock | UnavailableBlock | SuppliedBlock | ComputedBlock | CarriedBlock | ChartBlock;

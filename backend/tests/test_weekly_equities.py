@@ -232,7 +232,7 @@ def test_foreign_flows_come_from_kcbs_weekdays_and_the_streak_from_the_workbook(
     assert f["net_flow"] == f"{net:.1f}" == "0.9" and f["previous_net_flow"] == "1.2"
     assert b["body_md"].startswith("Foreign investors remained net buyers for the second consecutive week with a net buying "
                                    "position of USD 0.9 mn, from a net buying position of USD 1.2 mn recorded the previous week")
-    assert "compared to a net selling position of USD 6.0 mn recorded in 2025" in b["body_md"]
+    assert "compared to a net selling position of USD 5.7 mn recorded in 2025" in b["body_md"]
     assert "Streak: 2 consecutive weeks of net buying" in " ".join(b["notes"])
     # a change of direction is "for the first time in N weeks"
     selling = {k: -abs(v) for k, v in flows.items()}

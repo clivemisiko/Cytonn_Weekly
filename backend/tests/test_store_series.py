@@ -94,3 +94,23 @@ def test_lines_that_do_not_share_their_dates_are_noted_not_blocking(path):
     put(path, "91-day", date(2025, 3, 5))      # an extra point on one line only
     got = ss.read_store_series(path, SPEC, FRIDAY)
     assert got.drawn and any("do not share their dates" in d.message and "2025-03-05" in d.message for d in got.defects)
+
+
+def test_a_closed_week_draws_to_the_latest_point_and_says_so(path):
+    fill(path, last=date(2026, 11, 23))          # the chart wants a point dated 28 Nov or later
+    got = ss.read_store_series(path, SPEC, FRIDAY, closed=True)
+    assert got.drawn
+    notes = [d for d in got.defects if d.kind == ss.STALE]
+    assert len(notes) == 3 and not any(d.blocking for d in notes)
+    assert "market was closed" in notes[0].message and "2026-11-23" in notes[0].message and "chart ends there" in notes[0].message
+
+
+def test_a_closed_week_does_not_excuse_a_store_that_is_more_than_a_week_behind(path):
+    fill(path, last=date(2026, 11, 16))          # 12 days older than the 28 Nov the chart wants
+    got = ss.read_store_series(path, SPEC, FRIDAY, closed=True)
+    assert not got.drawn and all(d.blocking for d in got.defects if d.kind == ss.STALE)
+
+
+def test_an_open_week_with_the_same_gap_is_still_stale(path):
+    fill(path, last=date(2026, 11, 23))
+    assert not ss.read_store_series(path, SPEC, FRIDAY, closed=False).drawn
