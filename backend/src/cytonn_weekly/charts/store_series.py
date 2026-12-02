@@ -160,8 +160,7 @@ class YearBar:
 
     A month's average is over the auctions whose value date falls in it, and a year's figure is the plain average of its months'
     averages (checked against the published chart of Cytonn Weekly #46.2026: 2025's 91-day and 182-day bars match to the printed
-    decimal, the 364-day bar and the 2026 YTD bars differ by 0.2 to 1.4 points, which is probably how the team's own monthly rates
-    are weighted).  The last year is the year so far, through the month of the newest point."""
+    decimal; the other differences, up to 1.4 points, are put down by Ryan, 2 Dec 2026, to errors in the team's older data).  The last year is the year so far, through the month of the newest point."""
 
     year: int
     to_date: bool
