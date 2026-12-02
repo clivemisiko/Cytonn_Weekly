@@ -20,6 +20,8 @@ from cytonn_weekly.charts.specs import SPECS
 from cytonn_weekly.charts.store_series import STORE_SPECS
 
 REIT_CHART_ID = "reits_performance"    # Real Estate's REIT bar chart (charts/reit_chart.py, which imports this module)
+MMF_ID = "money_market"      # the money-market chart (charts/mmf_block.py), which is not read from a series or the store
+
 _DEFAULT_ROOT = paths.DATA_DIR / "charts"
 _FILES = "_chart_files"     # attribute on a CoordinatorReview: {chart_id: {"png": bytes, "json": bytes}}
 
@@ -82,8 +84,8 @@ def persist(review: Any, root: Optional[Union[Path, str]] = None) -> list[Path]:
 
 
 def _known(chart_id: str) -> str:
-    if chart_id not in SPECS and chart_id not in STORE_SPECS and chart_id != REIT_CHART_ID:
-        raise UnknownChart(f"no chart {chart_id!r}; known charts: {', '.join(sorted({*SPECS, *STORE_SPECS, REIT_CHART_ID}))}")
+    if chart_id not in SPECS and chart_id not in STORE_SPECS and chart_id not in (REIT_CHART_ID, MMF_ID):
+        raise UnknownChart(f"no chart {chart_id!r}; known charts: {', '.join(sorted({*SPECS, *STORE_SPECS, REIT_CHART_ID, MMF_ID}))}")
     return chart_id
 
 

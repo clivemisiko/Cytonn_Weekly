@@ -334,7 +334,7 @@ def test_the_specs_name_a_caption_and_figure_keys_the_equities_section_really_ha
         assert {key for _, key in spec.quoted} <= keys
 
 
-DRAWING_MODULES = ("draw.py", "draw_lines.py")   # the only modules that import matplotlib: the workbook charts and the store charts
+DRAWING_MODULES = ("draw.py", "draw_lines.py", "draw_bars.py", "draw_dual.py", "draw_groups.py", "draw_daily.py", "draw_mmf.py")   # the only modules that import matplotlib: the workbook charts and the store charts
 
 
 def test_the_chart_package_reads_no_chart_xml_and_only_draw_uses_matplotlib_never_pyplot():
