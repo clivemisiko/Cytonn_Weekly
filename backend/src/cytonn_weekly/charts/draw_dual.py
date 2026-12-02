@@ -1,0 +1,129 @@
+"""Drawing the import cover chart (months of import cover and forex reserves on two axes) from a series read out of the history store.
+
+The same matplotlib rules as the other drawers (``Figure`` and the Agg canvas directly, never pyplot, no global setting, the font named
+on every text), the same theme and title, the same 6.0 x 3.0 in at 200 dpi.  As the published chart (issue #38, looked at): months of
+cover on the left axis, reserves in USD billion on the right, a red dashed line at the statutory 4.0 months labelled "Statutory
+Requirement", an end label on each line (months to one decimal, reserves in billions to one), the legend below.  The axis rules are
+inferred from that one chart.  A float only places a point; the labels are worked out from the points' own Decimals and rounded half up.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+from decimal import Decimal
+
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+
+from cytonn_weekly.charts import draw
+from cytonn_weekly.charts.draw_lines import LABEL_GAP_PX, spread, ticks
+from cytonn_weekly.charts.store_series import StoreSeries
+from cytonn_weekly.common import report_theme as theme
+from cytonn_weekly.common.formatting import round_half_up
+
+STATUTORY_MONTHS = 4.0
+STATUTORY_LABEL = "Statutory Requirement"
+RESERVES_STEP = 2          # USD billion
+COLOURS = (theme.GREEN, theme.YELLOW)
+
+
+def months_axis(low: float, high: float) -> tuple[int, int, list[int]]:
+    """(bottom, top, ticks) for months of cover, a tick every month: from two below the lower of the lowest point and the statutory
+    line, to the whole number at or above the highest point (one more when it is within 0.15 of it).  Published: 2.0 to 7.0."""
+    bottom = math.floor(min(low, STATUTORY_MONTHS)) - 2
+    top = math.ceil(high) + (1 if math.ceil(high) - high < 0.15 else 0)
+    return bottom, top, list(range(bottom, top + 1))
+
+
+def reserves_axis(high: float) -> tuple[int, list[int]]:
+    """(top, ticks) for reserves in USD billion, from zero in steps of 2, one step above the highest point's (published: 0 to 18 over 15.3)."""
+    top = (math.ceil(high / RESERVES_STEP) + 1) * RESERVES_STEP
+    return top, list(range(0, top + 1, RESERVES_STEP))
+
+
+def billions(mn: Decimal) -> Decimal:
+    return mn / 1000
+
+
+def label(value: Decimal, decimals: int = 1) -> str:
+    return f"{round_half_up(value, decimals):.{decimals}f}"
+
+
+def _lines(series: StoreSeries):
+    if not series.drawn or len(series.lines) != 2 or not all(line.points for line in series.lines):
+        raise ValueError(f"{series.spec.id} is not drawn; it has blocking defects")
+    return series.lines[0], series.lines[1]
+
+
+def alt_text(series: StoreSeries) -> str:
+    months, reserves = _lines(series)
+    first = min(months.points[0].day, reserves.points[0].day)
+    last = max(months.points[-1].day, reserves.points[-1].day)
+    return (f"{series.spec.caption}. Line chart of weekly points for months of import cover and forex reserves in USD billion, from "
+            f"{draw._day(first)} to {draw._day(last)}, with the statutory requirement of {STATUTORY_MONTHS:.1f} months marked; the latest are "
+            f"{label(months.points[-1].value)} months and USD {label(billions(reserves.points[-1].value))} billion.")
+
+
+def render_png(series: StoreSeries) -> bytes:
+    out = io.BytesIO()
+    figure(series).savefig(out, format="png", dpi=draw.DPI, metadata={"Software": None})
+    return out.getvalue()
+
+
+def figure(series: StoreSeries) -> Figure:
+    """The chart as a matplotlib Figure on an Agg canvas.  Raises ValueError for a series with a blocking defect."""
+    months, reserves = _lines(series)
+    month_values = [float(p.value) for p in months.points]
+    bn_values = [float(billions(p.value)) for p in reserves.points]
+    bottom, top, month_marks = months_axis(min(month_values), max(month_values))
+    bn_top, bn_marks = reserves_axis(max(bn_values))
+    font = draw.chart_font()
+    text = {"fontfamily": font, "fontsize": theme.CHART_TEXT_PT, "fontweight": "bold", "color": theme.CHART_TEXT}
+
+    fig = Figure(figsize=(draw.WIDTH_IN, draw.HEIGHT_IN), dpi=draw.DPI)
+    canvas = FigureCanvasAgg(fig)
+    fig.subplots_adjust(left=0.08, right=0.9, top=0.88, bottom=0.3)
+    draw.title_block(fig, canvas, f"{theme.CHART_TITLE_PREFIX}{series.spec.name}", font)
+
+    ax = fig.add_subplot()
+    ax2 = ax.twinx()
+    ax.set_ylim(bottom, top)
+    ax2.set_ylim(0, bn_top)
+    ax.grid(False)
+    marks = ticks(series)
+    first = min(months.points[0].day, reserves.points[0].day)
+    ax.set_xlim(marks[0] if first < marks[0] else first, max(months.points[-1].day, reserves.points[-1].day))
+
+    requirement = ax.axhline(STATUTORY_MONTHS, color=theme.RED, linewidth=theme.AVERAGE_LINE_PT, linestyle="--", gid="statutory-line")
+    ax.annotate(STATUTORY_LABEL, (ax.get_xlim()[0], STATUTORY_MONTHS), xytext=(4, 3), textcoords="offset points", ha="left", va="bottom",
+                gid="statutory-label", **text)
+    ax.plot([p.day for p in months.points], month_values, color=COLOURS[0], linewidth=theme.CHART_LINE_PT)
+    ax2.plot([p.day for p in reserves.points], bn_values, color=COLOURS[1], linewidth=theme.CHART_LINE_PT)
+
+    # End labels: each at its line's last point, pushed apart where the two finish close together (they share the picture, not an axis).
+    ends = [("months", ax, months.points[-1], month_values[-1], label(months.points[-1].value)),
+            ("reserves", ax2, reserves.points[-1], bn_values[-1], label(billions(reserves.points[-1].value)))]
+    px = [float(a.transData.transform((draw.date2num(p.day), v))[1]) for _, a, p, v, _ in ends]
+    placed = spread(px, LABEL_GAP_PX)
+    for (name, a, p, v, shown), was, now in zip(ends, px, placed):
+        a.annotate(shown, (p.day, v), xytext=(4, (now - was) * 72 / draw.DPI), textcoords="offset points", ha="left", va="center",
+                   annotation_clip=False, gid=f"end-label-{name}", **text)
+
+    ax.set_xticks(marks, labels=[f"{d:%b-%y}" for d in marks], rotation=90, **text)
+    ax.set_yticks(month_marks, labels=[f"{v:.1f}" for v in month_marks], **text)
+    ax2.set_yticks(bn_marks, labels=[str(v) for v in bn_marks], **text)
+    for a in (ax, ax2):
+        a.tick_params(color=theme.CHART_AXIS_LINE)
+        a.spines["top"].set_visible(False)
+        a.spines["bottom"].set_color(theme.CHART_AXIS_LINE)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color(theme.CHART_AXIS_LINE)
+    ax2.spines["right"].set_color(theme.CHART_AXIS_LINE)
+    handles = [Line2D([], [], color=COLOURS[0], linewidth=theme.CHART_LINE_PT, label="Months of import cover (left)"),
+               Line2D([], [], color=COLOURS[1], linewidth=theme.CHART_LINE_PT, label="Forex reserves, USD bn (right)"),
+               Line2D([], [], color=theme.RED, linewidth=theme.AVERAGE_LINE_PT, linestyle="--", label=STATUTORY_LABEL)]
+    fig.legend(handles=handles, loc=theme.LEGEND_LOC, ncol=len(handles), frameon=False,
+               prop={"family": font, "size": theme.CHART_TEXT_PT - 1, "weight": "bold"})
+    return fig

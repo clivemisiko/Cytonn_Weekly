@@ -85,7 +85,7 @@ _END = re.compile(r"^(?:Source:|Table \d+:|Chart \d+:)")
 
 # A table is found by its title: the numbers move (a GDP table printed first in the 23 Oct 2026 issue made the exchange rates Table 2),
 # and the interbank table has been titled "Money Market" in some issues.
-_TITLES = {"Table 1": "Kenya Shilling Exchange Rates", "Table 2": "Foreign Exchange Reserves", "Table 3": "(?:Interbank Deals|Money Market)",
+_TITLES = {"Table 1": "Kenya Shilling Exchange Rates", "Table 2": "(?:Usable |Official )?Foreign Exchange Reserves", "Table 3": "(?:Interbank Deals|Money Market)",
            "Table 4": "Performance of Treasury Bill Auctions", "Table 5": "Performance of Treasury Bond Auctions"}
 _HOLIDAY = "PUBLIC HOLIDAY"   # what a closed day's row holds in place of its figures
 
@@ -106,6 +106,7 @@ class Bulletin:
     issue_date: Optional[date]
     exchange_rates: dict[date, float] = field(default_factory=dict)        # Table 1, KSh per USD
     reserves: list[dict[str, Any]] = field(default_factory=list)           # Table 2: {date, usd_mn, months}
+    reserves_basis: str = ""                                               # Table 2's basis as titled: "usable", "official" or "total"
     interbank: list[dict[str, Any]] = field(default_factory=list)          # Table 3 daily: {date, deals, value_mn, kesonia}
     interbank_weeks: list[dict[str, Any]] = field(default_factory=list)    # Table 3 weekly: {label, deals, value_mn, kesonia, last_day}
     tbills: dict[str, list[dict[str, Any]]] = field(default_factory=dict)  # Table 4: tenor -> [{date, offered, bids, accepted, rate}]
@@ -156,15 +157,28 @@ def _table_2(lines: list[str], out: Bulletin) -> None:
     block = _block(lines, "Table 2")
     days = next(([_day(d) for d in re.findall(_DAY, line)] for line in block if re.match(rf"^{_DAY}\s", line)), None)
     usd = next((line for line in block if "Reserves (USD Million)" in line and line[:1].isdigit()), None)
-    months = next((line for line in block if "Months of Import Cover" in line), None)
-    if not days or usd is None or months is None:
+    at = next((n for n, line in enumerate(block) if "Months of Import" in line), None)
+    if not days or usd is None or at is None:
         raise BulletinParseError("Table 2 is missing its dates, reserves or import-cover row")
+    months = block[at]
+    if "Cover)" not in months:
+        # older issues wrap the label: "... (Months of Import" / the figures / "Cover)**"
+        months = f"{months} Cover) {block[at + 1]}" if at + 1 < len(block) else months
     usd_values = _numbers(usd.split(")", 1)[1])
     month_values = _numbers(months.split(")*", 1)[-1] if ")*" in months else months.split(")", 1)[1])
     if len(usd_values) != len(days) or len(month_values) != len(days):
         raise BulletinParseError(f"Table 2 prints {len(days)} dates but {len(usd_values)} reserves and "
                                  f"{len(month_values)} import-cover figures")
-    out.reserves = [{"date": d, "usd_mn": u, "months": m} for d, u, m in zip(days, usd_values, month_values)]
+    rows: dict[date, dict[str, Any]] = {}
+    for d, u, m in zip(days, usd_values, month_values):
+        if d in rows:   # one 2024 issue prints a date twice; the same figures are one point, different figures are not guessed at
+            if (rows[d]["usd_mn"], rows[d]["months"]) != (u, m):
+                raise BulletinParseError(f"Table 2 prints {d} twice with different figures")
+            continue
+        rows[d] = {"date": d, "usd_mn": u, "months": m}
+    out.reserves = list(rows.values())
+    head = block[0].lower()
+    out.reserves_basis = "usable" if "usable" in head else "official" if "official" in head else "total"
 
 
 def _table_3(lines: list[str], out: Bulletin) -> None:

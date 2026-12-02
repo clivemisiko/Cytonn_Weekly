@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartFacts, chartState, pictureProblem, plottedLines, plottedPoints, provenanceLine, teamChartAction } from "./chart";
+import { chartFacts, chartState, pictureProblem, plottedBars, plottedLines, plottedPoints, provenanceLine, teamChartAction } from "./chart";
 import type { ChartBlock, ChartSeriesFile } from "./types";
 
 const drawn: ChartBlock = {
@@ -155,5 +155,39 @@ describe("a chart drawn from the history store", () => {
         { date: "2024-11-04", values: ["7.10%", "9.00%"] },
       ],
     });
+  });
+});
+
+describe("a monthly-change chart drawn from the history store", () => {
+  const bar = (month: string, label: string, display: string, to_date = false) => ({
+    month, label, bps: display, display, average: "8.75", previous: "8.76", count: 4, to_date,
+  });
+  const growth: ChartBlock = {
+    ...drawn,
+    id: "chart_tbill_growth",
+    chart_id: "tbill_growth",
+    title: "91-day T-bill yield growth chart",
+    unit: "pct",
+    origin: "store",
+    source: { origin: "store", name: "CBK T-bill results (history store)", provenance: "from CBK's T-bill results kept in the history store, not verified" },
+    points: 66,
+    window: { years: 1, first: "2025-09-01", last: "2026-11-30", points: 66 },
+    newest_date: "2026-11-30",
+    last_value: null,
+    average: null,
+    stated: null,
+    lines: [{ subject: "91-day", points: 66, first: "2025-09-01", last: "2026-11-30", latest: { display: "8.75%", value: "8.75", source: "u" } }],
+    bars: [bar("2025-11-01", "Nov-25", "(8.4)"), bar("2026-11-01", "Nov MTD", "(1.0)", true)],
+  };
+
+  it("lists the bars and the latest change instead of each line's latest value", () => {
+    const facts = chartFacts(growth);
+    expect(facts.map((f) => f.label)).toEqual(["Bars", "Latest change", "Newest point", "Points read"]);
+    expect(facts[1].value).toBe("Nov MTD: (1.0) bps");
+  });
+
+  it("tabulates the bars newest first from the series file", () => {
+    const file: ChartSeriesFile = { chart_id: "tbill_growth", week_ending: "2026-11-27", unit: "pct", origin: "store", bars: growth.bars };
+    expect(plottedBars(file).map((b) => b.label)).toEqual(["Nov MTD", "Nov-25"]);
   });
 });

@@ -3,7 +3,7 @@ import { PhArrowSquareOut, PhCaretDown, PhCaretUp, PhChartLineUp } from "@phosph
 import { computed, inject, ref, useId } from "vue";
 import Button from "@/components/ui/Button.vue";
 import { ApiError, chartImageUrl, getChartSeries } from "@/lib/api";
-import { chartFacts, chartState, pictureProblem, plottedLines, plottedPoints, provenanceLine, teamChartAction } from "@/lib/chart";
+import { chartFacts, chartState, pictureProblem, plottedBars, plottedLines, plottedPoints, provenanceLine, teamChartAction } from "@/lib/chart";
 import { friendlyDate } from "@/lib/format";
 import { READ_ONLY } from "@/lib/previous";
 import type { ChartBlock, ChartSeriesFile, Review } from "@/lib/types";
@@ -42,7 +42,9 @@ const loadingPoints = ref(false);
 const isStore = computed(() => props.block.origin === "store");
 const points = computed(() => (series.value && !isStore.value ? plottedPoints(series.value, props.block.window?.first ?? null) : []));
 const lineTable = computed(() => (series.value && isStore.value ? plottedLines(series.value, props.block.window?.first ?? null) : { subjects: [], rows: [] }));
-const shownCount = computed(() => (isStore.value ? lineTable.value.rows.length : points.value.length));
+const barRows = computed(() => (series.value && (props.block.bars?.length ?? 0) > 0 ? plottedBars(series.value) : []));
+const isBars = computed(() => barRows.value.length > 0);
+const shownCount = computed(() => (isBars.value ? barRows.value.length : isStore.value ? lineTable.value.rows.length : points.value.length));
 async function togglePoints() {
   showPoints.value = !showPoints.value;
   if (!showPoints.value || series.value || loadingPoints.value) return;
@@ -188,7 +190,12 @@ async function chooseTeamChart() {
           <thead>
             <tr class="sticky top-0 border-b bg-muted">
               <th scope="col" class="eyebrow px-3 py-2 text-left">Date</th>
-              <template v-if="isStore">
+              <template v-if="isBars">
+                <th scope="col" class="eyebrow px-3 py-2 text-right">Change (bps)</th>
+                <th scope="col" class="eyebrow px-3 py-2 text-right">Month's average</th>
+                <th scope="col" class="eyebrow px-3 py-2 text-right">Auctions</th>
+              </template>
+              <template v-else-if="isStore">
                 <th v-for="s in lineTable.subjects" :key="s" scope="col" class="eyebrow px-3 py-2 text-right">{{ s }}</th>
               </template>
               <template v-else>
@@ -197,7 +204,15 @@ async function chooseTeamChart() {
               </template>
             </tr>
           </thead>
-          <tbody v-if="isStore">
+          <tbody v-if="isBars">
+            <tr v-for="r in barRows" :key="r.month" class="border-b last:border-b-0">
+              <td class="px-3 py-1 whitespace-nowrap">{{ r.label }}</td>
+              <td class="px-3 py-1 text-right">{{ r.display }}</td>
+              <td class="px-3 py-1 text-right">{{ Number(r.average).toFixed(2) }}%</td>
+              <td class="px-3 py-1 text-right">{{ r.count }}</td>
+            </tr>
+          </tbody>
+          <tbody v-else-if="isStore">
             <tr v-for="r in lineTable.rows" :key="r.date" class="border-b last:border-b-0">
               <td class="px-3 py-1 whitespace-nowrap">{{ friendlyDate(r.date) }}</td>
               <td v-for="(v, i) in r.values" :key="i" class="px-3 py-1 text-right">{{ v }}</td>

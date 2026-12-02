@@ -1,5 +1,5 @@
 import { friendlyDate } from "./format";
-import type { ChartBlock, ChartSeriesFile } from "./types";
+import type { ChartBar, ChartBlock, ChartSeriesFile } from "./types";
 
 /** The card's state in words (never by colour alone): what the analyst is looking at and why. */
 export function chartState(block: ChartBlock): { key: "team" | "drawn" | "not_drawn" | "no_workbook"; label: string } {
@@ -29,6 +29,16 @@ export function chartFacts(block: ChartBlock): { label: string; value: string }[
 function storeFacts(block: ChartBlock): { label: string; value: string }[] {
   if (block.status !== "drawn" || !block.window || !block.newest_date) return [];
   const lines = block.lines ?? [];
+  const bars = block.bars ?? [];
+  if (bars.length > 0) {
+    const last = bars[bars.length - 1];
+    return [
+      { label: "Bars", value: `${bars.length}, ${bars[0].label} to ${last.label}` },
+      { label: "Latest change", value: `${last.label}: ${last.display} bps` },
+      { label: "Newest point", value: friendlyDate(block.newest_date) },
+      { label: "Points read", value: String(block.points) },
+    ];
+  }
   return [
     { label: "Points a line", value: String(block.window.points) },
     { label: "Window", value: `${friendlyDate(block.window.first)} to ${friendlyDate(block.window.last)}` },
@@ -81,6 +91,11 @@ export function plottedLines(series: ChartSeriesFile, windowFirst: string | null
   });
   const rows = [...byDate.entries()].map(([date, values]) => ({ date, values })).sort((a, b) => (a.date < b.date ? 1 : -1));
   return { subjects: lines.map((l) => l.subject), rows };
+}
+
+/** A monthly-change chart's bars, newest first, as its points table lists them. */
+export function plottedBars(series: ChartSeriesFile): ChartBar[] {
+  return [...(series.bars ?? [])].reverse();
 }
 
 /**

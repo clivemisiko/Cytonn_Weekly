@@ -306,14 +306,19 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
 SKIPPED_NEWEST = 10      # how many of the listing's newest files are named when their file name carries no value date
 SKIPPED_NEAR_DAYS = 7    # a file whose value date is this close to the window is named when it is left out
 _LINK_DATE = re.compile(r"DATED\s+(\d{2})-(\d{2})-(\d{4})", re.I)
-_LINK_DATE_DOTTED = re.compile(r"DATED\s+(\d{2})[-.](\d{2})[-.](\d{4})", re.I)   # files of 2024 and before write dots
+# Files of 2024 and before write the date every way: dots ("21.09.2024"), a space after a dot ("28.10. 2024"), a two-digit year
+# ("08-04-24", "11-09-23.xlsx.pdf") and, in 2023, "DTD" for "DATED".
+_LINK_DATE_DOTTED = re.compile(r"(?:DATED|DTD)\s+(\d{1,2})[-.]\s*(\d{2})[-.]\s*(\d{4}|\d{2})(?!\d)", re.I)
 
 
 def link_value_date(url: str, dotted: bool = False) -> Optional[date]:
     """The value date CBK puts in a results PDF's file name ("... DATED 21-09-2026.pdf"); ``dotted`` also reads
-    "DATED 21.09.2024", which the callers that look only at recent weeks never need."""
+    "DATED 21.09.2024" and the other forms older file names use, which the callers that look only at recent weeks never need."""
     m = (_LINK_DATE_DOTTED if dotted else _LINK_DATE).search(url.replace("%20", " "))
-    return date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
+    if not m:
+        return None
+    year = int(m.group(3))
+    return date(year + 2000 if year < 100 else year, int(m.group(2)), int(m.group(1)))
 
 
 def link_kind(url: str) -> str:
