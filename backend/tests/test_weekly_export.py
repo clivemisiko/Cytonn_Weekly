@@ -251,7 +251,7 @@ def test_computed_paragraphs_tables_charts_and_marked_text_are_all_in_the_file(w
     tbills = text.index("Money Markets, T-Bills Primary Auction")
     charts = [t for t in text if t.startswith("[Chart to add: ")]
     assert len(charts) == 6 and text[tbills + 2].startswith("[Chart to add: The chart below shows the yield growth rate")
-    assert len(doc.inline_shapes) == 2 and not [t for t in text if t.startswith("[Chart not drawn")]
+    assert len(doc.inline_shapes) == 3 and not [t for t in text if t.startswith("[Chart not drawn")]
     assert sum(t == "[Carried forward from the previous issue: edit before publishing]" for t in text) == 4   # three carried paragraphs and the REITs standing text; a findings Focus prints no disclaimer
     assert not any("Not included" in t or "T-Bonds: recommended bidding range" in t for t in text)   # a skipped part prints nothing
     assert "Source: Business Daily" in text and "Source: Central Bank of Kenya (CBK) Weekly Highlights" in text   # tables keep their source line
@@ -299,13 +299,13 @@ def test_the_pictures_are_read_from_the_charts_folder_the_app_was_given(week, tm
     elsewhere = tmp_path / "elsewhere"
     shutil.move(str(chart_store.root_dir()), str(elsewhere))      # the files now live only under the folder the app is told about
     path = export.write_weekly_report(week, PERIOD, tmp_path / "out", charts_root=elsewhere)
-    assert len(Document(str(path)).inline_shapes) == 2
+    assert len(Document(str(path)).inline_shapes) == 3
     client = TestClient(create_app(db_path=week, load_dotenv=False, export_root=tmp_path / "exports", charts_root=elsewhere))
     served = client.post("/api/export/weekly", params={"period": "2026-10-02"})
-    assert served.status_code == 200 and len(Document(io.BytesIO(served.content)).inline_shapes) == 2
+    assert served.status_code == 200 and len(Document(io.BytesIO(served.content)).inline_shapes) == 3
     # From the default folder, which is empty now, the same week has no pictures, and the file says so in red.
     doc = Document(str(export.write_weekly_report(week, PERIOD, tmp_path / "out2")))
-    assert len(doc.inline_shapes) == 0 and [p.text for p in doc.paragraphs].count(export.PICTURE_UNVERIFIED) == 2
+    assert len(doc.inline_shapes) == 0 and [p.text for p in doc.paragraphs].count(export.PICTURE_UNVERIFIED) == 3
 
 
 def test_a_normal_week_may_be_sent(week):
@@ -331,7 +331,7 @@ def test_the_api_reports_readiness_and_returns_the_file(week, tmp_path):
     assert 'filename="ssa-eurobonds-cytonn-weekly.docx"' in r.headers["content-disposition"]
     _, text = _text(r.content)
     assert text[0] == "Cytonn Weekly: week ending 2nd October 2026"
-    assert len(Document(io.BytesIO(r.content)).inline_shapes) == 2        # the Equities charts, read through the route's own check
+    assert len(Document(io.BytesIO(r.content)).inline_shapes) == 3        # the Equities charts, read through the route's own check
     assert (tmp_path / "exports" / "ssa-eurobonds-cytonn-weekly.docx").is_file()
     refused = client.post("/api/export/weekly", params={"period": "2026-09-25"})
     assert refused.status_code == 409 and refused.json()["detail"] == export.NONE_FINISHED

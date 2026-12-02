@@ -130,6 +130,9 @@ def stored_summary_review(section, module):
     """Real Estate's drafted pieces (each with a flagged second sentence) under a section that stores its summary."""
     content = copy.deepcopy(sh.real_estate_review(provider=sh.FakeNarrativeProvider(bad_figure=True)).section)
     content["section"] = section
+    # the REIT chart's picture lives in the chart store, which this unsaved review does not have; the test is about sentences
+    content["blocks"] = [b for b in content["blocks"] if b.get("kind") != "chart"]
+    content.pop("chart_after", None), content.pop("chart_notes", None)
     content["summary"] = module.compose_summary(content["blocks"])
     return build_review(content, check_section(content))
 

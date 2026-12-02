@@ -243,6 +243,9 @@ def copy_chart_files(old: CoordinatorReview, new: CoordinatorReview, charts_root
     files: dict[str, dict[str, bytes]] = {}
     for b in new.section.get("blocks", []):
         if b.get("kind") == "chart" and b.get("png_sha256"):
+            if old.run_id is None and b["chart_id"] in chart_store.attached(old):
+                files[b["chart_id"]] = dict(chart_store.attached(old)[b["chart_id"]])   # not saved yet: the files are still on the review
+                continue
             files[b["chart_id"]] = {"png": chart_store.read_png(old.run_id, b["chart_id"], b["png_sha256"], charts_root)}
             if b.get("series_sha256"):   # a drawn chart can have no stored series; then there is no file to copy
                 files[b["chart_id"]]["json"] = chart_store.read_series(old.run_id, b["chart_id"], b["series_sha256"], charts_root)

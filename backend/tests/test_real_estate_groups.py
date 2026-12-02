@@ -72,9 +72,10 @@ def test_the_weekly_layout_numbers_groups_and_letters_stories_with_reits_last():
         ("sector_mixed_use", "a", f"V. {MIXED_USE}"),
         ("sector_infrastructure", "a", f"VI. {INFRA}"),
         ("reits_prices", "a", f"VII. {REITS}"),
-        ("reits", "b", None),
-        ("standing", "c", None),
-        ("outlook_reits", "d", None),
+        ("chart_reits_performance", "b", None),
+        ("reits", "c", None),
+        ("standing", "d", None),
+        ("outlook_reits", "e", None),
     ]
     assert review.section == stored   # derived when shown: nothing saved changes
     assert section_summary(review.section) == section_summary(stored)
@@ -89,10 +90,10 @@ def test_markets_reviews_and_other_sections_are_left_as_they_are():
 
 def test_the_review_screen_gets_group_headings_and_letters():
     blocks = serialize_review(_review())["section"]["blocks"]
-    assert [b["numeral"] for b in blocks] == ["a", "b", "a", "a", "a", "a", "a", "a", "b", "c", "d"]
+    assert [b["numeral"] for b in blocks] == ["a", "b", "a", "a", "a", "a", "a", "a", "b", "c", "d", "e"]
     assert [b.get("group_heading") for b in blocks] == [f"I. {INDUSTRY}", None, f"II. {RES_SECTOR}", f"III. {LAND}",
                                                         f"IV. {HOSPITALITY}", f"V. {MIXED_USE}", f"VI. {INFRA}",
-                                                        f"VII. {REITS}", None, None, None]
+                                                        f"VII. {REITS}", None, None, None, None]
     assert blocks[2]["group"] == RES_SECTOR
 
 
