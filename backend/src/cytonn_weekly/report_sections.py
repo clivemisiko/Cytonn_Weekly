@@ -20,7 +20,8 @@ Orders are the real reports' own (CLAUDE.md, "Report types", records where each 
   Real Estate, Digital Payments.
 * annual: the same without Digital Payments, which first ran in May 2026, after FY'2025.
 * monthly: Fixed Income, Equities, Real Estate, Digital Payments, as the October
-  2026 Monthly (issue 897) orders them; no Focus of the Week.  Stage 1: every section is a stub.
+  2026 Monthly (issue 897) orders them; no Focus of the Week.  Stage 1: every section is a stub.  Stage 2 (2 Dec 2026): Fixed
+  Income is built from the weekly builder for the Monthly's Friday plus the month's stubs; the others are still stubs.
 * companion: one per verified kind, each section of it a stub (periodic/companion.py).
 """
 
@@ -484,13 +485,38 @@ _MONTHLY_STUBS = (
 )
 
 
+def _monthly_fixed_income(ctx: DraftContext) -> CoordinatorReview:
+    from cytonn_weekly.periodic.monthly_fixed_income import build_monthly_fixed_income_review
+
+    extra = {**({} if ctx.inputs_root is None else {"inputs_root": ctx.inputs_root}), **({} if ctx.today is None else {"today": ctx.today})}
+    return build_monthly_fixed_income_review(ctx.period, **_observer(ctx), **extra)
+
+
+_MONTHLY_FI_STEPS = (
+    ("The weekly's inputs", "The Monthly's weekly parts are those of the Friday before it goes out, so the inputs are that week's: the "
+                            "CBK Weekly Bulletin and the analysts' own figures typed under Weekly analyst inputs (or read from the fixed "
+                            "income workbook). A missing input leaves its part marked unavailable; nothing is filled in."),
+    ("Work out", "The weekly's T-bills, T-bonds, money market, liquidity, Eurobonds and shilling for that Friday, with the three T-bill "
+                 "charts, the money market chart and the interbank and import cover charts."),
+    ("Mark what is missing", "The month's T-bill and T-bond averages, the Bond Issuances table, the secondary market, the inflation "
+                             "highlight, the MPC note and the notable highlights are listed for you to acknowledge, with why and what "
+                             "would unblock each."),
+    _INPUTS_CHECK, _YOUR_REVIEW,
+)
+
+
 def _monthly_sections() -> tuple[SectionSpec, ...]:
-    """Stage 1: the five sections, every one an explicit stub with its reason, open question and chart checklist."""
-    return tuple(
-        SectionSpec(slug=slug, title=title, available=False, reason=reason, unblock=unblock, built_parts=built,
-                    subsections=_MONTHLY_SUBSECTIONS[slug], charts=_MONTHLY_CHARTS[slug])
-        for slug, title, reason, unblock, built in _MONTHLY_STUBS
-    )
+    """Stage 2: Fixed Income is built from the weekly builder for the Monthly's Friday plus the month's stubs; the other sections are
+    still explicit stubs with their reason, open question and chart checklist."""
+    out = []
+    for slug, title, reason, unblock, built in _MONTHLY_STUBS:
+        if slug == "fixed_income":
+            out.append(SectionSpec(slug=slug, title=title, available=True, build=_monthly_fixed_income, steps=_MONTHLY_FI_STEPS,
+                                   subsections=_MONTHLY_SUBSECTIONS[slug], charts=_MONTHLY_CHARTS[slug]))
+        else:
+            out.append(SectionSpec(slug=slug, title=title, available=False, reason=reason, unblock=unblock, built_parts=built,
+                                   subsections=_MONTHLY_SUBSECTIONS[slug], charts=_MONTHLY_CHARTS[slug]))
+    return tuple(out)
 
 
 # ---------------------------------------------------------------------------

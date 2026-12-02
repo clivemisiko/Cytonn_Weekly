@@ -52,9 +52,9 @@ BARS_RULE = ("Each bar is the average yield of the month's 91-day auctions, grou
              "September 2026 differed by 0.3 and 0.2 bps.")
 GROUPS_RULE = ("Each bar is the average of the year's monthly averages of the subscription rate, a month's average being over the auctions whose "
                "value date falls in it; the last year is the year so far. Worked out by the tool from the stored points. Checked against "
-               "the published chart in Cytonn Weekly #46.2026: the 2025 bars for the 91-day and 182-day papers matched to the printed decimal; "
-               "the 364-day bar for 2025 and the 2026 YTD bars differed by 0.2 to 1.4 points, which is probably how the team's own monthly "
-               "rates are worked out (the tool averages the weekly rates).")
+               "the published chart in Cytonn Weekly #46.2026: the 2025 bars for the 91-day and 182-day papers matched to the printed decimal. "
+               "The bars that differ from the published chart (2023, the 364-day bar for 2025 and the 2026 YTD bars, by 0.2 to 1.4 points) "
+               "are put down by Ryan (2 Dec 2026) to errors in the team's older data.")
 SOURCE_LINE = source_of(TBILL_YIELDS)["line"]
 
 
