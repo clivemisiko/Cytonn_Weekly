@@ -19,6 +19,7 @@ const hello = computed(() => greeting.value ?? "");
 
 const email = ref("");
 const password = ref("");
+const showPassword = ref(false);
 const error = ref("");
 const loading = ref(false);
 const showForgot = ref(false);
@@ -98,15 +99,26 @@ const rise = (order: number) => ({ animationDelay: `${order * 60}ms` });
           </div>
           <div class="flex flex-col gap-1.5 text-left">
             <label for="login-password" class="text-sm font-medium text-foreground">Password</label>
-            <input
-              id="login-password"
-              v-model="password"
-              type="password"
-              autocomplete="current-password"
-              required
-              class="rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-cw-accent"
-              placeholder="Your password"
-            />
+            <div class="relative">
+              <input
+                id="login-password"
+                v-model="password"
+                :type="showPassword ? 'text' : 'password'"
+                autocomplete="current-password"
+                required
+                class="w-full rounded-md border border-border bg-background px-3 py-2.5 pr-10 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-cw-accent"
+                placeholder="Your password"
+              />
+              <button
+                type="button"
+                tabindex="-1"
+                class="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground"
+                @click="showPassword = !showPassword"
+              >
+                <svg v-if="!showPassword" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+              </button>
+            </div>
           </div>
           <p v-if="error" class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
           <Button type="submit" size="lg" class="h-12 w-full rounded-full" :disabled="loading">
