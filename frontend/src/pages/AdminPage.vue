@@ -188,8 +188,8 @@ function statusClass(u: AdminUser): string {
           <span class="text-xs font-medium" :class="statusClass(u)">{{ statusOf(u) }}</span>
           <div class="flex gap-1">
             <button
-              v-if="!u.password_set_at && u.invite_sent_at"
-              title="Resend invite"
+              v-if="!u.password_set_at"
+              :title="u.invite_sent_at ? 'Resend invite' : 'Send invite'"
               class="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
               :disabled="busy === u.user_id"
               @click="doResend(u)"
