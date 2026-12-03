@@ -45,12 +45,47 @@ SUMMARY_DIR = DATA_DIR / "summaries"
 
 TITLE = "Digital Payments: weekly insight summary"
 TABLE_TITLE = "Digital Payments NYSE and LSE Stock Performance"
-TABLE_COLUMNS = [
-    ("company", "Company", False), ("ticker", "Ticker", False),
-    ("current_price", "Price", True), ("prior_close", "Price 7 days ago", True),
-    ("ytd_open", "Year Open", True), ("wow_pct", "w/w %", True),
-    ("ytd_pct", "YTD %", True), ("forward_pe", "Forward P/E", True),
+# Column order matches the published Cytonn report: Company, Year Open, prior price,
+# current price, w/w change, YTD change, Forward P/E.  The two price columns carry
+# the actual trading date in their header ("Price 20/11/2026") instead of a generic label.
+TABLE_COLUMNS_STATIC = [
+    ("company", "Company", False),
+    ("ytd_open", "Year Open", True),
+    ("prior_close", "Price 7 days ago", True),
+    ("current_price", "Price", True),
+    ("wow_pct", "w/w change", True),
+    ("ytd_pct", "YTD change", True),
+    ("forward_pe", "Forward P/E", True),
 ]
+
+
+def table_columns(rows: list[dict[str, Any]] | None = None) -> list[tuple[str, str, bool]]:
+    """Column spec with real dates in the price headers when rows are available."""
+    if not rows:
+        return TABLE_COLUMNS_STATIC
+    current_dates = sorted({r["current_price_date"] for r in rows if r.get("current_price_date")})
+    prior_dates = sorted({r["prior_close_date"] for r in rows if r.get("prior_close_date")})
+    current_label = f"Price {_col_date(current_dates[-1])}" if current_dates else "Price"
+    prior_label = f"Price {_col_date(prior_dates[-1])}" if prior_dates else "Price 7 days ago"
+    return [
+        ("company", "Company", False),
+        ("ytd_open", "Year Open", True),
+        ("prior_close", prior_label, True),
+        ("current_price", current_label, True),
+        ("wow_pct", "w/w change", True),
+        ("ytd_pct", "YTD change", True),
+        ("forward_pe", "Forward P/E", True),
+    ]
+
+
+def _col_date(iso: str) -> str:
+    """Format an ISO date as dd/mm/yyyy for a column header."""
+    d = datetime.fromisoformat(iso)
+    return f"{d.day:02d}/{d.month:02d}/{d.year}"
+
+
+# Keep TABLE_COLUMNS as an alias for backward compatibility (review screen, tests).
+TABLE_COLUMNS = TABLE_COLUMNS_STATIC
 _INK = RGBColor(0x1F, 0x2A, 0x44)
 _GREY = RGBColor(0x59, 0x59, 0x59)
 _RED = RGBColor(0xC0, 0x00, 0x00)
@@ -126,7 +161,7 @@ def _table_rows(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r for it in items if it.get("kind") == "stock_table" for r in it.get("rows", [])]
 
 
-def _average_row(stats: dict[str, Any]) -> Optional[list[str]]:
+def _average_row(stats: dict[str, Any], columns: list[tuple[str, str, bool]] | None = None) -> Optional[list[str]]:
     """The table's Average row, from the outlook stats (already checked against the table)."""
     if not any(k in stats for k in ("avg_wow_pct", "avg_ytd_pct", "avg_forward_pe")):
         return None
@@ -135,7 +170,8 @@ def _average_row(stats: dict[str, Any]) -> Optional[list[str]]:
         "wow_pct": stats.get("avg_wow_pct"), "ytd_pct": stats.get("avg_ytd_pct"),
         "forward_pe": stats.get("avg_forward_pe"),
     }])[0]
-    return [shown[k] if k in ("company", "wow_pct", "ytd_pct", "forward_pe") else "" for k, _, _ in TABLE_COLUMNS]
+    cols = columns or TABLE_COLUMNS
+    return [shown[k] if k in ("company", "wow_pct", "ytd_pct", "forward_pe") else "" for k, _, _ in cols]
 
 
 # ---------------------------------------------------------------------------
@@ -170,14 +206,15 @@ def _small(doc, text: str, *, color: RGBColor = _GREY, italic: bool = False, bol
 
 
 def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any]) -> None:
+    cols = table_columns(rows)
     shown = format_table_rows(rows)
-    grid = [[label for _, label, _ in TABLE_COLUMNS]] + [[r[k] for k, _, _ in TABLE_COLUMNS] for r in shown]
-    avg = _average_row(stats)
+    grid = [[label for _, label, _ in cols]] + [[r[k] for k, _, _ in cols] for r in shown]
+    avg = _average_row(stats, cols)
     if avg:
         grid.append(avg)
 
     table = report_table(doc, grid, keep_last=True)   # the source line always follows
-    widths = [1.55, 0.55, 0.65, 0.8, 0.7, 0.65, 0.65, 0.75]
+    widths = [1.55, 0.75, 0.9, 0.9, 0.7, 0.7, 0.75]
     for row in table.rows:
         for i, w in enumerate(widths):
             row.cells[i].width = Inches(w)

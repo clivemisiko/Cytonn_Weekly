@@ -48,6 +48,8 @@ def apply_report_look(doc) -> None:
         heading = doc.styles[name]
         _plain_font(heading)
         heading.font.color.rgb, heading.font.bold, heading.font.underline = BLACK, True, True
+    normal.font.size = Pt(theme.BODY_TEXT_PT)
+    normal.paragraph_format.line_spacing = 1.0
     doc.styles["Heading 1"].font.size = Pt(16)
     hyperlink_style(doc)
     for n, section in enumerate(doc.sections):
