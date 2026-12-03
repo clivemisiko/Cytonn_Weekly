@@ -148,7 +148,7 @@ def test_the_word_file_prints_the_lead_in_the_picture_and_the_store_source_line(
     chart_files.persist(review, tmp_path)
     doc = _exported(b, tmp_path)
     texts = [p.text for p in doc.paragraphs]
-    assert texts[0] == b["caption"] and texts[-1] == sb.SOURCE_LINE
+    assert texts[0] == b["caption"] and texts[-1] == "Source: CBK"
     assert len(doc.inline_shapes) == 1 and export.CHART_NOT_VERIFIED not in texts
 
 

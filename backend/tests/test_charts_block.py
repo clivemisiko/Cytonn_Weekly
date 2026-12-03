@@ -82,7 +82,8 @@ def test_a_drawn_block_holds_metadata_and_the_hashes_of_its_files_only():
     assert (pe["unit"], pe["reason"]) == ("multiple", None) and dy["unit"] == "pct"
     assert (pe["status"], pe["points"], pe["newest_date"]) == ("drawn", 60, FRIDAY.isoformat())
     assert pe["source"] == {"workbook": "Equities workbook", "sheet": "NASI-PE & Dividend Yield",
-                            "provenance": "from the analyst workbook, not verified", "cells": "B8:B67"}
+                            "provenance": "from the analyst workbook, not verified", "cells": "B8:B67",
+                            "export_line": "Source: NSE"}
     assert (pe["last_value"]["display"], pe["last_value"]["cell"], dy["last_value"]["display"]) == ("10.0x", "B8", "5.0%")
     assert (pe["average"]["display"], pe["average"]["count"], pe["average"]["from"]) == ("13.0x", 60, "2009-01-01")
     assert pe["png_sha256"] == sha256(files["nasi_pe"]["png"]) and pe["series_sha256"] == sha256(files["nasi_pe"]["json"])

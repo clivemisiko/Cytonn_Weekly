@@ -100,7 +100,7 @@ def test_a_drawn_chart_is_the_stored_picture_six_inches_wide_where_the_placehold
     at = [i for i, p in enumerate(paras) if p._p.xpath(".//w:drawing")]
     assert at == [texts(doc).index("Invented valuation text.") + 1, texts(doc).index("Invented valuation text.") + 3]
     for i in at:
-        assert paras[i].text == "" and paras[i + 1].text == "From the analyst workbook, not verified."
+        assert paras[i].text == "" and paras[i + 1].text == "Source: NSE"
         assert paras[i + 1]._p.xpath(".//w:drawing") == []
 
 
@@ -108,7 +108,7 @@ def test_the_picture_is_the_only_change_a_drawn_chart_makes_to_the_section(tmp_p
     drawn_review, folder = approved(tmp_path)
     plain_review, plain_folder = approved(tmp_path / "plain", workbook=False)
     drawn, plain = document(drawn_review, folder), document(plain_review, plain_folder)
-    without = [t for t in texts(drawn) if t != "From the analyst workbook, not verified."]
+    without = [t for t in texts(drawn) if t != "Source: NSE"]
     assert [t for t in without if t] == [t for t in texts(plain) if t and not t.startswith("[Chart to add: ")]
 
 
