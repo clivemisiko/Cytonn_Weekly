@@ -534,3 +534,11 @@ def universe_block_for(week, root, warnings=None):
     market = eqw.Market(week=week, inputs=inputs.WeeklyInputs(week, root), bulletin=None, rates={}, boxes={}, year_open_day=None,
                         afx=None, typed_indices=None)
     return eqw.universe_block(market, [] if warnings is None else warnings)
+
+
+def test_the_company_notes_block_is_marked_screen_only():
+    import inspect
+
+    from cytonn_weekly.equities import companies
+
+    assert '"export": False' in inspect.getsource(companies)   # the file prints the companies' own items, not the analyst's notes
