@@ -154,6 +154,7 @@ def part(friday: date, window: tuple[date, date], today: date, provider: Any, ex
     if elsewhere:
         lines.append("Already shown in another part: " + ", ".join(elsewhere.values()) + ".")
     head = {"kind": "computed", "id": "company_notes", "role": "company_notes", "part": PART, "title": TITLE,
+            "export": False,   # the analyst's notes on which sites were read; the issue prints only the companies' own items
             "body_md": "\n\n".join(lines), "figures": [], "sources": [], "notes": []}
     # the drafter's "only n of m" and "nothing qualifying" lines are the quiet companies again, which the notes already name
     return [head, *blocks], [w for w in drafted["warnings"] if not w.startswith("only ") and "nothing qualifying" not in w]
