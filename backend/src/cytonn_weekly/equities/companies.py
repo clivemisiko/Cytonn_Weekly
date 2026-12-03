@@ -27,6 +27,23 @@ FACTS = ("Write only from what the supplied pages of this company say. State a f
          "Make no comparison with another company, and add nothing from memory. "
          "Do not copy press-release phrasing; restate the numbers in Cytonn's standard form.")
 
+_KES = re.compile(r'\bKES\b')
+_BILLION = re.compile(r'\bbillion\b')
+_PER_CENT = re.compile(r'\bper\s+cent\b')
+_PERCENT = re.compile(r'\bpercent\b')
+_SPACE_PCT = re.compile(r'(\d)\s+%')
+
+
+def _normalize_style(text: str) -> str:
+    """Post-process drafted text to enforce Cytonn house style: Kshs not KES, bn not billion, % not per cent."""
+    text = _KES.sub('Kshs', text)
+    text = _BILLION.sub('bn', text)
+    text = _PER_CENT.sub('%', text)
+    text = _PERCENT.sub('%', text)
+    text = _SPACE_PCT.sub(r'\1%', text)
+    return text
+
+
 
 @dataclass(frozen=True)
 class Company:
@@ -143,6 +160,11 @@ def part(friday: date, window: tuple[date, date], today: date, provider: Any, ex
             elsewhere[c.id] = f"{c.name} (in {holder})"
         elif piece:
             drafted_ids.add(c.id)
+            # Enforce house style on drafted text (Kshs not KES, bn not billion, % not per cent)
+            if piece.get("body_md"):
+                piece["body_md"] = _normalize_style(piece["body_md"])
+            if piece.get("body"):
+                piece["body"] = _normalize_style(piece["body"])
             blocks.append({**narrative_block(c.id, piece), "part": PART, "company_kind": c.kind})
     unset = [c.name for c in companies if not c.domain]
     quiet = [c.name for c in companies if c.domain and c.id not in drafted_ids and c.id not in elsewhere]

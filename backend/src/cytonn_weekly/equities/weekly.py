@@ -1013,7 +1013,7 @@ def compose_summary(blocks: list[dict[str, Any]], limit: int = 3000) -> str:
     for p in lead:
         if p and sum(len(x) for x in out) + len(p) <= limit:
             out.append(p)
-    return " ".join(out)
+    return "\n\n".join(out)
 
 
 def build_equities_weekly_review(
