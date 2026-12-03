@@ -438,6 +438,7 @@ def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path
         elif prev is not None and b["id"] in chart_after:
             chart_after[prev] = chart_after.get(prev, []) + chart_after.pop(b["id"])
     placed: set[str] = set()
+    mp_heading_printed = False
     layout = list(real_estate_layout({**section, "blocks": drafted}, WEEKLY))
     for n, block in enumerate(layout):
         kind = block["kind"]
@@ -468,7 +469,16 @@ def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path
         elif kind == "computed":
             if not block.get("continues"):   # a sentence that continues the carried paragraph before it is printed there
                 if not block.get("group"):   # a Real Estate paragraph sits under its group's heading, as the issue prints it
-                    doc.add_heading(block["title"], level=2)
+                    heading = block["title"]
+                    # The published equities section uses one "Market Performance:" heading for all computed paragraphs
+                    # (indices, banking, large caps, turnover) rather than separate headings per block.
+                    if heading.startswith("Market Performance") and mp_heading_printed:
+                        pass   # the heading was already printed for the first Market Performance block
+                    else:
+                        if heading.startswith("Market Performance"):
+                            heading = "Market Performance:"   # normalise to the published form with the colon
+                            mp_heading_printed = True
+                        doc.add_heading(heading, level=2)
                 _add_text(doc, block["body_md"])
             # The published report does not print a source line under computed paragraphs.
             # names = [s["name"] for s in block.get("sources") or [] if s.get("name")]

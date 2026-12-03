@@ -19,9 +19,13 @@ PAGES_PER_COMPANY = 2      # pages saved from that search
 OTHER_COUNTRIES = frozenset({"ug", "tz", "rw", "zm", "ss", "bi", "drc", "cd", "mw", "mz", "et", "ng", "gh", "za", "bw", "ls", "na"})
 _HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 FOCUS = ("what this company's own website says this week: the results period, profit or net income, dividend, book "
-         "closure and payment dates, and notices to shareholders")
+         "closure and payment dates, and notices to shareholders.  For financial results, use Cytonn's standard form: "
+         "'<Company> released their <period> financial results, where <metric> <increased/decreased> by <X>% to Kshs <Y> bn "
+         "in <period> from Kshs <Z> bn in <previous period>'.  Use 'Kshs' (not 'KES'), 'bn' (not 'billion') and '%' (not "
+         "'per cent').  Keep each company's paragraph to two or three sentences")
 FACTS = ("Write only from what the supplied pages of this company say. State a figure only with the sentence it is in. "
-         "Make no comparison with another company, and add nothing from memory.")
+         "Make no comparison with another company, and add nothing from memory. "
+         "Do not copy press-release phrasing; restate the numbers in Cytonn's standard form.")
 
 
 @dataclass(frozen=True)

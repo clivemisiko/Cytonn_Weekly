@@ -526,7 +526,10 @@ def test_a_week_with_nothing_skipped_exports_every_part(built, tmp_path):
     for _, r in reviews:   # every titled computed part still has its heading
         titles = {b["title"] for b in r.section["blocks"]
                   if b["kind"] == "computed" and not b.get("continues") and b.get("export") is not False}   # screen-only parts print nothing
-        assert titles <= set(text)
+        # The export consolidates "Market Performance: ..." headings into one "Market Performance:" heading,
+        # so individual sub-titles (e.g. "Market Performance: Banking Sector index") won't appear.
+        normalised = {"Market Performance:" if t.startswith("Market Performance") else t for t in titles}
+        assert normalised <= set(text)
 
 
 def test_the_approval_line_writes_its_date_as_the_app_does(week, tmp_path):
