@@ -29,6 +29,9 @@ dependencies = [
     "matplotlib==3.11.2",
     # PostgreSQL on Supabase (db.py).  [binary] bundles libpq, so nothing is installed beside it on Windows or in the image.
     "psycopg[binary]==3.3.6",
+    # Authentication: JWT tokens and password hashing (api/auth.py).
+    "PyJWT==2.9.0",
+    "bcrypt==4.2.1",
 ]
 
 [project.optional-dependencies]

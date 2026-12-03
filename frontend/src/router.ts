@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import { auth } from "./lib/auth";
 import { chooserHref } from "./lib/nav";
 
 // The query parameters the overview used when it lived at "/". A request that carries any of them is an old bookmark
@@ -13,7 +14,13 @@ export const router = createRouter({
     {
       path: "/",
       component: () => import("./pages/LandingPage.vue"),
+      meta: { public: true },
       beforeEnter: (to) => (OVERVIEW_PARAMS.some((name) => to.query[name] !== undefined) ? { path: "/overview", query: to.query, replace: true } : true),
+    },
+    {
+      path: "/set-password",
+      component: () => import("./pages/SetPasswordPage.vue"),
+      meta: { public: true },
     },
     // A section's start screen (?section=) and a saved review (?review=) keep this address; the overview itself is gone, so
     // an old bookmark of it opens the section chooser for the same week.
@@ -27,6 +34,7 @@ export const router = createRouter({
     },
     { path: "/previous", component: () => import("./pages/PreviousReportsPage.vue") },
     { path: "/chat", component: () => import("./pages/ChatPage.vue") },
+    { path: "/admin", component: () => import("./pages/AdminPage.vue") },
     {
       path: "/sections/:slug",
       redirect: (to) => ({ path: "/overview", query: { ...to.query, section: to.params.slug } }),
@@ -39,4 +47,12 @@ export const router = createRouter({
     { path: "/sources/:sourceId", component: () => import("./pages/SourcePage.vue"), props: true },
     { path: "/:rest(.*)*", component: () => import("./pages/NotFoundPage.vue") },
   ],
+});
+
+// Global auth guard: redirect to login if not authenticated and route is not public.
+router.beforeEach((to) => {
+  if (to.meta.public) return true;
+  if (!auth.ready) return true; // still loading: let it through, the page will handle it
+  if (!auth.user) return { path: "/", replace: true };
+  return true;
 });

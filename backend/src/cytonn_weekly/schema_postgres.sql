@@ -7,6 +7,22 @@
 CREATE SCHEMA IF NOT EXISTS {schema};
 
 -- ---------------------------------------------------------------------------
+-- users: invite-only accounts.  Seeded by the admin; passwords are set by
+-- each user through a token link.  Max 12 users (10 analysts + admin + 1).
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+    user_id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email            TEXT    NOT NULL UNIQUE,
+    name             TEXT    NOT NULL,
+    role             TEXT    NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst')),
+    password_hash    TEXT,
+    invite_token     TEXT,
+    invite_sent_at   TEXT,
+    password_set_at  TEXT,
+    created_at       TEXT    NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
 -- sections: one row per report section; access and settings are section-based.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS sections (
@@ -239,3 +255,4 @@ ALTER TABLE report_jobs          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_messages         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE series               ENABLE ROW LEVEL SECURITY;
 ALTER TABLE series_points        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users               ENABLE ROW LEVEL SECURITY;

@@ -4,6 +4,15 @@ from api.main import create_app
 from tests.route_helpers import every_route
 
 ROUTES = [
+    "DELETE /api/auth/users/{user_id}",
+    "GET /api/auth/me",
+    "GET /api/auth/users",
+    "POST /api/auth/forgot-password",
+    "POST /api/auth/login",
+    "POST /api/auth/set-password",
+    "POST /api/auth/users",
+    "POST /api/auth/users/{user_id}/reset-password",
+    "POST /api/auth/users/{user_id}/resend-invite",
     "DELETE /api/inputs/weekly/{week_ending}/charts/{key}",
     "DELETE /api/inputs/weekly/{week_ending}/fund-snip",
     "DELETE /api/inputs/weekly/{week_ending}/{stored_name}",

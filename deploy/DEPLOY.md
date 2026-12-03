@@ -17,7 +17,8 @@
    It pulls the compose files with `git pull --ff-only` if the folder is a git clone (on a plain
    copy it skips that, so copy changed compose files or the Caddyfile by hand). Then it pulls the
    two images, recreates `api` and `web`, prunes dangling images and prints `docker compose ps`.
-   The proxy is not recreated, so its certificate and login are left alone.
+   The proxy is not recreated, so its certificate is left alone. After a change to the Caddyfile, restart it by hand:
+   `docker compose -f docker-compose.yml -f docker-compose.server.yml restart proxy` (the certificate lives in a volume, so this is safe).
 
 Nothing is built on the server: `build` is reset for both services in `docker-compose.server.yml`.
 

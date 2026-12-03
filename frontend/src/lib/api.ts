@@ -28,6 +28,9 @@ import type {
   Gathered,
 } from "./types";
 
+import { getToken } from "./auth";
+import type { AuthUser } from "./auth";
+
 /** Empty by default: the page calls its own origin, and Vite proxies /api to the backend (vite.config.ts). */
 export const API_BASE = ((import.meta.env.VITE_API_URL as string | undefined) ?? "").replace(/\/$/, "");
 /** The address named when the API cannot be reached. */
@@ -109,9 +112,11 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = READ
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
+    const token = getToken();
+    const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...init.headers },
+      headers: { "Content-Type": "application/json", ...authHeaders, ...init.headers },
       signal: controller.signal,
       cache: "no-store",
     });
@@ -491,7 +496,9 @@ export const exportWeeklyRows = (weekEnding: string) => postForFile(`/api/export
 async function postForFile(path: string, fallbackName: string): Promise<{ blob: Blob; name: string }> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { method: "POST", cache: "no-store" });
+    const token = getToken();
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+    res = await fetch(`${API_BASE}${path}`, { method: "POST", cache: "no-store", headers });
   } catch {
     throw new ApiError(`Could not reach the report tool's server (${API_NAME}). Check that it is running, then try again.`, null);
   }
@@ -537,3 +544,48 @@ export const decideNotable = (section: string, weekEnding: string, c: NotableCho
 /** Take a decision back: the suggestion is open again. */
 export const restoreNotable = (section: string, weekEnding: string, suggestionId: string) =>
   request<Notable>(`${notablePath(section)}/decisions/${encodeURIComponent(suggestionId)}?${weekQuery(weekEnding)}`, { method: "DELETE" });
+
+
+// ---- Authentication ----
+
+export interface LoginResult {
+  token: string;
+  user: AuthUser;
+}
+
+export const authLogin = (email: string, password: string) =>
+  request<LoginResult>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+
+export const authMe = () => request<AuthUser>("/api/auth/me");
+
+export const authSetPassword = (token: string, password: string) =>
+  request<{ ok: true }>("/api/auth/set-password", { method: "POST", body: JSON.stringify({ token, password }) });
+
+export const authForgotPassword = (email: string) =>
+  request<{ ok: true }>("/api/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) });
+
+// ---- Admin user management ----
+
+export interface AdminUser {
+  user_id: number;
+  email: string;
+  name: string;
+  role: string;
+  invite_sent_at: string | null;
+  password_set_at: string | null;
+  created_at: string;
+}
+
+export const getUsers = () => request<{ users: AdminUser[] }>("/api/auth/users");
+
+export const addUser = (email: string, name: string, role: string) =>
+  request<{ user: AdminUser }>("/api/auth/users", { method: "POST", body: JSON.stringify({ email, name, role }) });
+
+export const removeUser = (userId: number) =>
+  request<{ removed: number }>(`/api/auth/users/${userId}`, { method: "DELETE" });
+
+export const resendInvite = (userId: number) =>
+  request<{ ok: true }>(`/api/auth/users/${userId}/resend-invite`, { method: "POST" });
+
+export const resetPassword = (userId: number) =>
+  request<{ ok: true }>(`/api/auth/users/${userId}/reset-password`, { method: "POST" });
