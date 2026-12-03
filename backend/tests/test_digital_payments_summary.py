@@ -161,11 +161,11 @@ def test_table_is_display_formatted_and_has_an_average_row(db, tmp_path):
     approved_review(db)
     _, tables = read_docx(latest_summary(db, tmp_path))
     (table,) = tables
-    assert table[0] == ["Company", "Ticker", "Price", "Price 7 days ago", "Year Open", "w/w %", "YTD %", "Forward P/E"]
+    assert table[0] == ["Company", "Year Open", "Price 25/09/2026", "Price 30/09/2026", "w/w change", "YTD change", "Forward P/E"]
     by_name = {row[0]: row for row in table[1:]}
-    assert by_name["Mastercard"] == ["Mastercard", "MA", "100.0", "98.0", "90.0", "(1.5%)", "10.0%", "20.0x"]
-    assert by_name["Visa"][5] == "2.0%"  # positive: no plus sign
-    assert by_name["Average"] == ["Average", "", "", "", "", "0.8%", "10.0%", "19.3x"]
+    assert by_name["Mastercard"] == ["Mastercard", "90.0", "98.0", "100.0", "(1.5%)", "10.0%", "20.0x"]
+    assert by_name["Visa"][4] == "2.0%"  # positive: no plus sign
+    assert by_name["Average"] == ["Average", "", "", "", "0.8%", "10.0%", "19.3x"]
     assert table[-1][0] == "Average" and len(table) == 5
     assert "-1.5" not in full_text(latest_summary(db, tmp_path, "again.docx"))  # raw float never shown
 
@@ -186,7 +186,7 @@ def test_failed_price_row_shows_dashes_and_is_called_out(db, tmp_path):
     rs.save_review(review, db_path=db)
     lines, tables = read_docx(latest_summary(db, tmp_path))
     axp = next(r for r in tables[0] if r[0] == "American Express")
-    assert axp[2:] == ["-"] * 6
+    assert axp[1:] == ["-"] * 6
     assert "Price data could not be retrieved for: American Express (AXP)." in lines
 
 

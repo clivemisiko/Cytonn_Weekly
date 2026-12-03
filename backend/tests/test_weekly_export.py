@@ -272,7 +272,7 @@ def test_computed_paragraphs_tables_charts_and_marked_text_are_all_in_the_file(w
     assert [c.text for c in euro.rows[3].cells][1:] == ["1.0 bn", "1.0 bn", "1.2 bn", "1.0 bn", "1.5 bn"]
     assert not any(t.rows[1].cells[0].text == "Issue" for t in titled)   # the review-only table is not repeated
     # Digital Payments keeps its own shape: the stock table with its Average row
-    stocks = next(t for t in doc.tables if t.rows[0].cells[0].text == "Company" and t.rows[0].cells[1].text == "Ticker")
+    stocks = next(t for t in doc.tables if t.rows[0].cells[0].text == "Company" and t.rows[0].cells[1].text == "Year Open")
     assert stocks.rows[-1].cells[0].text == "Average"
     assert not doc.sections[0].header.paragraphs[0].text   # no dev mark on a normal report
 

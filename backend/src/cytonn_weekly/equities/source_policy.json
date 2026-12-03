@@ -18,13 +18,15 @@
     },
     "digital_payments": {
       "named": [],
-      "news": {"figures_from_sources": false, "hosts": []},
+      "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]},
       "pieces": {
-        "Visa": {"named": ["investor.visa.com"]},
-        "Mastercard": {"named": ["investor.mastercard.com"]},
-        "American Express": {"named": ["ir.americanexpress.com"]},
-        "PayPal": {"named": ["investor.pypl.com"]},
-        "Circle": {"named": ["investor.circle.com"]}
+        "Visa": {"named": ["investor.visa.com"], "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]}},
+        "Mastercard": {"named": ["investor.mastercard.com"], "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]}},
+        "American Express": {"named": ["ir.americanexpress.com"], "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]}},
+        "PayPal": {"named": ["investor.pypl.com"], "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]}},
+        "Block": {"named": ["investors.block.xyz"], "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]}},
+        "Global Payments": {"named": ["investors.globalpaymentsinc.com"], "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]}},
+        "Circle": {"named": ["investor.circle.com"], "news": {"figures_from_sources": false, "hosts": ["reuters.com", "businesswire.com", "prnewswire.com", "globenewswire.com", "techcrunch.com", "businessinsider.com", "cnbc.com", "finextra.com", "pymnts.com", "fintechfutures.com"]}}
       }
     },
     "global_markets": {

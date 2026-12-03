@@ -69,12 +69,11 @@ export const resolutionKey = (r: Resolution): "none" | "accept" | "fix_needed" =
 
 export const TABLE_COLUMNS: { key: string; label: string; numeric: boolean }[] = [
   { key: "company", label: "Company", numeric: false },
-  { key: "ticker", label: "Ticker", numeric: false },
-  { key: "current_price", label: "Price", numeric: true },
-  { key: "prior_close", label: "Price 7 days ago", numeric: true },
   { key: "ytd_open", label: "Year Open", numeric: true },
-  { key: "wow_pct", label: "w/w %", numeric: true },
-  { key: "ytd_pct", label: "YTD %", numeric: true },
+  { key: "prior_close", label: "Price 7 days ago", numeric: true },
+  { key: "current_price", label: "Price", numeric: true },
+  { key: "wow_pct", label: "w/w change", numeric: true },
+  { key: "ytd_pct", label: "YTD change", numeric: true },
   { key: "forward_pe", label: "Forward P/E", numeric: true },
 ];
 

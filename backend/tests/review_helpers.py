@@ -20,7 +20,8 @@ TODAY = date(2026, 9, 30)
 
 def src_row(ticker, company, wow=2.0, pe=20.0):
     return {"company": company, "ticker": ticker, "error": None, "current_price": 100.0,
-            "prior_close": 98.0, "ytd_open": 90.0, "wow_pct": wow, "ytd_pct": 10.0, "forward_pe": pe}
+            "current_price_date": "2026-09-30", "prior_close": 98.0, "prior_close_date": "2026-09-25",
+            "ytd_open": 90.0, "wow_pct": wow, "ytd_pct": 10.0, "forward_pe": pe}
 
 
 ROWS = [src_row("V", "Visa"), src_row("MA", "Mastercard", wow=-1.5), src_row("AXP", "American Express", pe=18.0)]

@@ -58,7 +58,7 @@ from cytonn_weekly.digital_payments.delivery import DevModeDeliveryBlocked, is_d
 from cytonn_weekly.digital_payments.fetcher import format_table_rows
 from cytonn_weekly.drafting.results import LINK_RE
 from cytonn_weekly.digital_payments.summary import (
-    TABLE_COLUMNS,
+    table_columns,
     TABLE_TITLE,
     _average_row,
     _style_document,
@@ -515,8 +515,9 @@ def _add_digital_payments(doc, section: dict[str, Any]) -> None:
         elif item.get("kind") == "stock_table":
             title_line(doc, f"{item.get('numeral', '')}. {TABLE_TITLE}".strip(". "))
             rows = item.get("rows", [])
-            grid = [[label for _, label, _ in TABLE_COLUMNS]] + [[r[k] for k, _, _ in TABLE_COLUMNS] for r in format_table_rows(rows)]
-            average = _average_row(outlook.get("stats") or {})
+            cols = table_columns(rows)
+            grid = [[label for _, label, _ in cols]] + [[r[k] for k, _, _ in cols] for r in format_table_rows(rows)]
+            average = _average_row(outlook.get("stats") or {}, cols)
             if average:
                 grid.append(average)
             report_table(doc, grid, keep_last=True)

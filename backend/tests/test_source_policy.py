@@ -34,7 +34,9 @@ def test_kind_for_says_named_news_or_none():
 def test_kind_for_reads_a_piece_of_digital_payments_by_its_own_site_and_a_section_by_its_title():
     assert sp.kind_for("digital_payments", "Visa", "investor.visa.com") == "named"
     assert sp.kind_for("digital_payments", "Visa", "investor.mastercard.com") is None
-    assert sp.kind_for("digital_payments", "Block", "investor.visa.com") is None   # no list for it
+    assert sp.kind_for("digital_payments", "Block", "investor.visa.com") is None   # another company's site
+    assert sp.kind_for("digital_payments", "Block", "investors.block.xyz") == "named"
+    assert sp.kind_for("digital_payments", "Visa", "reuters.com") == "news"   # a credible outlet, when its own site has nothing
     assert sp.kind_for("Global Markets Review", "Growth", "worldbank.org") == "named"
     assert sp.kind_for("equities", "Listed banks and insurers", "nse.co.ke") == "named"
 
@@ -79,9 +81,10 @@ def test_a_news_site_is_marked_news_and_so_is_one_never_read():
 
 
 def test_search_hosts_is_empty_when_a_piece_has_no_allowed_hosts():
-    assert sp.search_hosts("digital_payments", "Block") == []
     assert sp.search_hosts("no_such_section", "x") == []
-    assert sp.search_hosts("digital_payments", "Visa") == ["investor.visa.com"]
+    visa = sp.search_hosts("digital_payments", "Visa")
+    assert visa[0] == "investor.visa.com" and "reuters.com" in visa and not set(NEVER) & set(visa)
+    assert sp.search_hosts("digital_payments", "Block")[0] == "investors.block.xyz"
     assert "standardmedia.co.ke" in sp.search_hosts("real_estate", "Land")
 
 
@@ -109,7 +112,7 @@ def result(url, day="2026-11-04"):
 
 
 def test_a_piece_with_no_allowed_hosts_has_no_search_at_all(tmp_path):
-    calls, fetched, events, saved = gather_with(Piece("Block", FRIDAY, section="digital_payments"), tmp_path)
+    calls, fetched, events, saved = gather_with(Piece("Block", FRIDAY, section="no_such_section"), tmp_path)
     assert calls == [] and fetched == [] and saved == []
     assert events[-1] == (ev.SOURCES_FOUND, "0 pages")
 
