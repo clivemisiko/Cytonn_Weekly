@@ -198,7 +198,7 @@ describe("the prepare page's source documents", () => {
     const rows = sourceRows(r());
     expect(rows.map((x) => [x.key, x.status, x.added, x.upload])).toEqual([
       ["equities_workbook", "Not uploaded", false, true],
-      ["cbk_bulletin", "Not received; fetch it or upload it", false, true],
+      ["cbk_bulletin", "Fetched when drafting starts; upload only an early copy", false, true],
       ["kcb_weekly", "Uploaded", true, true],
     ]);
   });

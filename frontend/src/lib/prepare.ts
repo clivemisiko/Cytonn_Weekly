@@ -1,5 +1,5 @@
 import { inWorkbook } from "./analyst";
-import { AUTO_FETCHED, GROUPS, type Readiness, type ReadinessEntry } from "./chatcards";
+import { AUTO_FETCHED, GROUPS, isAuto, type Readiness, type ReadinessEntry } from "./chatcards";
 import { snipCounts } from "./snips";
 import { MAX_TOPIC, sectionTitles, sectionsProblem, topicLength } from "./topic";
 import type { AnalystForm, AnalystItem, SnipsListing, SourcePiece } from "./types";
@@ -204,7 +204,8 @@ export function prepareCounts(r: Readiness, page: { snips?: SnipsListing | null;
     const titlesEntry = { kind: "titles", key: "titles", label: "Section titles", why: titlesBad ? "over the limits" : n ? `${n} typed` : bedrock ? "not typed" : "not typed; the tool proposes them" };
     (titlesBad || (bedrock && !n) ? extra.needs_analyst : n ? extra.in_place : extra.optional).push(titlesEntry);
   }
-  const checklist = GROUPS.map((g) => ({ ...g, items: [...r.groups[g.key], ...(extra[g.key] ?? [])] }));
+  // What the draft fetches from CBK itself is not the analyst's to check, so it is in no group, count or checklist line.
+  const checklist = GROUPS.map((g) => ({ ...g, items: [...r.groups[g.key], ...(extra[g.key] ?? [])].filter((e) => !isAuto(e)) }));
   const of = (key: string) => checklist.find((g) => g.key === key)?.items ?? [];
   return {
     required: of("needs_analyst").length,
