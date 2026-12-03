@@ -2,6 +2,22 @@
 -- Apply with: sections.init_db() or sqlite3 data/app.db < src/cytonn_weekly/schema.sql (from backend/)
 
 -- ---------------------------------------------------------------------------
+-- users: invite-only accounts.  Seeded by the admin; passwords are set by
+-- each user through a token link.  Max 12 users (10 analysts + admin + 1).
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+    user_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    email            TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    name             TEXT    NOT NULL,
+    role             TEXT    NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst')),
+    password_hash    TEXT,               -- bcrypt; NULL until the user sets a password
+    invite_token     TEXT,               -- the token in the set-password link
+    invite_sent_at   TEXT,               -- ISO-8601 UTC
+    password_set_at  TEXT,               -- ISO-8601 UTC; set when the user picks a password
+    created_at       TEXT    NOT NULL     -- ISO-8601 UTC
+);
+
+-- ---------------------------------------------------------------------------
 -- sections: one row per report section; access and settings are section-based
 -- (analysts rotate weekly, so ownership is stored here, not in a user table).
 -- ---------------------------------------------------------------------------

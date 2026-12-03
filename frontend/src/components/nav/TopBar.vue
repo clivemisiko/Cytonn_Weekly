@@ -4,6 +4,7 @@ import { computed } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { HOME, mayLeave, useBackTarget } from "@/lib/nav";
 import { shell } from "@/lib/shell";
+import { auth, clearAuth } from "@/lib/auth";
 import ThemeToggle from "./ThemeToggle.vue";
 
 // One look for Home and Back: 40px tall (the touch target), text and icon in the band's ink, a visible focus ring.
@@ -21,6 +22,13 @@ function goBack() {
   const target = back.value;
   if (target.kind === "go") target.go();
   else void router.push(target.kind === "href" ? target.href : HOME);
+}
+const isAdmin = computed(() => auth.user?.role === "admin");
+const isLoggedIn = computed(() => !!auth.user);
+
+function logout() {
+  clearAuth();
+  void router.push("/");
 }
 </script>
 
@@ -68,8 +76,16 @@ function goBack() {
         <span class="opacity-40">/</span>
         <span class="font-semibold text-band-foreground/90 capitalize">{{ backTo === "all sections" ? "Section workspace" : backTo }}</span>
       </div>
-      <div class="ml-auto">
+      <div class="ml-auto flex items-center gap-1">
         <ThemeToggle />
+        <template v-if="isLoggedIn">
+          <RouterLink v-if="isAdmin" to="/admin" :class="CONTROL" title="Manage users">
+            <span class="max-sm:sr-only">Users</span>
+          </RouterLink>
+          <button type="button" :class="CONTROL" title="Sign out" @click="logout">
+            <span class="max-sm:sr-only">Sign out</span>
+          </button>
+        </template>
       </div>
     </nav>
   </header>

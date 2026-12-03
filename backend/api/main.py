@@ -72,6 +72,7 @@ from api.deps import Deps, configured_provider
 from api.draft_slot import DRAFT_STALE_AFTER_SECONDS
 from api.problems import ProblemError, problem_handler
 from api.routers import drafts, export, inputs, jobs, notable, overview, reviews, sources, snips
+from api import auth
 from api.runs import SSE_KEEPALIVE_SECONDS
 
 log = logging.getLogger(__name__)
@@ -155,6 +156,7 @@ def create_app(
     # those pairs sits inside one module in that order (tests/test_api_routes.py locks them).
     for area in (overview, reviews, inputs, export, notable, sources, snips, drafts, jobs):
         app.include_router(area.make_router(deps))
+    app.include_router(auth.make_router(deps.db_path))
 
     def interrupt_leftover_runs() -> None:
         """A run still queued or running in storage belongs to a process that is gone: mark it interrupted (run_store.py)."""
