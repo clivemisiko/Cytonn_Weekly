@@ -92,6 +92,8 @@ watch(readiness, async (r) => {
 const missing = computed(() => (readiness.value ? [...readiness.value.groups.needs_analyst, ...readiness.value.groups.carried_or_suggested].map((e) => e.key) : []));
 const formNeeds = computed(() => !!needs.value && hasNeeds({ ...needs.value, inline: [] }));
 const draft = computed(() => draftCard(props.section, props.drafting, props.config));
+// While a draft is queued or running the page shows only the drafting card: the inputs, sources and the old review come back when it ends.
+const busy = computed(() => draft.value.kind === "running" || draft.value.kind === "queued");
 const counted = computed(() => readiness.value !== null && (readiness.value.snips !== null || readiness.value.sources !== null));
 const weekly = computed(() => props.report.type === "weekly" && !!props.report.period);
 const week = computed(() => props.report.period.replace(/^Week ending /, ""));
@@ -109,12 +111,12 @@ const done = () => {
   <section aria-labelledby="live-title" class="space-y-3" data-card="live">
     <h2 id="live-title" ref="liveTitle" tabindex="-1" class="eyebrow outline-none">What you can do now</h2>
 
-    <Notice v-if="readinessProblem" tone="warn" role="alert">{{ readinessProblem }}</Notice>
-    <p v-else-if="needs && !hasNeeds(needs)" class="text-sm text-muted-foreground">Nothing is missing for this section.</p>
+    <Notice v-if="readinessProblem && !busy" tone="warn" role="alert">{{ readinessProblem }}</Notice>
+    <p v-else-if="!busy && needs && !hasNeeds(needs)" class="text-sm text-muted-foreground">Nothing is missing for this section.</p>
 
-    <NeedsYouCard v-if="needs && formNeeds" :needs="needs" :week="week" :section="section.slug" :form-to="oldPage" @changed="done" />
+    <NeedsYouCard v-if="!busy && needs && formNeeds" :needs="needs" :week="week" :section="section.slug" :form-to="oldPage" @changed="done" />
     <InputSteps
-      v-if="weekly && typedSteps?.length"
+      v-if="!busy && weekly && typedSteps?.length"
       :key="job.job_id"
       :steps="typedSteps"
       :form="form"
@@ -128,11 +130,11 @@ const done = () => {
       @done="liveTitle?.focus()"
       @changed="done"
     />
-    <FundSnipCard v-if="weekly && section.slug === 'fixed_income'" :week="week" :section="section.slug" @changed="done" />
-    <SourcesCard v-if="readiness && counted" :readiness="readiness" :old-page="oldPage" />
+    <FundSnipCard v-if="!busy && weekly && section.slug === 'fixed_income'" :week="week" :section="section.slug" @changed="done" />
+    <SourcesCard v-if="!busy && readiness && counted" :readiness="readiness" :old-page="oldPage" />
     <DraftCard v-if="draft.kind !== 'none'" :section="section" :card="draft" :report="report" :config="config" :old-page="oldPage" @changed="done" @ended="ended" />
-    <LiveReviewCard v-if="review" :key="review.run_id" :initial="review" @full="(id, i) => emit('full', id, i)" @decided="done" @close="emit('close')" />
-    <template v-if="weekly">
+    <LiveReviewCard v-if="!busy && review" :key="review.run_id" :initial="review" @full="(id, i) => emit('full', id, i)" @decided="done" @close="emit('close')" />
+    <template v-if="!busy && weekly">
       <ExportBar rows @status="(st) => (exportStatus = st)" :period="report.period" :refresh-key="`${tick}-${section.latest?.run_id ?? 0}-${section.latest?.decision ?? ''}`" @error="(m) => (exportProblem = m)" />
       <ExportNotices :status="exportStatus" :error="exportProblem" />
     </template>

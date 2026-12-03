@@ -169,20 +169,6 @@ const uploadChart = (key: string, file: File) =>
 const removeChart = (key: string) => act(() => api.removeChart(props.week, key));
 const saveLeadIn = (key: string, text: string) => act(() => api.saveChartLeadIn(props.week, key, text));
 const saveChartSource = (key: string, text: string) => act(() => api.saveChartSource(props.week, key, text));
-const fetchBulletin = () =>
-  act(async () => {
-    try {
-      return await api.fetchBulletin(props.week);
-    } catch (err) {
-      const msg = (err as Error).message;
-      if (!msg.startsWith("E2E:") && (msg.includes("404") || msg.toLowerCase().includes("not found"))) {
-        throw new Error(
-          `CBK Bulletin for the week ending ${friendlyDate(props.week)} is not yet published on the CBK website. You can upload the PDF manually if you have an advance copy.`,
-        );
-      }
-      throw err;
-    }
-  });
 
 function saveNote(key: "bidding_range" | "previous_issue" | "as_at", value: string) {
   if ((status.value?.notes[key] ?? "") === value.trim()) return;
@@ -284,7 +270,6 @@ function saveNote(key: "bidding_range" | "previous_issue" | "as_at", value: stri
           :busy="locked"
           @upload="upload"
           @remove="remove"
-          @fetch="fetchBulletin"
         />
       </ul>
 

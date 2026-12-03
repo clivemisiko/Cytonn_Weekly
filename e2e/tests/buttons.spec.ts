@@ -146,7 +146,7 @@ test("T33 suggest a running total when the week before holds one never confirmed
   }
 });
 
-test("T34 Show this week switches the week; Fetch from CBK for a week CBK has not published says so", async ({ page }) => {
+test("T34 Show this week switches the week, and the bulletin slot offers an upload only (the draft fetches it itself)", async ({ page }) => {
   await openStart(page, "Fixed Income");
   const panel = inputsPanel(page);
   await panel.getByLabel("Week ending (a Friday)").fill("2026-10-16");
@@ -155,8 +155,7 @@ test("T34 Show this week switches the week; Fetch from CBK for a week CBK has no
   const next = inputsPanel(page);
   await expect(next.getByText("Week ending 16 Oct 2026: Monday 12 Oct 2026 to Friday.")).toBeVisible();
   const bulletin = next.locator("li", { hasText: "CBK Weekly Bulletin" }).first();
-  await bulletin.getByRole("button", { name: "Fetch from CBK" }).click();
-  await expect(next.getByRole("alert")).toContainText("E2E: no bulletin is saved for 2026-10-16. CBK may not have published it yet: try again later, or upload the PDF yourself.");
+  await expect(bulletin.getByRole("button", { name: "Fetch from CBK" })).toHaveCount(0);
   await expect(bulletin).toContainText("Not received");
 });
 

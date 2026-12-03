@@ -33,21 +33,21 @@ test("T120 the readiness card shows every group, and the needs-you card works: f
   await expect(card.getByText(/Carried or suggested/)).toHaveCount(0);
   await expect(card.getByText("As it was when this conversation opened")).toBeVisible();
 
-  // A bare week: the uploads that are missing, each with the button the old page's inputs panel has.
+  // A bare week: the upload that is missing, with the button the old page's inputs panel has. Nothing is fetched by hand:
+  // the bulletin and the CBK tables are fetched when the draft starts, so no Fetch button is offered here.
   const bare = "Week ending 2026-08-28";
   await page.goto(chatUrl("fixed_income", bare));
   const needs = page.getByRole("region", { name: "Needs you" });
-  await expect(needs.getByText("not received; fetch it or upload it")).toBeVisible();
+  await expect(needs.getByRole("button", { name: /^Fetch/ })).toHaveCount(0);
+  await expect(needs.getByText("not received; fetch it or upload it")).toHaveCount(0);
   const sections = page.waitForRequest((r) => r.url().includes("/api/sections"));
   const readiness = page.waitForRequest((r) => /\/api\/jobs\/\d+\/readiness/.test(r.url()));
-  await needs.getByRole("button", { name: /^Fetch from CBK/ }).click();
-  await expect(needs.getByRole("alert")).toContainText("E2E: no bulletin is saved for 2026-08-28");
-  await sections; // the rail and the overview were read again after the press
-  await readiness; // and so was the card
-  await expect(rail(page).getByRole("button", { name: /^Fixed Income, / })).toBeVisible();
 
   await needs.getByLabel("Upload Fixed income workbook").setInputFiles({ name: "bad.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("not a workbook") });
   await expect(needs.getByRole("alert")).toContainText("bad.xlsx:");
+  await sections; // the rail and the overview were read again after the press
+  await readiness; // and so was the card
+  await expect(rail(page).getByRole("button", { name: /^Fixed Income, / })).toBeVisible();
 
   // The way to the inputs is the prepare page, opened on the step the card names; never the old form.
   const form = needs.getByRole("link", { name: "Back to sources and inputs" });
@@ -277,32 +277,6 @@ test("T127 the export card has This week's rows (xlsx): it saves the workbook, a
   await expect(alert).toHaveCount(0); // the new answer replaced the old one
   await page.unroute("**/api/export/weekly-rows/*");
   await expect(page.getByRole("button", { name: "Export weekly report" })).toBeVisible(); // the weekly report's own button is as it was
-});
-
-test("T128 the needs-you card has a fetch button for the interbank rates, and a refusal is shown in words that say to type them", async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 900 });
-  const sentence = "Daily interbank rates could not be fetched from CBK. E2E: CBK is down. Type them under \"Weekly analyst inputs\" instead.";
-  await page.route("**/api/inputs/weekly/*/analyst/fetch/interbank*", (route) =>
-    route.fulfill({ status: 502, headers: json, body: JSON.stringify({ detail: sentence, problems: [{ code: "item_fetch_failed", headline: "The figures could not be fetched", target: "analyst-form" }] }) }),
-  );
-  await page.goto(chatUrl("fixed_income", "Week ending 2026-08-28"));
-  const needs = page.getByRole("region", { name: "Needs you" });
-  const sections = page.waitForRequest((r) => r.url().includes("/api/sections"));
-  await needs.getByRole("button", { name: /^Fetch interbank rates from CBK/ }).click();
-  await expect(needs.getByRole("alert")).toContainText("Type them under");
-  await sections;
-});
-
-test("T129 the needs-you card has a fetch button for the Eurobond openings, and a refusal says to type them", async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 900 });
-  const sentence = "Eurobond yields on days the bulletin does not print are not available yet: the issue of 2026-08-07 is not in CBK's archive. Try again later, or type them under \"Weekly analyst inputs\".";
-  await page.route("**/api/inputs/weekly/*/analyst/fetch/eurobond_yields*", (route) =>
-    route.fulfill({ status: 404, headers: json, body: JSON.stringify({ detail: sentence, problems: [{ code: "item_fetch_failed", headline: "The figures could not be fetched", target: "analyst-form" }] }) }),
-  );
-  await page.goto(chatUrl("fixed_income", "Week ending 2026-08-28"));
-  const needs = page.getByRole("region", { name: "Needs you" });
-  await needs.getByRole("button", { name: /^Fetch Eurobond openings from CBK/ }).click();
-  await expect(needs.getByRole("alert")).toContainText("type them under");
 });
 
 test("T130 the fund snip card: upload, list, read, decide, type a cell and a fund the page lacks, then Use this table keeps a ranked table that shares ranks", async ({ page, request }) => {

@@ -86,17 +86,15 @@ export function parseReadiness(data: unknown): Readiness | null {
 export const snipLine = (s: SnipCount) => `${s.sector}: ${s.uploaded} uploaded, ${s.read} read, ${s.confirmed} confirmed`;
 export const sourcesLine = (s: SourceCount) => `${s.total} saved, ${s.inWeek} dated inside the week, ${s.outsideWeek} outside it`;
 
-/** The one input the tool can fetch itself; the bulletin route is the only fetch route there is. */
-export const FETCHABLE = ["cbk_bulletin"];
-
-/** Form tables the tool fetches from CBK (POST .../analyst/fetch/{key}), with the words on their buttons. */
-export const FETCHABLE_ITEMS: Record<string, string> = { interbank: "Fetch interbank rates from CBK", remittances: "Fetch remittances from CBK", eurobond_yields: "Fetch Eurobond openings from CBK" };
+/** What the draft fetches from CBK itself when it starts: the bulletin, the daily interbank rates, the remittances and the Eurobond
+ *  openings. The analyst has nothing to click or check for them, so they are never listed as needing anything. An upload of the
+ *  bulletin stays possible (its row on the sources card), for a copy that is not yet on CBK's site. */
+export const AUTO_FETCHED = ["cbk_bulletin", "interbank", "remittances", "eurobond_yields"];
+export const isAuto = (e: { key: string }) => AUTO_FETCHED.includes(e.key);
 
 export interface NeedsYou {
-  /** Files to upload (and, for the bulletin, to fetch). */
-  uploads: (ReadinessEntry & { fetchable: boolean })[];
-  /** Form tables the tool can fetch, still empty (needed or optional): a button each. */
-  fetch: ReadinessEntry[];
+  /** Files to upload. */
+  uploads: ReadinessEntry[];
   /** Form values with nothing typed that the chat takes inline (the "Type these here" card). */
   inline: ReadinessEntry[];
   /** Form values with nothing typed that are still typed on the inputs form. */
@@ -108,16 +106,14 @@ export interface NeedsYou {
 /** What the "needs you" card offers: only what is missing or unconfirmed, split by the button each one takes. */
 export function needsYou(r: Readiness): NeedsYou {
   const open = r.groups.needs_analyst;
-  const fetchable = (e: ReadinessEntry) => e.kind === "table" && e.key in FETCHABLE_ITEMS;
   return {
-    uploads: open.filter((e) => e.kind === "upload").map((e) => ({ ...e, fetchable: FETCHABLE.includes(e.key) })),
-    fetch: [...open, ...r.groups.optional].filter(fetchable),
-    inline: open.filter((e) => !fetchable(e) && isInline(e)),
-    typed: open.filter((e) => e.kind !== "upload" && !fetchable(e) && !isInline(e)),
-    confirm: r.groups.carried_or_suggested,
+    uploads: open.filter((e) => e.kind === "upload" && !isAuto(e)),
+    inline: open.filter((e) => !isAuto(e) && isInline(e)),
+    typed: open.filter((e) => e.kind !== "upload" && !isAuto(e) && !isInline(e)),
+    confirm: r.groups.carried_or_suggested.filter((e) => !isAuto(e)),
   };
 }
-export const hasNeeds = (n: NeedsYou) => n.uploads.length + n.fetch.length + n.inline.length + n.typed.length + n.confirm.length > 0;
+export const hasNeeds = (n: NeedsYou) => n.uploads.length + n.inline.length + n.typed.length + n.confirm.length > 0;
 
 /** Stay on the inputs form: the fund table and its two lines belong to the fund table card, the large-cap list is a names box. */
 export const FORM_ONLY = ["mmf", "mmf_published", "mmf_source", "large_caps"];
@@ -161,8 +157,6 @@ export interface SourceRow {
   added: boolean;
   /** A file can be uploaded for it (an input slot). */
   upload: boolean;
-  /** The words on its fetch button, or null when the tool cannot fetch it. */
-  fetch: string | null;
   /** What is kept for it this week, each removable. */
   files: KeptFile[];
   /** What is kept is for another week. */
@@ -171,21 +165,19 @@ export interface SourceRow {
 
 const capitalised = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-/** Card 1's rows: every upload slot of the section and every form table the tool can fetch, whatever group it is in now.
+/** Card 1's rows: every upload slot of the section, whatever group it is in now.
  *  `order` is the keys in the order first seen, so a row never moves when an upload changes its group. */
 export function sourceRows(r: Readiness, order: string[] = []): SourceRow[] {
   const rows: SourceRow[] = [];
   for (const { key: group } of GROUPS) {
     for (const e of r.groups[group]) {
-      const fetchTable = e.kind === "table" && e.key in FETCHABLE_ITEMS;
-      if (e.kind !== "upload" && !fetchTable) continue;
+      if (e.kind !== "upload") continue;
       rows.push({
         key: e.key,
         label: e.label,
         status: group === "optional" ? `Optional, ${e.why}` : capitalised(e.why),
         added: group === "fetched" || group === "in_place",
-        upload: e.kind === "upload",
-        fetch: fetchTable ? FETCHABLE_ITEMS[e.key] : FETCHABLE.includes(e.key) ? "Fetch from CBK" : null,
+        upload: true,
         files: e.files ?? [],
         warn: e.otherWeek === true,
       });

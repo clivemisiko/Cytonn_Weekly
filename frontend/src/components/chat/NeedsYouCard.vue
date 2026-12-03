@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { PhCloudArrowDown } from "@phosphor-icons/vue";
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import { RouterLink } from "vue-router";
 import Notice from "@/components/review/Notice.vue";
-import Button from "@/components/ui/Button.vue";
 import { LINK, buttonVariants } from "@/components/ui/button";
 import * as api from "@/lib/api";
 import type { NeedsYou } from "@/lib/chatcards";
@@ -15,10 +13,6 @@ const busy = ref<string | null>(null);
 const problem = ref<string | null>(null);
 /** The file names last picked per slot: the native "No file chosen" text is hidden, so the name is shown here. */
 const picked = ref<Record<string, string>>({});
-
-const hasOnlineFetch = computed(
-  () => props.needs.uploads.some((u) => u.fetchable) || props.needs.fetch.length > 0,
-);
 
 /** Every button here calls the route the old page's inputs panel calls, and the card is read again after it. */
 async function act(key: string, call: () => Promise<unknown>) {
@@ -32,27 +26,6 @@ async function act(key: string, call: () => Promise<unknown>) {
     busy.value = null;
     emit("changed");
   }
-}
-
-async function fetchFromCbk() {
-  await act("fetch", async () => {
-    const refused: string[] = [];
-    if (props.needs.uploads.some((u) => u.fetchable)) {
-      try {
-        await api.fetchBulletin(props.week);
-      } catch (err) {
-        refused.push((err as Error).message);
-      }
-    }
-    for (const f of props.needs.fetch) {
-      try {
-        await api.fetchAnalystTable(props.week, props.section, f.key);
-      } catch (err) {
-        refused.push(`${f.label}: ${(err as Error).message}`);
-      }
-    }
-    if (refused.length) throw new Error(refused.join("\n"));
-  });
 }
 
 async function upload(slot: string, event: Event) {
@@ -77,20 +50,7 @@ async function upload(slot: string, event: Event) {
 
 <template>
   <section aria-label="Needs you" class="space-y-3 rounded-md border bg-background px-3 py-2.5" data-card="needs_you">
-    <div class="flex items-center justify-between gap-2">
-      <h3 class="text-sm font-semibold">Needs you</h3>
-      <Button
-        v-if="hasOnlineFetch"
-        variant="outline"
-        size="sm"
-        class="min-h-9"
-        :disabled="busy !== null"
-        @click="fetchFromCbk"
-      >
-        <PhCloudArrowDown weight="bold" data-icon="inline-start" aria-hidden="true" />
-        {{ busy === "fetch" ? "Fetching…" : "Fetch from CBK" }}
-      </Button>
-    </div>
+    <h3 class="text-sm font-semibold">Needs you</h3>
 
     <ul v-if="needs.uploads.length" class="space-y-3">
       <li v-for="u in needs.uploads" :key="u.key" class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -104,13 +64,6 @@ async function upload(slot: string, event: Event) {
           </label>
         </div>
         <p v-if="picked[u.key]" class="w-full text-xs [overflow-wrap:anywhere]">Chosen: {{ picked[u.key] }}</p>
-      </li>
-    </ul>
-
-    <ul v-if="needs.fetch.length" class="space-y-2">
-      <li v-for="e in needs.fetch" :key="e.key" class="space-y-0.5">
-        <p class="text-sm font-medium">{{ e.label }}</p>
-        <p class="text-xs text-muted-foreground">{{ e.why }}</p>
       </li>
     </ul>
 

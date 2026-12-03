@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhArrowRight, PhCaretDown, PhCloudArrowDown, PhTrash, PhUploadSimple } from "@phosphor-icons/vue";
+import { PhArrowRight, PhCaretDown, PhTrash, PhUploadSimple } from "@phosphor-icons/vue";
 import { computed, ref, shallowRef, watch } from "vue";
 import { RouterLink } from "vue-router";
 import ExportBar from "@/components/review/ExportBar.vue";
@@ -165,7 +165,6 @@ async function act(key: string, call: () => Promise<unknown>) {
     done(true);
   }
 }
-const fetchRow = (key: string) => act(`fetch-${key}`, () => (key === "cbk_bulletin" ? api.fetchBulletin(week.value) : api.fetchAnalystTable(week.value, props.section.slug, key)));
 async function upload(slot: string, event: Event) {
   const input = event.target as HTMLInputElement;
   const files = [...(input.files ?? [])];
@@ -329,10 +328,6 @@ const mark = computed(() => MARKS[props.state ?? "unknown"]);
               </td>
               <td role="cell" class="py-2.5 max-sm:block max-sm:pt-2">
                 <div class="flex justify-end gap-2 max-sm:flex-wrap max-sm:justify-start">
-                  <Button v-if="r.fetch" variant="outline" class="min-h-11" :disabled="busy !== null" @click="fetchRow(r.key)">
-                    <PhCloudArrowDown weight="bold" data-icon="inline-start" aria-hidden="true" />
-                    {{ busy === `fetch-${r.key}` ? "Fetching…" : r.fetch }}<span class="sr-only">: {{ r.label }}</span>
-                  </Button>
                   <label v-if="r.upload" :class="[buttonVariants({ variant: 'outline' }), 'min-h-11 cursor-pointer has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50']">
                     <input type="file" multiple accept=".pdf,.xlsx" :disabled="busy !== null" :aria-label="`Upload ${r.label}`" class="sr-only" @change="upload(r.key, $event)" />
                     <PhUploadSimple weight="bold" data-icon="inline-start" aria-hidden="true" />
