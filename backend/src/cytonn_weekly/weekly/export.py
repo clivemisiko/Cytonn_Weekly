@@ -410,7 +410,8 @@ def _chart(doc, caption: str, chart: Optional[dict[str, Any]], review: Coordinat
     para.paragraph_format.keep_with_next = True      # the line below stays on the picture's page
     shape = para.add_run().add_picture(BytesIO(png), width=CHART_WIDTH)
     shape._inline.docPr.set("descr", caption)
-    small_line(doc, (chart.get("source") or {}).get("line") or CHART_NOT_VERIFIED)
+    source = chart.get("source") or {}
+    small_line(doc, source.get("export_line") or source.get("line") or CHART_NOT_VERIFIED)
 
 
 def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path, str]] = None,

@@ -132,9 +132,12 @@ def chart_block(series: ChartSeries, workbook: str, quoted: dict[str, Any], png:
     else:
         checks[DEFECTS].append(_flag(SERIES_DEFECT_FLAG, subject(DEFECTS), NOT_COMPARED))
 
-    source = ({"origin": HISTORY, "name": f"{workbook}, series {KEYS[spec.id]}", "provenance": HISTORY_PROVENANCE, "line": HISTORY_LINE}
+    export_line = f"Source: {spec.export_source}"
+    source = ({"origin": HISTORY, "name": f"{workbook}, series {KEYS[spec.id]}", "provenance": HISTORY_PROVENANCE, "line": HISTORY_LINE,
+               "export_line": export_line}
               if kept else {"workbook": workbook, "sheet": spec.sheet, "provenance": PROVENANCE,
-                            "cells": f"{series.col}{min(rows)}:{series.col}{max(rows)}" if rows else None})
+                            "cells": f"{series.col}{min(rows)}:{series.col}{max(rows)}" if rows else None,
+                            "export_line": export_line})
     block = {
         "kind": "chart", "id": bid, "chart_id": spec.id, "title": spec.title, "caption": spec.caption,
         "status": "drawn" if drawn else "not_drawn", "unit": spec.unit,

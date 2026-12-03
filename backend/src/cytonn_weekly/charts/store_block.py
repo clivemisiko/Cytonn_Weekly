@@ -40,6 +40,7 @@ def source_of(spec: StoreSpec) -> dict[str, str]:
     paragraph, so the editor can delete it) and what one point is."""
     provenance = f"from {spec.source} kept in the history store, not verified"
     return {"name": f"{spec.source} (history store)", "provenance": provenance, "line": f"{provenance[0].upper()}{provenance[1:]}.",
+            "export_line": f"Source: {spec.export_source}",
             "what": spec.what}
 
 

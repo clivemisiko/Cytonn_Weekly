@@ -99,7 +99,7 @@ def chart_block(bars: list[MmfBar], week_ending: date, png: bytes, series_json: 
         "kind": "chart", "id": bid, "chart_id": MMF_ID, "title": TITLE, "caption": CAPTION, "print_caption": False,
         "status": "drawn", "unit": "pct", "origin": "store", "reason": None, "unblock": None,
         "source": {"origin": "store", "key": "money_market.week", "name": "the paragraph's figures", "provenance": PROVENANCE,
-                   "line": LINE, "what": "a figure of this week's Money Market Performance paragraph"},
+                   "line": LINE, "export_line": "Source: CBK", "what": "a figure of this week's Money Market Performance paragraph"},
         "points": len(bars), "window": {"years": 0, "first": day, "last": day, "points": 1}, "newest_date": day,
         "lines": [{"subject": b.name, "points": 1, "first": day, "last": day,
                    "latest": {"display": shown(b.value), "value": str(b.value), "source": b.basis}} for b in bars],
