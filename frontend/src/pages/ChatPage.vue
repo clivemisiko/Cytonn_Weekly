@@ -152,6 +152,8 @@ async function load() {
     shell.setOverview(overview.value); // the rail takes the same payload
     // The chat hidden, a conversation view with no draft card would show only its back link: the address says prepare instead.
     if (!SHOW_CHAT && view.value === "conversation" && preparing.value) return void router.replace(viewTo("prepare"));
+    // A section with a finished review is read on the review screen, never on this conversation page.
+    if (!SHOW_CHAT && view.value === "conversation" && toReview()) return;
     const wanted = slug.value;
     // The prepare page opens no conversation: it reads the section's readiness on its own.
     if (wanted && !preparing.value && overview.value.sections.some((s) => s.slug === wanted && s.available)) await convo.open(wanted, period.value);
@@ -171,6 +173,20 @@ watch(
 
 // After any button on a card: the rail and the overview are read again, so neither shows an old state, and the cards read the server again.
 const tick = ref(0);
+/** The review screen of the open section's current review, when it has one and no draft of it is live. True when it went there. */
+function toReview(): boolean {
+  const run = current.value?.latest;
+  const live = overview.value && current.value ? draftingFor(draftingList(overview.value), current.value.slug, report.value) : null;
+  if (!run || !(run.current ?? run.this_week) || live?.state === "failed" || isLive(live)) return false; // a failed draft keeps its page, which says why
+  void router.replace(screenHref(report.value, { review: run.run_id }));
+  return true;
+}
+/** A draft ended: its review is saved, so the page goes to the review screen (the conversation view reads its new messages first). */
+async function draftEnded() {
+  convo.refresh();
+  await changed();
+  if (!SHOW_CHAT) toReview();
+}
 async function changed() {
   shell.invalidate();
   tick.value++;
@@ -417,7 +433,7 @@ useBack((): BackTarget => (slug.value ? { kind: "go", to: "the section list", go
               :old-page="viewTo('prepare')"
               :tick="tick"
               @changed="changed"
-              @draft-ended="convo.refresh()"
+              @draft-ended="draftEnded"
               @full="openFull"
               @close="choose(null)"
             />
