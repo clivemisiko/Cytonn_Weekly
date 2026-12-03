@@ -28,7 +28,7 @@ import type {
   Gathered,
 } from "./types";
 
-import { getToken } from "./auth";
+import { clearAuth, getToken } from "./auth";
 import type { AuthUser } from "./auth";
 
 /** Empty by default: the page calls its own origin, and Vite proxies /api to the backend (vite.config.ts). */
@@ -129,6 +129,11 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = READ
     clearTimeout(timer);
   }
   if (!res.ok) {
+    // A login that has expired (or a user removed by the admin): back to the sign-in page rather than a wall of errors.
+    if (res.status === 401 && getToken() && !path.startsWith("/api/auth/")) {
+      clearAuth();
+      window.location.assign("/");
+    }
     let body: unknown = null;
     try {
       body = await res.json();
@@ -555,6 +560,8 @@ export interface LoginResult {
 
 export const authLogin = (email: string, password: string) =>
   request<LoginResult>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+
+export const authLogout = () => request<{ ok: true }>("/api/auth/logout", { method: "POST" });
 
 export const authMe = () => request<AuthUser>("/api/auth/me");
 

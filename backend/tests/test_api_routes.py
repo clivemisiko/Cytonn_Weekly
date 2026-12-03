@@ -9,6 +9,7 @@ ROUTES = [
     "GET /api/auth/users",
     "POST /api/auth/forgot-password",
     "POST /api/auth/login",
+    "POST /api/auth/logout",
     "POST /api/auth/set-password",
     "POST /api/auth/users",
     "POST /api/auth/users/{user_id}/reset-password",

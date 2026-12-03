@@ -4,6 +4,7 @@ import { computed } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { HOME, mayLeave, useBackTarget } from "@/lib/nav";
 import { shell } from "@/lib/shell";
+import { authLogout } from "@/lib/api";
 import { auth, clearAuth } from "@/lib/auth";
 import ThemeToggle from "./ThemeToggle.vue";
 
@@ -27,6 +28,7 @@ const isAdmin = computed(() => auth.user?.role === "admin");
 const isLoggedIn = computed(() => !!auth.user);
 
 function logout() {
+  void authLogout().catch(() => undefined); // clears the session cookie; the token goes either way
   clearAuth();
   void router.push("/");
 }

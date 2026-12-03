@@ -55,7 +55,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence, Union
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from cytonn_weekly import db as database
@@ -154,8 +154,9 @@ def create_app(
     # The order is the order the routes were first registered in; where two patterns can match one path the earlier wins
     # (/api/reviews/latest before /api/reviews/{run_id}; notes, analyst and charts before the {slot} upload), and each of
     # those pairs sits inside one module in that order (tests/test_api_routes.py locks them).
+    gate = Depends(auth.make_gate(deps.db_path))   # a login on every route below when CYTONN_REQUIRE_AUTH=1 (api/auth.py)
     for area in (overview, reviews, inputs, export, notable, sources, snips, drafts, jobs):
-        app.include_router(area.make_router(deps))
+        app.include_router(area.make_router(deps), dependencies=[gate])
     app.include_router(auth.make_router(deps.db_path))
 
     def interrupt_leftover_runs() -> None:

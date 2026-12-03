@@ -39,10 +39,11 @@ def main() -> int:
         if not row:
             print(f"No user {email}. Run: python -m api.seed_users")
             return 1
-        conn.execute(
-            "UPDATE users SET password_hash = ?, invite_token = NULL, password_set_at = ? WHERE email = ?",
-            (_hash_password(pw), now, email),
-        )
+        with conn.transaction():
+            conn.execute(
+                "UPDATE users SET password_hash = ?, invite_token = NULL, password_set_at = ? WHERE email = ?",
+                (_hash_password(pw), now, email),
+            )
     finally:
         conn.close()
     print(f"Password set for {email}.")

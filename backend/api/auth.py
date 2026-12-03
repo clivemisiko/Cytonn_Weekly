@@ -29,7 +29,8 @@ from typing import Optional
 
 import bcrypt
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request
+import time
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr
 
 from cytonn_weekly import db as database
@@ -45,6 +46,13 @@ SMTP_PASSWORD_ENV = "CYTONN_SMTP_PASSWORD"
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_SECONDS = 7 * 24 * 3600  # 7 days
 MAX_USERS = 12
+# The browser cannot put a header on an image, a download link or the run's event stream, so the login also sets
+# this HttpOnly cookie and the API accepts either the Bearer header or the cookie.  SameSite=Lax keeps other sites'
+# forms and scripts from riding on it.
+COOKIE_NAME = "cytonn_session"
+REQUIRE_AUTH_ENV = "CYTONN_REQUIRE_AUTH"   # "1" on the server: every /api route except OPEN_PATHS needs a login
+OPEN_PATHS = {"/api/health"}               # the container health check has no login
+ACTIVE_CACHE_SECONDS = 60                  # how long "this user still exists" is remembered per user
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -143,9 +151,9 @@ def _send_reset(email: str, name: str, token: str, base_url: str) -> None:
 def _get_current_user(request: Request) -> dict:
     """Extract and validate the JWT from the Authorization header.  Returns the payload dict."""
     auth = request.headers.get("Authorization", "")
-    if not auth.startswith("Bearer "):
+    token = auth[7:] if auth.startswith("Bearer ") else request.cookies.get(COOKIE_NAME, "")
+    if not token:
         raise HTTPException(401, "Not authenticated")
-    token = auth[7:]
     try:
         payload = jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALGORITHM])
     except jwt.ExpiredSignatureError:
@@ -153,6 +161,41 @@ def _get_current_user(request: Request) -> dict:
     except jwt.InvalidTokenError:
         raise HTTPException(401, "Invalid token")
     return payload
+
+
+def _set_cookie(response: Response, token: str, request: Request) -> None:
+    response.set_cookie(COOKIE_NAME, token, max_age=JWT_EXPIRY_SECONDS, httponly=True, samesite="lax", path="/",
+                        secure=request.headers.get("origin", "").startswith("https://"))
+
+
+_active: dict[int, float] = {}   # user_id -> when "still exists" was last confirmed
+
+
+def make_gate(db_path):
+    """A dependency for every non-auth router: with CYTONN_REQUIRE_AUTH=1 the caller must hold a valid login for a user
+    that still exists.  Unset (tests, local dev) it lets everything through."""
+    def gate(request: Request) -> None:
+        if os.environ.get(REQUIRE_AUTH_ENV, "").strip() != "1" or request.url.path in OPEN_PATHS:
+            return
+        user = _get_current_user(request)
+        uid = user.get("sub")
+        if time.monotonic() - _active.get(uid, -1e9) < ACTIVE_CACHE_SECONDS:
+            return
+        conn = database.open_db(db_path)
+        try:
+            row = conn.execute("SELECT user_id FROM users WHERE user_id = ?", (uid,)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            _active.pop(uid, None)
+            raise HTTPException(401, "User no longer has access")
+        _active[uid] = time.monotonic()
+    return gate
+
+
+def auth_token(request: Request) -> str:
+    header = request.headers.get("Authorization", "")
+    return header[7:] if header.startswith("Bearer ") else request.cookies.get(COOKIE_NAME, "")
 
 
 def require_auth(request: Request) -> dict:
@@ -218,7 +261,7 @@ def make_router(db_path) -> APIRouter:
 
     # -- Login ---------------------------------------------------------------
     @router.post("/api/auth/login")
-    def login(body: LoginRequest):
+    def login(body: LoginRequest, request: Request, response: Response):
         conn = database.open_db(db_path)
         try:
             row = conn.execute("SELECT user_id, email, name, role, password_hash FROM users WHERE email = ?",
@@ -232,7 +275,13 @@ def make_router(db_path) -> APIRouter:
         if not _check_password(body.password, row["password_hash"]):
             raise HTTPException(401, "Invalid email or password")
         token = _make_token(row["user_id"], row["email"], row["role"])
+        _set_cookie(response, token, request)
         return {"token": token, "user": {"user_id": row["user_id"], "email": row["email"], "name": row["name"], "role": row["role"]}}
+
+    @router.post("/api/auth/logout")
+    def logout(response: Response):
+        response.delete_cookie(COOKIE_NAME, path="/")
+        return {"ok": True}
 
     # -- Set password (from invite or reset link) ----------------------------
     @router.post("/api/auth/set-password")
@@ -247,8 +296,9 @@ def make_router(db_path) -> APIRouter:
                 raise HTTPException(400, "Invalid or expired link. Ask your admin to resend the invite.")
             hashed = _hash_password(body.password)
             now = _now()
-            conn.execute("UPDATE users SET password_hash = ?, invite_token = NULL, password_set_at = ? WHERE user_id = ?",
-                         (hashed, now, row["user_id"]))
+            with conn.transaction():
+                conn.execute("UPDATE users SET password_hash = ?, invite_token = NULL, password_set_at = ? WHERE user_id = ?",
+                             (hashed, now, row["user_id"]))
         finally:
             conn.close()
         token = _make_token(row["user_id"], row["email"], row["role"])
@@ -263,8 +313,9 @@ def make_router(db_path) -> APIRouter:
                                (body.email.strip().lower(),)).fetchone()
             if row:
                 token = _invite_token()
-                conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ? WHERE user_id = ?",
-                             (token, _now(), row["user_id"]))
+                with conn.transaction():
+                    conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ? WHERE user_id = ?",
+                                 (token, _now(), row["user_id"]))
                 _send_reset(row["email"], row["name"], token, _base_url(request))
         finally:
             conn.close()
@@ -273,7 +324,9 @@ def make_router(db_path) -> APIRouter:
 
     # -- Current user --------------------------------------------------------
     @router.get("/api/auth/me")
-    def me(user: dict = Depends(require_auth)):
+    def me(request: Request, response: Response, user: dict = Depends(require_auth)):
+        if not request.cookies.get(COOKIE_NAME):   # a login from before the cookie existed, or a cleared cookie
+            _set_cookie(response, auth_token(request), request)
         conn = database.open_db(db_path)
         try:
             row = conn.execute("SELECT user_id, email, name, role FROM users WHERE user_id = ?",
@@ -314,12 +367,13 @@ def make_router(db_path) -> APIRouter:
                 raise HTTPException(409, "A user with this email already exists")
             token = _invite_token()
             now = _now()
-            user_id = conn.insert(
-                "INSERT INTO users (email, name, role, invite_token, invite_sent_at, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (body.email.strip().lower(), body.name.strip(), body.role, token, now, now),
-                "user_id",
-            )
+            with conn.transaction():
+                user_id = conn.insert(
+                    "INSERT INTO users (email, name, role, invite_token, invite_sent_at, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (body.email.strip().lower(), body.name.strip(), body.role, token, now, now),
+                    "user_id",
+                )
         finally:
             conn.close()
         _send_invite(body.email.strip().lower(), body.name.strip(), token, _base_url(request))
@@ -336,7 +390,9 @@ def make_router(db_path) -> APIRouter:
             row = conn.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,)).fetchone()
             if not row:
                 raise HTTPException(404, "User not found")
-            conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+            with conn.transaction():
+                conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
+            _active.pop(user_id, None)
         finally:
             conn.close()
         return {"ok": True}
@@ -350,8 +406,9 @@ def make_router(db_path) -> APIRouter:
             if not row:
                 raise HTTPException(404, "User not found")
             token = _invite_token()
-            conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ? WHERE user_id = ?",
-                         (token, _now(), row["user_id"]))
+            with conn.transaction():
+                conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ? WHERE user_id = ?",
+                             (token, _now(), row["user_id"]))
         finally:
             conn.close()
         _send_invite(row["email"], row["name"], token, _base_url(request))
@@ -366,8 +423,9 @@ def make_router(db_path) -> APIRouter:
             if not row:
                 raise HTTPException(404, "User not found")
             token = _invite_token()
-            conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ?, password_hash = NULL, password_set_at = NULL WHERE user_id = ?",
-                         (token, _now(), row["user_id"]))
+            with conn.transaction():
+                conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ?, password_hash = NULL, password_set_at = NULL WHERE user_id = ?",
+                             (token, _now(), row["user_id"]))
         finally:
             conn.close()
         _send_reset(row["email"], row["name"], token, _base_url(request))
