@@ -666,7 +666,7 @@ export interface WeeklyInputs {
   /** Set when the Friday was a market holiday or the as-at day was chosen by hand. */
   holiday_note: string | null;
   slots: InputSlot[];
-  notes: { bidding_range?: string; previous_issue?: string; as_at?: string };
+  notes: { bidding_range?: string; inflation_projection?: string; previous_issue?: string; as_at?: string };
   max_bytes: number;
   charts: ChartUpload[];
   chart_max_bytes: number;

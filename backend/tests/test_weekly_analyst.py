@@ -401,9 +401,9 @@ def test_a_part_names_exactly_what_is_still_missing(tmp_path, text_pdfs):
     save(tmp_path, {"placements": "9.5", "pe": "8.0", "dividend_yield": "6.0", "borrowing_target": "910"})
     by = blocks(fi.build(tmp_path))
     assert by["money_market"]["reason"] == ("The money market fund table has not been typed under \"Weekly analyst inputs\", and "
-                                            "the fixed income workbook for this week is not among this week's inputs.")
-    assert by["money_market"]["unblock"] == ("Type it under \"Weekly analyst inputs\" on the start screen, or upload the fixed "
-                                             "income workbook updated for this week, and draft again.")
+                                            "the fixed income workbook for this week is not among this week's inputs."
+                                            " The fund table comes from the Daily Nation's Unit Trusts page, which the tool cannot fetch; without it there is no Money Market Performance paragraph, fund table or chart this week.")
+    assert by["money_market"]["unblock"] == "In the chat, use the \"Money market fund table from the Daily Nation page\" card: choose the page image, read it, check the rows and press Use this table. Or paste the table under \"Weekly analyst inputs\". Then draft again."
     assert by["borrowing"]["reason"].startswith("The fiscal year's auction log has not been typed")
     assert blocks(eq.build(tmp_path))["valuation"]["reason"].startswith(
         "The historical average P/E and the historical average dividend yield have not been typed")

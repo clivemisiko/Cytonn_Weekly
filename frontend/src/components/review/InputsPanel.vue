@@ -41,6 +41,7 @@ const error = ref<string | null>(null);
 const refusedFiles = ref<string[]>([]);
 const picked = ref(props.week);
 const bidding = ref("");
+const projection = ref("");
 const previous = ref("");
 const asAt = ref("");
 const notFriday = computed(() =>
@@ -53,6 +54,7 @@ onUnmounted(() => (live = false));
 function show(next: WeeklyInputs) {
   status.value = next;
   bidding.value = next.notes.bidding_range ?? "";
+  projection.value = next.notes.inflation_projection ?? "";
   previous.value = next.notes.previous_issue ?? "";
   asAt.value = next.notes.as_at ?? "";
 }
@@ -170,7 +172,7 @@ const removeChart = (key: string) => act(() => api.removeChart(props.week, key))
 const saveLeadIn = (key: string, text: string) => act(() => api.saveChartLeadIn(props.week, key, text));
 const saveChartSource = (key: string, text: string) => act(() => api.saveChartSource(props.week, key, text));
 
-function saveNote(key: "bidding_range" | "previous_issue" | "as_at", value: string) {
+function saveNote(key: "bidding_range" | "inflation_projection" | "previous_issue" | "as_at", value: string) {
   if ((status.value?.notes[key] ?? "") === value.trim()) return;
   void act(() => api.saveInputNotes(props.week, { [key]: value }));
 }
@@ -311,6 +313,23 @@ function saveNote(key: "bidding_range" | "previous_issue" | "as_at", value: stri
           />
           <p id="bidding-range-hint" class="text-xs text-muted-foreground">
             Enter the analysts’ recommended bidding range. If left blank, the range will be flagged as pending in the draft.
+          </p>
+        </div>
+        <div class="space-y-1">
+          <label for="inflation-projection" class="text-sm font-semibold">Inflation projection (the analysts’ view for the month ahead)</label>
+          <Textarea
+            id="inflation-projection"
+            v-model="projection"
+            rows="3"
+            maxlength="2000"
+            :disabled="locked"
+            placeholder="e.g. We expect inflation to remain within 7.2% - 7.5% in December 2026…"
+            aria-describedby="inflation-projection-hint"
+            class="py-2"
+            @blur="saveNote('inflation_projection', projection)"
+          />
+          <p id="inflation-projection-hint" class="text-xs text-muted-foreground">
+            Enter the analysts’ inflation projection for the week the report carries the inflation paragraph. If left blank, it will be flagged as pending in the draft.
           </p>
         </div>
         <div class="space-y-1">

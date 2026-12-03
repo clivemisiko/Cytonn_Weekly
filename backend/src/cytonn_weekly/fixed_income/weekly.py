@@ -662,6 +662,24 @@ def bidding_range_block(inputs: WeeklyInputs, bonds: list[dict[str, Any]]) -> di
         "Type the analysts' range under \"This week's inputs\" on the start screen and draft again.")
 
 
+def inflation_projection_block(inputs: WeeklyInputs, expected: bool) -> Optional[dict[str, Any]]:
+    """The analysts' inflation projection for the month ahead ("remain within 7.2%-7.5%"): their text if they typed it.
+
+    Like the bidding range it is their own call, never a formula and never drafted.  Nothing typed in a week the report
+    carries no inflation sentence leaves no block; in an inflation week it is an empty part to fill.
+    """
+    title = "Inflation projection (the analysts' projection)"
+    text = inputs.notes.get("inflation_projection")
+    if text:
+        return supplied_block("inflation_projection", title, text)
+    if not expected:
+        return None
+    return unavailable_block(
+        "inflation_projection", title,
+        "The inflation projection is the analysts' own call, not a formula, and none has been entered for this week.",
+        "Type the analysts' projection under \"This week's inputs\" on the start screen and draft again.")
+
+
 # ---------------------------------------------------------------------------
 # 3. Money market
 # ---------------------------------------------------------------------------
@@ -680,7 +698,15 @@ def money_market_blocks(inputs: WeeklyInputs, tbill_inputs: Optional[dict[str, d
     table, placements = form.mmf(), form.field("placements")
     missing = [key for key, found in (("mmf", table), ("placements", placements)) if found is None]
     if missing:
-        return [unavailable_block("money_market", title, *form.why(analyst.FI, missing))]
+        reason, unblock = form.why(analyst.FI, missing)
+        if "mmf" in missing:   # the one input only a person can bring each week: say where it goes, not just that it is absent
+            reason += (" The fund table comes from the Daily Nation's Unit Trusts page, which the tool cannot fetch; "
+                       "without it there is no Money Market Performance paragraph, fund table or chart this week.")
+            unblock = ("In the chat, use the \"Money market fund table from the Daily Nation page\" card: choose the page image, "
+                       "read it, check the rows and press Use this table. Or paste the table under \"" + analyst.FORM + "\". "
+                       "Then draft again." + (" The 3-month bank placements rate is also needed, typed on the same form."
+                                              if "placements" in missing else ""))
+        return [unavailable_block("money_market", title, reason, unblock)]
     figs = Figures()
     place = figs.add("placements", "3-month bank placements", PLAIN_PCT, 1, {"placements": typed(placements, WB, scale=100)},
                      flag=PLACEMENTS_FLAG)
@@ -1005,7 +1031,7 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         else:
             rows.append(row)
     performance = table_block("eurobonds_table", "Cytonn Report: Kenya Eurobonds Performance", columns, rows, "label", "label",
-                              {"name": "Central Bank of Kenya (CBK) Weekly Highlights", "url": cbk_bulletin.LISTING,
+                              {"name": "CBK and National Treasury", "url": cbk_bulletin.LISTING,
                                "as_of": last.isoformat()})
     performance["second_sources"] = seconds
     performance["notes"] = ["Changes are in percentage points."]
@@ -1269,7 +1295,7 @@ def shilling_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
                          f"the week to USD {level} mn, from USD {before} mn recorded the previous week, equivalent to {cover} months "
                          "of import cover.")
     if support:
-        body = "We expect the shilling to be supported by:\n\n" + "\n".join(f"- {s}" for s in support)
+        body = "We expect the shilling to be supported by:\n\n" + "\n".join(f"{n}. {s}" for n, s in enumerate(support, 1))   # numbered, as the issue prints it
         if reserves_text:
             body += "\n\n" + reserves_text
         blocks.append(computed_block("shilling_support", "Kenya Shilling: support, and the week's reserves", body, figs.items,
@@ -1629,7 +1655,7 @@ def borrowing_blocks(inputs: WeeklyInputs, week: Week, fetched: Optional[dict[st
 
 def compose_summary(blocks: list[dict[str, Any]], limit: int = 3000) -> str:
     """The section's summary for the CMS: its lead paragraphs, in order, never cut mid-paragraph."""
-    lead = [b for b in blocks if b["kind"] in ("computed", "supplied") and b["id"].startswith(("tbills", "tbonds", "bidding_range"))]
+    lead = [b for b in blocks if b["kind"] in ("computed", "supplied") and b["id"].startswith(("tbills", "tbonds", "bidding_range", "tbond_prospectus", "inflation_projection"))]   # the published summary: T-bills, the bond on offer, then the projection
     first_piece = next((b for b in blocks if b["kind"] == "narrative"), None)
     parts = [b["body_md"] for b in lead]
     if first_piece is not None:
@@ -1763,6 +1789,9 @@ def build_fixed_income_review(
                                       inputs.analyst, week) if inflation_issue else None
     if drivers is not None:
         blocks.append(drivers)
+    projection = inflation_projection_block(inputs, bool(inflation_issue))
+    if projection is not None:
+        blocks.append(projection)
 
     drafted = (draft or draft_pieces)(BRIEFS, N_HIGHLIGHTS, provider=provider, today=today,
                                       window=(week.ending - timedelta(days=6), week.ending), on_event=on_event,

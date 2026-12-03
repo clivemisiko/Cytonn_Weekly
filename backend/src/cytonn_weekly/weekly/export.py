@@ -236,6 +236,7 @@ def refuse_to_send(reviews: list[tuple[SectionSpec, CoordinatorReview]]) -> None
 # ---------------------------------------------------------------------------
 
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
+_NUMBERED = re.compile(r"^\s*\d+\.\s+")
 
 
 def _plain(text: str) -> str:
@@ -255,7 +256,10 @@ def _add_text(doc, body_md: str) -> None:
 
     for block in re.split(r"\n\s*\n", text.strip()):
         lines = [line for line in block.splitlines() if line.strip()]
-        if lines and all(line.lstrip().startswith("- ") for line in lines):
+        if lines and all(_NUMBERED.match(line) for line in lines):
+            for line in lines:
+                para(_NUMBERED.sub("", line, count=1), "List Number")
+        elif lines and all(line.lstrip().startswith("- ") for line in lines):
             for line in lines:
                 para(line.lstrip()[2:], "List Bullet")
         elif lines:

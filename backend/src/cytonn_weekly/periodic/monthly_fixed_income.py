@@ -26,7 +26,7 @@ from cytonn_weekly.review.blocks import unavailable_block
 from cytonn_weekly.review.model import CoordinatorReview
 
 SECTION = "fixed_income"
-DROPPED = ("bidding_range",)      # the weekly's own parts the Monthly does not print
+DROPPED = ("bidding_range", "inflation_projection")      # the weekly's own parts the Monthly does not print
 
 
 def no_highlights(briefs: Any, target: int, **kwargs: Any) -> dict[str, Any]:
