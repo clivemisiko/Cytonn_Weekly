@@ -50,6 +50,7 @@ SLOT_MAP: dict[str, tuple[Entry, ...]] = {
         Entry("tbonds", (), False, "CBK's T-bond result files are fetched"),
         Entry("tbond_prospectus", (), False, "CBK's prospectus files are fetched"),
         Entry("bidding_range", (), False, "it is built from CBK's T-bond results, which are fetched"),
+        Entry("inflation_projection", (), False, "it is the analysts' own text, typed on the start screen"),
         Entry("money_market", (wi.FI_WORKBOOK, wi.CBK_BULLETIN), True),
         Entry("liquidity", _BOTH, True),
         Entry("eurobonds", _BOTH, True),

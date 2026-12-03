@@ -226,7 +226,7 @@ def test_the_section_is_in_the_real_issues_order(root):
     review = build(root)
     ids = [b["id"] for b in review.section["blocks"]]
     assert ids == ["tbills", "tbonds", "bidding_range", "money_market", "mmf_table", "liquidity", "eurobonds", "eurobonds_issues",
-                   "eurobonds_table", "shilling", "shilling_support", "shilling_pressure", "outlook", "borrowing"]
+                   "eurobonds_table", "shilling", "shilling_support", "shilling_pressure", "inflation_projection", "outlook", "borrowing"]
     assert review.section["section"] == "fixed_income" and review.section["week_ending"] == "2026-10-02"
     assert len(review.section["chart_notes"]) == 6 and review.section["chart_reference"] == "Cytonn Weekly #38.2026"
     assert review.section["shortfall"] == fiw.N_HIGHLIGHTS   # no highlight was found (drafting is stubbed out here)
@@ -305,7 +305,7 @@ def test_liquidity_volumes_eurobonds_shilling_and_reserves_reproduce_the_publish
     assert table["30-Sep-26"] == ["7.3%", "9.5%", "8.4%", "8.9%", "8.0%"]
     assert table["01-Oct-26"] == ["7.6%", "9.8%", "8.8%", "9.2%", "8.3%"]
     assert table["Weekly Change"] == ["0.8%", "0.4%", "0.7%", "0.7%", "0.5%"]   # percentage points
-    assert by["eurobonds_table"]["source"]["name"] == "Central Bank of Kenya (CBK) Weekly Highlights"
+    assert by["eurobonds_table"]["source"]["name"] == "CBK and National Treasury"
     shilling = figures(by["shilling"])
     assert (shilling["week_bps"], shilling["rate"], shilling["previous_rate"]) == ("10.8 bps", "129.8", "129.6")
     assert (shilling["ytd_bps"], shilling["last_year_bps"]) == ("55.0 bps", "22.9 bps")
@@ -383,7 +383,7 @@ def test_published_figures_are_clean_and_typed_ones_are_analyst_input(root):
     # exactly a "sources disagree" flag (the real workbook agrees: see the real-sample test below).
     day = items(review, "Cytonn Report: Kenya Eurobonds Performance: 01-Oct-26")[0]
     assert day.status == "flagged" and {f.kind for f in day.detail} == {SOURCES_DISAGREE}
-    assert day.detail[0].sources[0]["source"] == "Central Bank of Kenya (CBK) Weekly Highlights"
+    assert day.detail[0].sources[0]["source"] == "CBK and National Treasury"
 
 
 def test_what_the_spec_says_to_flag_is_flagged(root):
@@ -481,10 +481,10 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     sources = [e.label for e in log.events if e.kind == "source_finished"]
     assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
                        "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)"]
-    # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range is skipped
+    # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range and the inflation projection are skipped
     assert [e.label for e in log.events if e.kind == "source_failed"] == ["KNBS CPI release, September 2026",
                                                                           "CBK Treasury bill and bond auction results"]
-    assert kinds["part_skipped"] == 1
+    assert kinds["part_skipped"] == 2
     counted = Counter()
     for e in log.events:
         if e.kind == "check_finished":
@@ -492,7 +492,7 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     by_status = Counter(i.status for i in review.review_items)
     # the checks' counts, plus one flagged item per unavailable part and per carried paragraph
     assert counted["clean"] == by_status["clean"] and counted["not_auto_verified"] == by_status["not_auto_verified"]
-    assert counted["flagged"] + 1 + 2 == by_status["flagged"]
+    assert counted["flagged"] + 2 + 2 == by_status["flagged"]
 
 
 # ---------------------------------------------------------------------------
@@ -509,11 +509,13 @@ def test_with_no_inputs_and_no_sources_every_part_is_a_named_unavailable_block(t
     by = blocks(review)
     assert {b["kind"] for b in by.values()} == {"unavailable"}
     assert list(by) == ["tbills", "tbonds", "bidding_range", "money_market", "liquidity", "eurobonds", "shilling",
-                        "shilling_support", "shilling_pressure", "outlook", "borrowing"]
+                        "shilling_support", "shilling_pressure", "inflation_projection", "outlook", "borrowing"]
     assert by["tbills"]["reason"] == "The CBK Weekly Bulletin for this week is not among this week's inputs and could not be fetched."
     assert by["money_market"]["reason"] == (
         "The money market fund table and the 3-month bank placements rate have not been typed under \"Weekly analyst inputs\", "
-        "and the fixed income workbook for this week is not among this week's inputs.")
+        "and the fixed income workbook for this week is not among this week's inputs."
+        " The fund table comes from the Daily Nation's Unit Trusts page, which the tool cannot fetch; "
+        "without it there is no Money Market Performance paragraph, fund table or chart this week.")
     assert by["borrowing"]["reason"].startswith("The net domestic borrowing target for the fiscal year and the fiscal year's "
                                                 "auction log have not been typed")
     assert by["borrowing"]["unblock"] == ("Type them under \"Weekly analyst inputs\" on the start screen, or upload the fixed "

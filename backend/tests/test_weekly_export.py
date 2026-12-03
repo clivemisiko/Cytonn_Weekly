@@ -254,7 +254,7 @@ def test_computed_paragraphs_tables_charts_and_marked_text_are_all_in_the_file(w
     assert len(doc.inline_shapes) == 3 and not [t for t in text if t.startswith("[Chart not drawn")]
     assert sum(t == "[Carried forward from the previous issue: edit before publishing]" for t in text) == 4   # three carried paragraphs and the REITs standing text; a findings Focus prints no disclaimer
     assert not any("Not included" in t or "T-Bonds: recommended bidding range" in t for t in text)   # a skipped part prints nothing
-    assert "Source: Business Daily" in text and "Source: Central Bank of Kenya (CBK) Weekly Highlights" in text   # tables keep their source line
+    assert "Source: Business Daily" in text and "Source: CBK and National Treasury" in text   # tables keep their source line
     assert "*Target Price as per Cytonn Analyst estimates" in text
     # tables are Word tables
     # a block's table opens on its title, one merged row; the Digital Payments table has its numbered title line instead
@@ -526,7 +526,10 @@ def test_a_week_with_nothing_skipped_exports_every_part(built, tmp_path):
     for _, r in reviews:   # every titled computed part still has its heading
         titles = {b["title"] for b in r.section["blocks"]
                   if b["kind"] == "computed" and not b.get("continues") and b.get("export") is not False}   # screen-only parts print nothing
-        assert titles <= set(text)
+        # The export consolidates "Market Performance: ..." headings into one "Market Performance:" heading,
+        # so individual sub-titles (e.g. "Market Performance: Banking Sector index") won't appear.
+        normalised = {"Market Performance:" if t.startswith("Market Performance") else t for t in titles}
+        assert normalised <= set(text)
 
 
 def test_the_approval_line_writes_its_date_as_the_app_does(week, tmp_path):

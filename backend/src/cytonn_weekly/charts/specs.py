@@ -41,6 +41,7 @@ class ChartSpec:
     y_top: Optional[int] = None     # the y axis runs from 0 to this; None: the next multiple of y_step above the data
     y_step: int = 2
     min_points: int = 52            # a year of weekly points; fewer is not a chart
+    export_source: str = "NSE"      # the source attribution line in the Word export ("Source: NSE")
 
     @property
     def scale(self) -> int:

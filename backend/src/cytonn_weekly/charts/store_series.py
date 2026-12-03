@@ -51,6 +51,7 @@ class StoreSpec:
     newest_days: int = 1            # the newest point must be dated this many days after the report Friday or later
     ceiling_days: int = 7           # no point is dated later than this many days after the report Friday
     source: str = "CBK T-bill results"   # where the points come from, as the review names it (with " (history store)")
+    export_source: str = "CBK"           # the source attribution line in the Word export ("Source: CBK")
     what: str = "the average yield CBK printed in its results for one auction"   # what one point is, in the review's words
 
 

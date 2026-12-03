@@ -53,7 +53,7 @@ KCB_WEEKLY = "kcb_weekly"
 CBK_BULLETIN = "cbk_bulletin"
 NSE_YIELD_CURVE = "nse_yield_curve"
 
-NOTE_KEYS = ("bidding_range", "previous_issue", "as_at")
+NOTE_KEYS = ("bidding_range", "inflation_projection", "previous_issue", "as_at")
 MAX_NOTE = 2000
 
 
