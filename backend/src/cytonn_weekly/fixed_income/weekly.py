@@ -852,7 +852,8 @@ def liquidity_block(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
 # ---------------------------------------------------------------------------
 
 def _yield_on(series: Optional[fi_workbook.EurobondSeries], bulletin: Optional[cbk_bulletin.Bulletin], day: date,
-              maturity: int) -> tuple[Optional[float], Optional[str], Optional[float], Optional[str]]:
+              maturity: int, history_yields: Optional[dict[tuple[str, date], float]] = None,
+              issue_key: Optional[str] = None) -> tuple[Optional[float], Optional[str], Optional[float], Optional[str]]:
     """(yield %, where it was read, the analysts' own figure for the same day, where that was read) for one issue on one day."""
     row = next((r for r in (bulletin.market if bulletin else []) if r["date"] == day), None)
     typed_cell = series.yields.get(day) if series is not None else None
@@ -862,6 +863,11 @@ def _yield_on(series: Optional[fi_workbook.EurobondSeries], bulletin: Optional[c
         return row["eurobond_yields"][maturity], _bulletin_src(6), typed_value, where
     if typed_cell is not None:
         return typed_value, where, None, None
+    # Fall back to the history store for base-date yields from previous weeks.
+    if history_yields is not None and issue_key is not None:
+        stored = history_yields.get((issue_key, day))
+        if stored is not None:
+            return stored, "history store (a previous week's confirmed data)", None, None
     return None, None, None, None
 
 
@@ -873,7 +879,7 @@ def _typed_yields(wheres: list[Optional[str]]) -> str:
 
 
 def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bulletin], week: Week,
-                    warnings: list[str]) -> list[dict[str, Any]]:
+                    warnings: list[str], history_db: Optional[Any] = None) -> list[dict[str, Any]]:
     title = "Kenya Eurobonds"
     form = inputs.analyst
     series_list = form.eurobonds()
@@ -906,6 +912,37 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
     if month_base is not None and month_base.day > 7:
         month_base = None
 
+    # Fall back to the history store for base dates the current week's inputs don't cover.
+    history_yields: Optional[dict[tuple[str, date], float]] = None
+    if history_db is not None and (year_base is None or month_base is None):
+        from cytonn_weekly.history import store as history_store
+        _hist: dict[tuple[str, date], float] = {}
+        _hist_dates: set[date] = set()
+        for label, since_d, through_d, is_year in (
+            ("year",  date(last.year, 1, 1), date(last.year, 1, 8), True),
+            ("month", date(last.year, last.month, 1), date(last.year, last.month, 7), False),
+        ):
+            if (is_year and year_base is not None) or (not is_year and month_base is not None):
+                continue
+            try:
+                points = history_store.current(history_db, "fi.eurobond.yield", None,
+                                               since=since_d.isoformat(), through=through_d.isoformat())
+            except Exception:
+                points = []
+            for p in points:
+                _hist[(p["subject"], date.fromisoformat(p["as_of"]))] = float(p["value"])
+                _hist_dates.add(date.fromisoformat(p["as_of"]))
+        if _hist:
+            history_yields = _hist
+            if year_base is None:
+                candidates = sorted(d for d in _hist_dates if d.year == last.year and d.month == 1 and d.day <= 8)
+                if candidates:
+                    year_base = candidates[0]
+            if month_base is None:
+                candidates = sorted(d for d in _hist_dates if d.year == last.year and d.month == last.month and d.day <= 7)
+                if candidates:
+                    month_base = candidates[0]
+
     columns = [{"key": "label", "label": "", "fmt": TEXT}] + [
         {"key": it["key"], "label": f"{it['head'][0]} {it['head'][1]}", "fmt": PCT, "decimals": 1} for it in issues]
     rows: list[dict[str, Any]] = []
@@ -914,11 +951,14 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
     def day_row(day: date) -> dict[str, Any]:
         row: dict[str, Any] = {"label": table_date(day)}
         wheres = []
+        from_history = False
         for it in issues:
-            value, where, second, second_where = _yield_on(it["series"], bulletin, day, it["maturity"])
+            value, where, second, second_where = _yield_on(it["series"], bulletin, day, it["maturity"], history_yields=history_yields, issue_key=it["key"])
             row[it["key"]] = value
             if where and where.startswith("analyst input"):
                 wheres.append(where)
+            if where and "history store" in where:
+                from_history = True
             if second is not None:
                 seconds.append({"row": row["label"], "column": it["key"],
                                 "source": WB if second_where.startswith(f"analyst input from {WB}") else second_where,
@@ -927,6 +967,8 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
             row["_origin"] = ANALYST
             row["_note"] = (f"Not auto-verified: this day's yields are {_typed_yields(wheres)} "
                             "(the bulletin for this week does not print the day). Check them before accepting.")
+        elif from_history:
+            row["_note"] = "This day's yields are from a previous week's confirmed data in the history store."
         return row
 
     for base in (year_base, month_base):
@@ -940,8 +982,8 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         row: dict[str, Any] = {"label": label, "_derived": {}}
         wheres = []
         for it in issues:
-            a, where_a, _, _ = _yield_on(it["series"], bulletin, last, it["maturity"])
-            b, where_b, _, _ = _yield_on(it["series"], bulletin, base, it["maturity"])
+            a, where_a, _, _ = _yield_on(it["series"], bulletin, last, it["maturity"], history_yields=history_yields, issue_key=it["key"])
+            b, where_b, _, _ = _yield_on(it["series"], bulletin, base, it["maturity"], history_yields=history_yields, issue_key=it["key"])
             if a is None or b is None:
                 row[it["key"]] = None
                 continue
@@ -972,8 +1014,8 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
     # The week's biggest mover, from the first and last of the six days.
     moves = []
     for it in issues:
-        a, where_a, *sa = _yield_on(it["series"], bulletin, last, it["maturity"])
-        b, where_b, *sb = _yield_on(it["series"], bulletin, first, it["maturity"])
+        a, where_a, *sa = _yield_on(it["series"], bulletin, last, it["maturity"], history_yields=history_yields, issue_key=it["key"])
+        b, where_b, *sb = _yield_on(it["series"], bulletin, first, it["maturity"], history_yields=history_yields, issue_key=it["key"])
         if a is not None and b is not None:
             moves.append((abs(a - b), it, a, b, where_a, where_b, sa, sb))
     if moves:
@@ -1714,7 +1756,7 @@ def build_fixed_income_review(
     blocks.append(bidding_range_block(inputs, bonds))
     blocks += money_market_blocks(inputs, tbill_inputs, week, previous_inputs, warnings, chart_files if tbill_chart else None)
     blocks.append(liquidity_block(inputs, bulletin, week, warnings))
-    blocks += eurobond_blocks(inputs, bulletin, week, warnings)
+    blocks += eurobond_blocks(inputs, bulletin, week, warnings, history_db)
     blocks += shilling_blocks(inputs, bulletin, rates, week, issue, warnings)
     inflation_issue = inflation_week(week)
     drivers = inflation_drivers_block(try_fetch(on_event, brent_prices.SOURCE_NAME, fetchers.brent, week.ending, problems=problems),

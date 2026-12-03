@@ -954,7 +954,7 @@ def test_a_mixed_eurobond_week_names_the_biggest_riser_and_the_biggest_faller(ro
     from cytonn_weekly.weekly import fi_workbook
     real, flipped = fiw._yield_on, fi_workbook.EUROBOND_ISSUES[0][5]
 
-    def mixed(series, bulletin, day, maturity):
+    def mixed(series, bulletin, day, maturity, **_kw):
         value, where, other, other_where = real(series, bulletin, day, maturity)
         return (20 - value, where, None, None) if maturity == flipped and value is not None else (value, where, other, other_where)
     monkeypatch.setattr(fiw, "_yield_on", mixed)
