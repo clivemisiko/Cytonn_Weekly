@@ -99,7 +99,7 @@ describe("the needs you card", () => {
     );
     expect(n.inline.map((e) => e.key)).toEqual(["placements", "eurobond_issues"]);
     expect(n.typed.map((e) => e.key)).toEqual(["mmf", "mmf_published", "mmf_source", "large_caps"]);
-    expect(hasNeeds({ uploads: [], fetch: [], inline: [entry("placements", { kind: "field" })], typed: [], confirm: [] })).toBe(true);
+    expect(hasNeeds({ uploads: [], inline: [entry("placements", { kind: "field" })], typed: [], confirm: [] })).toBe(true);
   });
 
   it("captures the steps once and keeps them in place when lines are saved", () => {
