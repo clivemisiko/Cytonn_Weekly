@@ -39,16 +39,17 @@ def seed(db_path=None) -> list[str]:
     added = []
     conn = database.open_db(db_path)
     try:
-        for email, name, role in USERS:
-            existing = conn.execute("SELECT user_id FROM users WHERE email = ?", (email.lower(),)).fetchone()
-            if existing:
-                continue
-            conn.insert(
-                "INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?)",
-                (email.lower(), name, role, now),
-                "user_id",
-            )
-            added.append(f"  {email} ({name}, {role})")
+        with conn.transaction():
+            for email, name, role in USERS:
+                existing = conn.execute("SELECT user_id FROM users WHERE email = ?", (email.lower(),)).fetchone()
+                if existing:
+                    continue
+                conn.insert(
+                    "INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?)",
+                    (email.lower(), name, role, now),
+                    "user_id",
+                )
+                added.append(f"  {email} ({name}, {role})")
     finally:
         conn.close()
     return added
