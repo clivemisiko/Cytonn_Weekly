@@ -81,9 +81,39 @@ async function cancel() {
   }
 }
 
+// ---- A clock, so the analyst can see the page is alive between steps (a draft starts by fetching and reading, and says nothing for a while) ----
+const now = ref(Date.now());
+const since = ref<number | null>(null);
+let clock: ReturnType<typeof setInterval> | null = null;
+const mmss = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+const elapsed = computed(() => (since.value === null ? null : mmss(Math.max(0, Math.floor((now.value - since.value) / 1000)))));
+const lastStep = ref(Date.now());
+watch(() => events.value.length, () => (lastStep.value = Date.now()));
+const quiet = computed(() => Math.floor((now.value - lastStep.value) / 1000));
+
 const MARK = { working: PhCircleNotch, done: PhCheck, skipped: PhMinus, failed: PhWarningCircle } as const;
 const MARK_WORD = { working: "In progress", done: "Done", skipped: "Skipped", failed: "Failed" } as const;
 const underway = computed(() => props.card.kind === "running" || props.card.kind === "queued" || (startedRun.value !== null && status.value !== null && status.value !== "finished" && status.value !== "failed"));
+watch(
+  underway,
+  (on) => {
+    if (clock !== null) clearInterval(clock);
+    clock = null;
+    if (!on) {
+      since.value = null;
+      return;
+    }
+    const known = props.card.kind === "running" || props.card.kind === "queued" ? props.card.drafting.elapsed_seconds : 0;
+    since.value = Date.now() - (known ?? 0) * 1000;
+    lastStep.value = Date.now();
+    now.value = Date.now();
+    clock = setInterval(() => (now.value = Date.now()), 1000);
+  },
+  { immediate: true },
+);
+onUnmounted(() => {
+  if (clock !== null) clearInterval(clock);
+});
 </script>
 
 <template>
@@ -93,6 +123,10 @@ const underway = computed(() => props.card.kind === "running" || props.card.kind
       <p role="status" class="text-sm">
         <template v-if="queued">{{ queueText(position ?? (card.kind === "queued" ? card.drafting.position : null)) }} It starts by itself when a drafting seat is free.</template>
         <template v-else>The draft is being written. Each step below is what the pipeline reported.</template>
+      </p>
+      <p v-if="elapsed" class="text-xs tabular-nums text-muted-foreground" data-testid="draft-clock">
+        {{ queued ? "Waiting" : "Running" }} for {{ elapsed }}.
+        <template v-if="!queued && quiet >= 10">Still working: it fetches CBK's tables and reads the sources before the next step shows, which can take a minute or two.</template>
       </p>
       <ol v-if="lines.length" class="space-y-1 text-sm" aria-label="Draft steps">
         <li v-for="l in lines" :key="l.key" class="flex items-start gap-2">
