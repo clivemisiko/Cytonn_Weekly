@@ -524,7 +524,8 @@ def test_a_week_with_nothing_skipped_exports_every_part(built, tmp_path):
     text = [p.text for p in _paras(reviews, tmp_path)]
     assert text.count(NOTE) >= 1
     for _, r in reviews:   # every titled computed part still has its heading
-        titles = {b["title"] for b in r.section["blocks"] if b["kind"] == "computed" and not b.get("continues")}
+        titles = {b["title"] for b in r.section["blocks"]
+                  if b["kind"] == "computed" and not b.get("continues") and b.get("export") is not False}   # screen-only parts print nothing
         assert titles <= set(text)
 
 
