@@ -175,7 +175,7 @@ export function sourceRows(r: Readiness, order: string[] = []): SourceRow[] {
       rows.push({
         key: e.key,
         label: e.label,
-        status: group === "optional" ? `Optional, ${e.why}` : capitalised(e.why),
+        status: e.key === "cbk_bulletin" && !(group === "fetched" || group === "in_place") ? "Fetched when drafting starts; upload only an early copy" : group === "optional" ? `Optional, ${e.why}` : capitalised(e.why),
         added: group === "fetched" || group === "in_place",
         upload: true,
         files: e.files ?? [],
