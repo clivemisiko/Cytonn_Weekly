@@ -16,7 +16,7 @@ test.afterEach(() => void release());
 const inputsPanel = (page: import("@playwright/test").Page) => page.locator("section", { has: page.getByRole("heading", { name: "This week’s inputs" }) }).first();
 const analystPanel = (page: import("@playwright/test").Page) => page.locator("section", { has: page.getByRole("heading", { name: "Weekly analyst inputs" }) }).first();
 
-test("T17 inputs: remove a report and upload it again, Fetch from CBK (from a saved file), the two notes boxes", async ({ page, request }) => {
+test("T17 inputs: remove a report and upload it again, the bulletin slot, the two notes boxes", async ({ page, request }) => {
   await openStart(page, "Equities"); // the KCB daily reports are Equities' input
   const panel = inputsPanel(page);
   await expect(panel.getByText("5 of 5 received")).toBeVisible();
@@ -29,18 +29,10 @@ test("T17 inputs: remove a report and upload it again, Fetch from CBK (from a sa
   await expect(panel.getByText("5 of 5 received")).toBeVisible();
   await expect(panel.getByRole("alert")).toHaveCount(0);
 
-  // The bulletin: removed, the slot offers the fetch; fetched, it says where it came from. The test API answers the
-  // fetch from a file saved in the repository, so nothing here reaches CBK.
+  // The bulletin slot has an upload and a remove, and no fetch button: the draft fetches the bulletin itself when it starts.
   const bulletin = panel.locator("li", { hasText: "CBK Weekly Bulletin" }).first();
   await expect(bulletin.getByRole("button", { name: "Fetch from CBK" })).toHaveCount(0);
-  await bulletin.getByRole("button", { name: /^Remove / }).click();
-  await expect(bulletin).toContainText("Not received");
-  await bulletin.getByRole("button", { name: "Fetch from CBK" }).click();
-  await expect(bulletin).toContainText("Received, this week’s");
-  await expect(bulletin).toContainText("fetched from CBK");
-  await expect(bulletin).toContainText("dated 9 Oct 2026");
-  const slots = (await (await request.get(`${API}/api/inputs/weekly/${WEEK}`)).json()).slots as { slug: string; file?: { fetched_from?: string } }[];
-  expect(slots.find((s) => s.slug === "cbk_bulletin")?.file?.fetched_from).toContain("e2e.invalid");
+  await expect(bulletin.getByRole("button", { name: "Replace" })).toBeVisible();
 
   // The notes save when the box is left, and only then.
   const notes = async () => (await (await request.get(`${API}/api/inputs/weekly/${WEEK}`)).json()).notes as Record<string, string>;

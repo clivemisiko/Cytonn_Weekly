@@ -1,5 +1,5 @@
 import { inWorkbook } from "./analyst";
-import { FETCHABLE_ITEMS, GROUPS, type Readiness, type ReadinessEntry } from "./chatcards";
+import { AUTO_FETCHED, GROUPS, type Readiness, type ReadinessEntry } from "./chatcards";
 import { snipCounts } from "./snips";
 import { MAX_TOPIC, sectionTitles, sectionsProblem, topicLength } from "./topic";
 import type { AnalystForm, AnalystItem, SnipsListing, SourcePiece } from "./types";
@@ -25,7 +25,7 @@ export function itemSteps(form: AnalystForm | null, fund: boolean): Step[] {
   const items = formItems(form);
   const step = (i: AnalystItem): Step => ({ key: i.key, label: i.label, kind: "item" });
   const fields = items.filter((i) => i.type === "field" && !FUND_KEYS.includes(i.key));
-  const tables = items.filter((i) => i.type === "table" && i.key !== "mmf" && !(i.key in FETCHABLE_ITEMS));
+  const tables = items.filter((i) => i.type === "table" && i.key !== "mmf" && !AUTO_FETCHED.includes(i.key));
   const hasFund = items.some((i) => i.key === "mmf");
   return [
     ...fields.filter((i) => i.type === "field" && i.kind === "names").map(step),

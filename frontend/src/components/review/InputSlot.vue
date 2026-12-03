@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhCheck, PhCloudArrowDown, PhQuestion, PhTrash, PhUploadSimple } from "@phosphor-icons/vue";
+import { PhCheck, PhQuestion, PhTrash, PhUploadSimple } from "@phosphor-icons/vue";
 import { computed, useTemplateRef } from "vue";
 import Button from "@/components/ui/Button.vue";
 import { LINK } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import ExtractionNotices from "./ExtractionNotices.vue";
 import ToneChip from "./ToneChip.vue";
 
 const props = defineProps<{ entry: InputSlotInfo; week: string; busy: boolean }>();
-const emit = defineEmits<{ upload: [slot: string, files: File[]]; remove: [storedName: string]; fetch: [] }>();
+const emit = defineEmits<{ upload: [slot: string, files: File[]]; remove: [storedName: string] }>();
 
 const picker = useTemplateRef<HTMLInputElement>("picker");
 const file = computed(() => props.entry.file ?? null);
@@ -62,10 +62,6 @@ function picked(event: Event) {
         <p class="text-xs text-muted-foreground">{{ entry.help }}</p>
       </div>
       <div class="flex shrink-0 flex-wrap gap-2">
-        <Button v-if="entry.fetchable && !file" variant="outline" size="sm" :disabled="busy" @click="emit('fetch')">
-          <PhCloudArrowDown weight="bold" data-icon="inline-start" aria-hidden="true" />
-          Fetch from CBK
-        </Button>
         <input
           ref="picker"
           type="file"

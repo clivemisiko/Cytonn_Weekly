@@ -46,7 +46,7 @@ describe("the readiness card", () => {
 });
 
 describe("the needs you card", () => {
-  it("splits what is missing by the button each takes, and offers Fetch only for the bulletin", () => {
+  it("splits what is missing by the button each takes, and leaves out what the draft fetches itself", () => {
     const r = parseReadiness(
       data({
         groups: {
@@ -56,27 +56,27 @@ describe("the needs you card", () => {
       }),
     )!;
     const n = needsYou(r);
-    expect(n.uploads.map((u) => [u.key, u.fetchable])).toEqual([["cbk_bulletin", true], ["fi_workbook", false]]);
+    expect(n.uploads.map((u) => u.key)).toEqual(["fi_workbook"]);
     expect(n.typed.map((e) => e.key)).toEqual(["bidding_range"]);
-    expect(n.fetch).toEqual([]);
     expect(n.confirm.map((e) => e.key)).toEqual(["target"]);
     expect(hasNeeds(n)).toBe(true);
   });
 
-  it("offers a fetch button for a fetchable table, needed or optional, and not for anything else", () => {
+  it("never lists what the draft fetches from CBK itself, whether it is missing, optional or carried", () => {
     const r = parseReadiness(
       data({
         groups: {
-          needs_analyst: [entry("remarks", { kind: "table" })],
-          optional: [entry("interbank", { kind: "table", why: "not filled" }), entry("eurobond_yields", { kind: "table" })],
+          needs_analyst: [entry("remarks", { kind: "table" }), entry("remittances", { kind: "table" })],
+          carried_or_suggested: [entry("interbank", { kind: "table", why: "carried from last week" })],
+          optional: [entry("eurobond_yields", { kind: "table" })],
         },
       }),
     )!;
     const n = needsYou(r);
-    expect(n.fetch.map((e) => e.key)).toEqual(["interbank", "eurobond_yields"]);
     expect(n.inline.map((e) => e.key)).toEqual(["remarks"]);
     expect(n.typed).toEqual([]);
-    expect(hasNeeds(needsYou(parseReadiness(data({ groups: { optional: [entry("interbank", { kind: "table" })] } }))!))).toBe(true);
+    expect(n.confirm).toEqual([]);
+    expect(hasNeeds(needsYou(parseReadiness(data({ groups: { optional: [entry("interbank", { kind: "table" })] } }))!))).toBe(false);
   });
 
   it("takes form fields and tables inline, and leaves the fund table, its two lines and the large-cap list on the form", () => {
@@ -99,7 +99,7 @@ describe("the needs you card", () => {
     );
     expect(n.inline.map((e) => e.key)).toEqual(["placements", "eurobond_issues"]);
     expect(n.typed.map((e) => e.key)).toEqual(["mmf", "mmf_published", "mmf_source", "large_caps"]);
-    expect(hasNeeds({ uploads: [], fetch: [], inline: [entry("placements", { kind: "field" })], typed: [], confirm: [] })).toBe(true);
+    expect(hasNeeds({ uploads: [], inline: [entry("placements", { kind: "field" })], typed: [], confirm: [] })).toBe(true);
   });
 
   it("captures the steps once and keeps them in place when lines are saved", () => {
@@ -194,13 +194,12 @@ describe("the prepare page's source documents", () => {
       }),
     )!;
 
-  it("lists every upload and every fetchable table, with the check's own words capitalised, and counts what is added", () => {
+  it("lists every upload, with the check's own words capitalised, and counts what is added", () => {
     const rows = sourceRows(r());
-    expect(rows.map((x) => [x.key, x.status, x.added, x.upload, x.fetch])).toEqual([
-      ["equities_workbook", "Not uploaded", false, true, null],
-      ["cbk_bulletin", "Not received; fetch it or upload it", false, true, "Fetch from CBK"],
-      ["kcb_weekly", "Uploaded", true, true, null],
-      ["interbank", "Optional, not filled", false, false, "Fetch interbank rates from CBK"],
+    expect(rows.map((x) => [x.key, x.status, x.added, x.upload])).toEqual([
+      ["equities_workbook", "Not uploaded", false, true],
+      ["cbk_bulletin", "Not received; fetch it or upload it", false, true],
+      ["kcb_weekly", "Uploaded", true, true],
     ]);
   });
 

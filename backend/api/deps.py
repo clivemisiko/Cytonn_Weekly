@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from cytonn_weekly.charts import store as chart_store
 from cytonn_weekly.common import gather as source_gather
 from cytonn_weekly.common import sources as source_store
-from cytonn_weekly.common.run_events import RUN_STARTED, current_observer, describe, frames, redact, review_counts, safe_describe, user_message
+from cytonn_weekly.common.run_events import RUN_STARTED, SOURCE_FAILED, SOURCE_FINISHED, SOURCE_STARTED, current_observer, describe, frames, redact, review_counts, safe_describe, user_message
 from cytonn_weekly.review import store as review_store
 from cytonn_weekly.review.model import CoordinatorReview
 from cytonn_weekly.drafting.factory import ENV_VAR as PROVIDER_ENV_VAR
@@ -24,6 +24,9 @@ from cytonn_weekly.drafting.base import NothingDrafted
 from cytonn_weekly.report_sections import DraftContext, SectionSpec, companion_kinds, section_slug, spec_for
 from cytonn_weekly.source_pieces import pieces_for
 from cytonn_weekly.report_types import COMPANION, TYPES, WEEKLY, PeriodError, normalize_period, week_ending_of
+from cytonn_weekly.weekly import analyst as weekly_analyst
+from cytonn_weekly.history import weekly as history_weekly
+from cytonn_weekly.weekly.fetched_items import FETCHERS
 from cytonn_weekly.weekly.week import NotAFriday, Week, latest_friday
 from api.problems import ProblemError
 from api.chat import Chat
@@ -355,6 +358,7 @@ class Deps:
         current_observer.set(run.record)   # this thread's draft: a provider that waits and retries reports it here
         if claim is not None and configured_provider() == "bedrock":
             self.gather_for(spec, ctx, run.record)   # never raises: a draft goes ahead with whatever sources are saved
+            self.autofetch_for(spec, ctx, run.record)   # never raises: a table that cannot be fetched is left to the analyst
         try:
             review = self.build_tracked(spec, replace(ctx, on_event=run.record), ctx.report_type, ctx.period)
         except BaseException as exc:
@@ -396,6 +400,35 @@ class Deps:
             if key in run.piece_keys:
                 raise HTTPException(409, f"{run.section_title} is being drafted or is queued, and it reads this piece's sources, so "
                                          "they cannot be added or removed until it finishes. Wait for it, then try again.")
+
+    def autofetch_for(self, spec: SectionSpec, ctx: DraftContext, on_event: Callable[..., object]) -> None:
+        """The CBK form tables of the weekly Fixed Income draft (interbank rates, remittances, Eurobond openings) are fetched
+        here, when the draft starts, so the analyst does not fetch them by hand.  A table someone typed or confirmed is never
+        replaced; one that cannot be fetched (CBK has not published it, or cannot be reached) is left as it is and the draft
+        says so, as the draft does for any table the form lacks.  Never raises."""
+        if spec.slug != "fixed_income" or ctx.report_type != WEEKLY or not ctx.week_ending or self.fetch_items is None:
+            return
+        try:
+            week = Week(ctx.week_ending)
+            form = weekly_analyst.read_form(week, self.root)
+        except Exception as exc:  # noqa: BLE001 - fetching never fails a draft
+            log.warning("fetching the CBK tables was skipped: %s", type(exc).__name__)
+            return
+        for key in FETCHERS:
+            label = weekly_analyst.TABLES[key].label
+            held = key in form["tables"]
+            if held and key not in form["unconfirmed"] and form["carried"].get(key, {}).get("from") != weekly_analyst.FETCHED:
+                continue   # typed, or confirmed: the analyst's own
+            on_event(SOURCE_STARTED, label)
+            try:
+                rows, note = self.fetch_items(key, week)
+                with self.write_lock:
+                    weekly_analyst.fetched(week, key, rows, note, self.root, self.db_path)
+                history_weekly.record_fetch(week, key, rows, note, self.db_path)
+                on_event(SOURCE_FINISHED, label)
+            except Exception as exc:  # noqa: BLE001 - one table failing leaves the others to be fetched
+                log.warning("fetching %s for %s was skipped: %s", key, ctx.week_ending, safe_describe(exc))
+                on_event(SOURCE_FAILED, label, detail=f"not fetched: {failure_message(exc)}")
 
     def gather_for(self, spec: SectionSpec, ctx: DraftContext, on_event: Callable[..., object]) -> None:
         """The gather step at the start of a Bedrock run: search for the sources of each piece of the section."""
