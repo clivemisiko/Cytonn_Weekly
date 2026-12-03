@@ -177,7 +177,7 @@ const tick = ref(0);
 function toReview(): boolean {
   const run = current.value?.latest;
   const live = overview.value && current.value ? draftingFor(draftingList(overview.value), current.value.slug, report.value) : null;
-  if (!run || !(run.current ?? run.this_week) || isLive(live) || live?.state === "failed") return false; // a failed draft keeps its page, which says why
+  if (!run || !(run.current ?? run.this_week) || live?.state === "failed" || isLive(live)) return false; // a failed draft keeps its page, which says why
   void router.replace(screenHref(report.value, { review: run.run_id }));
   return true;
 }
