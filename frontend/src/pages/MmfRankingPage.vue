@@ -28,7 +28,7 @@ const fmtDay = (iso: string) => {
 const hasImage = computed(() => !!day.value?.image);
 const hasRead = computed(() => !!day.value?.read);
 const hasRanking = computed(() => !!day.value?.ranking);
-const canGenerate = computed(() => hasRead.value && day.value && day.value.unresolved === 0 && day.value.newCount === 0 && day.value.duplicates.length === 0);
+const canGenerate = computed(() => hasRead.value && day.value && day.value.unresolved === 0 && day.value.duplicates.length === 0);
 
 // Collect inline fixes from the rows table
 const inlineFixes = ref<Record<string, MmfFix>>({});

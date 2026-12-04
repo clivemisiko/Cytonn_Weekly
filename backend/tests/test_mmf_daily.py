@@ -83,7 +83,7 @@ def test_generate_ranks_and_prints_cytonn_with_its_dial_note(root):
     assert "Some Fixed Income" not in text and "published on 03/12/2026" in text
 
 
-def test_an_unread_cell_a_new_fund_and_a_duplicate_each_stop_the_pdf(root):
+def test_an_unread_cell_and_a_duplicate_each_stop_the_pdf(root):
     bad = rows()
     bad[2]["rate"] = None
     bad[2]["unresolved"] = ["rate"]
@@ -93,7 +93,7 @@ def test_an_unread_cell_a_new_fund_and_a_duplicate_each_stop_the_pdf(root):
     with pytest.raises(InputError) as e:
         mmf_daily.generate(DAY, root)
     msg = str(e.value)
-    assert "could not be read twice" in msg and "must be decided" in msg and "Orient Kasha Money Market Fund appear more than once" in msg
+    assert "could not be read twice" in msg and "Orient Kasha Money Market Fund appear more than once" in msg
 
 
 def test_corrections_fix_ignore_and_type_funds(root):
