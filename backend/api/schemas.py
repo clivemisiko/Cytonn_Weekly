@@ -151,7 +151,7 @@ class FundListSettings(BaseModel):
 
 class FundDecision(BaseModel):
     page_name: str = Field(max_length=200)
-    decision: Literal["include", "exclude", "alias"]
+    decision: Literal["include", "exclude", "alias", "reset"]
     name: Optional[str] = Field(default=None, max_length=200)
     to: Optional[str] = Field(default=None, max_length=200)
     # The shilling and USD tables are ranked from lists of their own; an answer with no currency is the shilling list's, as before.

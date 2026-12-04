@@ -164,7 +164,8 @@ def write_settings(data: dict[str, Any], root: Optional[Path] = None) -> dict[st
 @atomic.locked
 def decide(page_name: str, decision: str, name: Optional[str] = None, to: Optional[str] = None, root: Optional[Path] = None,
            *, currency: str = "KES") -> dict[str, Any]:
-    """The analyst's answer for one page fund: put it on the list (as ``name``), leave it out, or say it is a listed fund under another name (``to``).
+    """The analyst's answer for one page fund: put it on the list (as ``name``), leave it out, say it is a listed fund under
+    another name (``to``), or take back whichever answer was given before (``reset``), so the page asks about it again.
 
     ``currency`` picks the list the answer is written to, because the shilling and USD tables are ranked from lists of their own.
     """
@@ -182,6 +183,8 @@ def decide(page_name: str, decision: str, name: Optional[str] = None, to: Option
         if to not in cur[inc]:
             raise InputError(f"{to!r} is not on the list of funds")
         cur[als][page] = to
+    elif decision == "reset":
+        pass        # the answer was already taken off this list above; the fund is asked about again
     elif decision == "include":
         listed = _name(name or page, "The fund")
         if match_key(listed) not in {match_key(n) for n in cur[inc]}:

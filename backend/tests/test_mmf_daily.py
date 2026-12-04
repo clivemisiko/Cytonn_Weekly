@@ -348,3 +348,38 @@ def test_a_fund_put_on_the_list_stays_on_it_though_the_default_leaves_it_out(bar
     fund_snip.decide("Arvocap Almasi Fund", "include", root=bare_root)
     s = fund_snip.read_settings(bare_root)
     assert fund_snip.classify("Arvocap Almasi Fund", "KES", s) == ("keep", "Arvocap Almasi Fund")
+
+
+def test_a_fund_left_out_can_be_asked_about_again(bare_root):
+    """Leaving a fund out lasts for every later day, so it has to be undoable or the fund is gone for good."""
+    extra = rows() + [{"id": 6, "name": "Zeta Capital Money Market Fund", "currency": "KES", "rate": "8.33", "once": False, "unresolved": []}]
+    ready(bare_root, extra)
+    fund_snip.decide("Zeta Capital Money Market Fund", "exclude", root=bare_root)
+    s = mmf_daily.state(DAY, bare_root)
+    assert s["new"] == 0 and [x["name"] for x in s["left_out"]] == ["Some Fixed Income Fund", "Zeta Capital Money Market Fund"]
+    assert [x["why"] for x in s["left_out"]] == ["by its name", "by you"]
+    assert [x["currency"] for x in s["left_out"]] == ["KES", "KES"]      # the answer goes to the list of its own currency
+
+    fund_snip.decide("Zeta Capital Money Market Fund", "reset", root=bare_root)
+    s = mmf_daily.state(DAY, bare_root)
+    assert s["new"] == 1                                                  # asked about again, with every answer open
+    assert "Zeta Capital Money Market Fund" not in [x["name"] for x in s["left_out"]]
+    assert "Zeta Capital Money Market Fund" not in fund_snip.read_settings(bare_root)["include"]
+
+
+def test_asking_again_also_takes_back_a_match_to_another_fund(bare_root):
+    ready(bare_root)
+    fund_snip.decide("Zeta Capital Money Market Fund", "alias", to="Ziidi Money Market Fund", root=bare_root)
+    assert fund_snip.read_settings(bare_root)["aliases"]["Zeta Capital Money Market Fund"] == "Ziidi Money Market Fund"
+    fund_snip.decide("Zeta Capital Money Market Fund", "reset", root=bare_root)
+    back = fund_snip.read_settings(bare_root)["aliases"]
+    assert "Zeta Capital Money Market Fund" not in back
+    assert back["Britam Money Market Fund"] == "British-American Money Market Fund"   # the default match is untouched
+
+
+def test_a_fund_the_auto_rule_left_out_can_still_be_put_on_the_list(bare_root):
+    ready(bare_root)
+    assert [x["why"] for x in mmf_daily.state(DAY, bare_root)["left_out"]] == ["by its name"]
+    fund_snip.decide("Some Fixed Income Fund", "include", root=bare_root)
+    s = mmf_daily.state(DAY, bare_root)
+    assert s["left_out"] == [] and "Some Fixed Income Fund" in [r["name"] for r in s["rows"]]
