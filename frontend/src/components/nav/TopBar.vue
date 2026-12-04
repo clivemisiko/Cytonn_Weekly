@@ -6,6 +6,7 @@ import { HOME, mayLeave, useBackTarget } from "@/lib/nav";
 import { shell } from "@/lib/shell";
 import { authLogout } from "@/lib/api";
 import { auth, clearAuth } from "@/lib/auth";
+import HelpControls from "@/components/help/HelpControls.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 
 // One look for Home and Back: 40px tall (the touch target), text and icon in the band's ink, a visible focus ring.
@@ -79,6 +80,7 @@ function logout() {
         <span class="font-semibold text-band-foreground/90 capitalize">{{ backTo === "all sections" ? "Section workspace" : backTo }}</span>
       </div>
       <div class="ml-auto flex items-center gap-1">
+        <HelpControls />
         <ThemeToggle />
         <template v-if="isLoggedIn">
           <RouterLink v-if="isAdmin" to="/admin" :class="CONTROL" title="Manage users">

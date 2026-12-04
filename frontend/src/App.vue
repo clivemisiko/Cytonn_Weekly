@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { RouterView } from "vue-router";
 import AttentionDialog from "@/components/AttentionDialog.vue";
+import HelpPanel from "@/components/help/HelpPanel.vue";
+import TourGuide from "@/components/help/TourGuide.vue";
 import AppShell from "@/components/nav/AppShell.vue";
 import TopBar from "@/components/nav/TopBar.vue";
 
@@ -28,4 +30,7 @@ const STANDALONE = new Set(["/", "/set-password"]);
   </RouterView>
   <!-- The one dialog for an action that failed as a whole (lib/attention.ts); portalled to the body. -->
   <AttentionDialog />
+  <!-- The job aids: the panel is portalled, the tour covers the whole window, so both sit outside the shell. -->
+  <HelpPanel />
+  <TourGuide />
 </template>
