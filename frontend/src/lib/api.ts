@@ -412,9 +412,10 @@ export const mmfImageUrl = (day: string, version: string) => `${API_BASE}${mmfPa
 
 export const saveFundList = (include: string[]) => request<unknown>("/api/settings/fund-list", json({ include }));
 
-/** One page fund: put it on the list (include), leave it out (exclude), or say it is a list fund under another name (alias, `to`).
+/** One page fund: put it on the list (include), leave it out (exclude), say it is a list fund under another name (alias, `to`),
+ *  or take back the answer given before (reset), so the fund is asked about again.
  *  `currency` picks the list it is written to: the shilling and USD tables are ranked from lists of their own. */
-export const decideFund = (pageName: string, decision: "include" | "exclude" | "alias", currency: "KES" | "USD" = "KES", to?: string) =>
+export const decideFund = (pageName: string, decision: "include" | "exclude" | "alias" | "reset", currency: "KES" | "USD" = "KES", to?: string) =>
   request<unknown>("/api/settings/fund-list/decide", { method: "POST", body: JSON.stringify({ page_name: pageName, decision, currency, ...(to ? { to } : {}) }) });
 
 export interface AnalystChanges {

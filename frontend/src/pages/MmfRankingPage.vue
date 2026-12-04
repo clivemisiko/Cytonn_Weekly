@@ -96,6 +96,21 @@ async function readSnip() {
   }
 }
 
+/** Take back an answer given on another day, or put a fund the auto rule left out on the list after all. */
+async function decideLeftOut(row: { name: string; currency: "KES" | "USD" | "" }, decision: "reset" | "include") {
+  if (busy.value) return;
+  busy.value = decision === "reset" ? "Asking about the fund again..." : "Putting the fund on the list...";
+  error.value = null;
+  try {
+    await decideFund(row.name, decision, row.currency === "USD" ? "USD" : "KES");
+    await loadDay();
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : "The fund could not be decided";
+  } finally {
+    busy.value = null;
+  }
+}
+
 /** The page prints this fund under another name: match it to the one on the list, kept from now on. */
 async function aliasRow(row: MmfRow, to: string) {
   if (!to || busy.value) return;
@@ -358,7 +373,11 @@ watch(selectedDay, loadDay);
         <details v-if="day.leftOut.length || day.ignored.length" class="text-xs text-muted-foreground">
           <summary class="cursor-pointer">{{ day.leftOut.length + day.ignored.length }} row{{ day.leftOut.length + day.ignored.length !== 1 ? "s" : "" }} left out or ignored</summary>
           <ul class="mt-1 space-y-0.5 pl-4">
-            <li v-for="r in day.leftOut" :key="'lo-' + r.id">{{ r.name }} ({{ r.why }})</li>
+            <li v-for="r in day.leftOut" :key="'lo-' + r.id" class="flex flex-wrap items-center gap-2 py-0.5">
+              <span>{{ r.name }} ({{ r.why }})</span>
+              <button v-if="r.why === 'by you'" type="button" class="rounded border px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="decideLeftOut(r, 'reset')">Ask again</button>
+              <button v-else type="button" class="rounded border px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="decideLeftOut(r, 'include')">Put on the list</button>
+            </li>
             <li v-for="r in day.ignored" :key="'ig-' + r.id">{{ r.name }} (ignored)</li>
           </ul>
         </details>
