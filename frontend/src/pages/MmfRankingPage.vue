@@ -2,8 +2,8 @@
 import { PhArrowClockwise, PhDownloadSimple, PhEye, PhFile, PhPlus, PhTrash, PhUpload, PhWarning, PhX } from "@phosphor-icons/vue";
 import { computed, onMounted, ref, watch } from "vue";
 import FieldHint from "@/components/help/FieldHint.vue";
-import { deleteMmfDay, generateMmfPdf, getMmfDay, getMmfHistory, mmfImageUrl, mmfPdfUrl, putMmfEdits, readMmfSnip, uploadMmfSnip } from "@/lib/api";
-import type { MmfDay, MmfFix, MmfHistoryEntry, MmfTyped } from "@/lib/mmfranking";
+import { decideFund, deleteMmfDay, generateMmfPdf, getMmfDay, getMmfHistory, mmfImageUrl, mmfPdfUrl, putMmfEdits, readMmfSnip, uploadMmfSnip } from "@/lib/api";
+import type { MmfDay, MmfFix, MmfHistoryEntry, MmfRow, MmfTyped } from "@/lib/mmfranking";
 import { parseMmfDay, parseMmfHistory } from "@/lib/mmfranking";
 
 // --- state ---
@@ -29,7 +29,7 @@ const fmtDay = (iso: string) => {
 const hasImage = computed(() => !!day.value?.image);
 const hasRead = computed(() => !!day.value?.read);
 const hasRanking = computed(() => !!day.value?.ranking);
-const canGenerate = computed(() => hasRead.value && day.value && day.value.unresolved === 0 && day.value.duplicates.length === 0);
+const canGenerate = computed(() => hasRead.value && day.value && day.value.unresolved === 0 && day.value.newCount === 0 && day.value.duplicates.length === 0);
 
 // Collect inline fixes from the rows table
 const inlineFixes = ref<Record<string, MmfFix>>({});
@@ -84,6 +84,21 @@ async function readSnip() {
     }
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : "Reading failed";
+  } finally {
+    busy.value = null;
+  }
+}
+
+/** The answer for a fund the page carries that is not on the list, written to the list of its own currency. */
+async function decideRow(row: MmfRow, decision: "include" | "exclude") {
+  if (busy.value) return;
+  busy.value = decision === "include" ? "Putting the fund on the list..." : "Leaving the fund out...";
+  error.value = null;
+  try {
+    await decideFund(row.listName || row.name, decision, row.currency === "USD" ? "USD" : "KES");
+    await loadDay();
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : "The fund could not be decided";
   } finally {
     busy.value = null;
   }
@@ -247,7 +262,7 @@ watch(selectedDay, loadDay);
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in day.rows" :key="row.id" class="border-b last:border-0" :class="[row.duplicate && 'bg-red-50 dark:bg-red-950/30', row.group === 'new' && 'bg-amber-50 dark:bg-amber-950/30']">
+              <tr v-for="row in day.rows" :key="row.id" class="border-b last:border-0" :class="[row.duplicate && 'bg-red-50 dark:bg-red-950/30', (row.group === 'new' || row.group === 'new_usd') && 'bg-amber-50 dark:bg-amber-950/30']">
                 <td class="px-2 py-1.5 text-muted-foreground">{{ row.id }}</td>
                 <td class="px-2 py-1.5">
                   <input v-if="row.unresolved.includes('name')" type="text" :value="inlineFixes[String(row.id)]?.name ?? row.name" class="w-full rounded border bg-background px-1.5 py-0.5 text-sm" @input="(e) => setFix(row.id, 'name', (e.target as HTMLInputElement).value)" />
@@ -268,7 +283,11 @@ watch(selectedDay, loadDay);
                 <td class="px-2 py-1.5">
                   <span v-if="row.group === 'keep'" class="text-xs text-green-600 dark:text-green-400">on list</span>
                   <span v-else-if="row.group === 'usd'" class="text-xs text-blue-600 dark:text-blue-400">USD</span>
-                  <span v-else-if="row.group === 'new'" class="text-xs text-amber-600 dark:text-amber-400">new</span>
+                  <span v-else-if="row.group === 'new' || row.group === 'new_usd'" class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-xs text-amber-600 dark:text-amber-400">not on the {{ row.currency === "USD" ? "USD" : "shilling" }} list</span>
+                    <button type="button" class="rounded border px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="decideRow(row, 'include')">Put on the list</button>
+                    <button type="button" class="rounded border px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted" :disabled="!!busy" @click="decideRow(row, 'exclude')">Leave out</button>
+                  </span>
                   <span v-else class="text-xs text-muted-foreground">pending</span>
                 </td>
                 <td class="px-2 py-1.5 text-center">

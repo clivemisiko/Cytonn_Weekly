@@ -9,7 +9,7 @@ export interface MmfRow {
   name: string;
   currency: Currency | "";
   rate: string | null;
-  group: "keep" | "new" | "pending" | "usd";
+  group: "keep" | "new" | "new_usd" | "pending" | "usd";
   listName: string | null;
   duplicate: boolean;
   unresolved: string[];
@@ -74,7 +74,7 @@ export function parseMmfDay(data: unknown): MmfDay | null {
     name: text(r.name),
     currency: r.currency === "KES" || r.currency === "USD" ? r.currency : "",
     rate: typeof r.rate === "string" ? r.rate : null,
-    group: (["keep", "new", "pending", "usd"].includes(text(r.group)) ? text(r.group) : "pending") as MmfRow["group"],
+    group: (["keep", "new", "new_usd", "pending", "usd"].includes(text(r.group)) ? text(r.group) : "pending") as MmfRow["group"],
     listName: typeof r.list_name === "string" ? r.list_name : null,
     duplicate: !!r.duplicate,
     unresolved: Array.isArray(r.unresolved) ? r.unresolved.filter((s: unknown): s is string => typeof s === "string") : [],

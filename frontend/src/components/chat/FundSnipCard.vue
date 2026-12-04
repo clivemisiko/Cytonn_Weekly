@@ -79,7 +79,7 @@ const edits = (fixes: Record<string, Fix>, typed = snip.value?.typed ?? []) => a
 const fix = (id: number, patch: Fix) => act(`fix-${id}`, () => edits(withFix(snip.value?.fixes ?? {}, id, patch)));
 const decide = (row: { name: string }, decision: "include" | "exclude" | "alias", to?: string) =>
   act(`decide-${row.name}`, async () => {
-    await api.decideFund(row.name, decision, to);
+    await api.decideFund(row.name, decision, "KES", to); // the weekly fund snip is the shilling table
     return api.getFundSnip(props.week);
   });
 const addTyped = (fund: string) =>
