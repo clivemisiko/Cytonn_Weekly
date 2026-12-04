@@ -50,7 +50,7 @@ export interface MmfDay {
   image: MmfImage | null;
   read: boolean;
   rows: MmfRow[];
-  leftOut: { id: number; name: string; why: string }[];
+  leftOut: { id: number; name: string; why: string; currency: Currency | "" }[];
   ignored: { id: number; name: string }[];
   typed: MmfTyped[];
   unresolved: number;
@@ -96,7 +96,7 @@ export function parseMmfDay(data: unknown): MmfDay | null {
     image: img,
     read: data.read as boolean,
     rows,
-    leftOut: list(data.left_out).map((r) => ({ id: num(r.id), name: text(r.name), why: text(r.why) })),
+    leftOut: list(data.left_out).map((r) => ({ id: num(r.id), name: text(r.name), why: text(r.why), currency: r.currency === "KES" || r.currency === "USD" ? r.currency : "" })),
     ignored: list(data.ignored).map((r) => ({ id: num(r.id), name: text(r.name) })),
     typed: list(data.typed).map((t) => ({ fund: text(t.fund), rate: text(t.rate), currency: t.currency === "USD" ? "USD" : "KES" })),
     listed: isObject(data.settings) ? { KES: count(data.settings.include), USD: count(data.settings.include_usd) } : { KES: 0, USD: 0 },

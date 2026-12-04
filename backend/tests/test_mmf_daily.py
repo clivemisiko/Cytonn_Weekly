@@ -348,3 +348,66 @@ def test_a_fund_put_on_the_list_stays_on_it_though_the_default_leaves_it_out(bar
     fund_snip.decide("Arvocap Almasi Fund", "include", root=bare_root)
     s = fund_snip.read_settings(bare_root)
     assert fund_snip.classify("Arvocap Almasi Fund", "KES", s) == ("keep", "Arvocap Almasi Fund")
+
+
+def test_a_fund_left_out_can_be_asked_about_again(bare_root):
+    """Leaving a fund out lasts for every later day, so it has to be undoable or the fund is gone for good."""
+    extra = rows() + [{"id": 6, "name": "Zeta Capital Money Market Fund", "currency": "KES", "rate": "8.33", "once": False, "unresolved": []}]
+    ready(bare_root, extra)
+    fund_snip.decide("Zeta Capital Money Market Fund", "exclude", root=bare_root)
+    s = mmf_daily.state(DAY, bare_root)
+    assert s["new"] == 0 and [x["name"] for x in s["left_out"]] == ["Some Fixed Income Fund", "Zeta Capital Money Market Fund"]
+    assert [x["why"] for x in s["left_out"]] == ["by its name", "by you"]
+    assert [x["currency"] for x in s["left_out"]] == ["KES", "KES"]      # the answer goes to the list of its own currency
+
+    fund_snip.decide("Zeta Capital Money Market Fund", "reset", root=bare_root)
+    s = mmf_daily.state(DAY, bare_root)
+    assert s["new"] == 1                                                  # asked about again, with every answer open
+    assert "Zeta Capital Money Market Fund" not in [x["name"] for x in s["left_out"]]
+    assert "Zeta Capital Money Market Fund" not in fund_snip.read_settings(bare_root)["include"]
+
+
+def test_asking_again_also_takes_back_a_match_to_another_fund(bare_root):
+    ready(bare_root)
+    fund_snip.decide("Zeta Capital Money Market Fund", "alias", to="Ziidi Money Market Fund", root=bare_root)
+    assert fund_snip.read_settings(bare_root)["aliases"]["Zeta Capital Money Market Fund"] == "Ziidi Money Market Fund"
+    fund_snip.decide("Zeta Capital Money Market Fund", "reset", root=bare_root)
+    back = fund_snip.read_settings(bare_root)["aliases"]
+    assert "Zeta Capital Money Market Fund" not in back
+    assert back["Britam Money Market Fund"] == "British-American Money Market Fund"   # the default match is untouched
+
+
+def test_a_fund_the_auto_rule_left_out_can_still_be_put_on_the_list(bare_root):
+    ready(bare_root)
+    assert [x["why"] for x in mmf_daily.state(DAY, bare_root)["left_out"]] == ["by its name"]
+    fund_snip.decide("Some Fixed Income Fund", "include", root=bare_root)
+    s = mmf_daily.state(DAY, bare_root)
+    assert s["left_out"] == [] and "Some Fixed Income Fund" in [r["name"] for r in s["rows"]]
+
+
+def test_african_alliance_is_the_list_s_aa_kenya_shillings_fund(bare_root):
+    s = fund_snip.read_settings(bare_root)
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+    assert fund_snip.classify("AfricanAllianceKenyaMoneyMarketFund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+    # Their Enhanced Fund is a different fund and stays left out: the two must never share a match key.
+    assert fund_snip.classify("African Alliance Kenya Enhanced Fund", "KES", s)[0] == "excluded"
+
+
+def test_leaving_a_fund_out_by_hand_wins_over_a_default_match_until_it_is_asked_about_again(bare_root):
+    """An answer of the analyst's own is respected; the page undoes it with Ask again, and the match then applies."""
+    fund_snip.decide("African Alliance Kenya Money Market Fund", "exclude", root=bare_root)
+    s = fund_snip.read_settings(bare_root)
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("excluded", None)
+
+    fund_snip.decide("African Alliance Kenya Money Market Fund", "reset", root=bare_root)
+    s = fund_snip.read_settings(bare_root)
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+
+
+def test_a_match_added_later_reaches_a_file_that_already_holds_one(bare_root):
+    """Defaults are merged, so a file holding one match still sees a match added afterwards."""
+    fund_snip.write_settings({"aliases": {"Zeta Capital Money Market Fund": "Ziidi Money Market Fund"}}, bare_root)
+    s = fund_snip.read_settings(bare_root)
+    assert s["aliases"]["Zeta Capital Money Market Fund"] == "Ziidi Money Market Fund"
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+    assert fund_snip.classify("Britam Money Market Fund", "KES", s) == ("keep", "British-American Money Market Fund")

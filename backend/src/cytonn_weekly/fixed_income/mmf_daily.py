@@ -260,7 +260,8 @@ def state(day: date, root: Optional[Path] = None) -> dict[str, Any]:
         else:
             group = "pending"
         if group in ("excluded", "auto"):
-            out["left_out"].append({"id": row["id"], "name": row["name"], "why": "by you" if group == "excluded" else "by its name"})
+            out["left_out"].append({"id": row["id"], "name": row["name"], "currency": row["currency"],
+                                    "why": "by you" if group == "excluded" else "by its name"})
             continue
         row.update(group=group, list_name=listed, duplicate=False)
         key = (row["currency"], match_key(listed or row["name"])) if row["name"] and row["currency"] else None
