@@ -152,6 +152,8 @@ class FundDecision(BaseModel):
     decision: Literal["include", "exclude", "alias"]
     name: Optional[str] = Field(default=None, max_length=200)
     to: Optional[str] = Field(default=None, max_length=200)
+    # The shilling and USD tables are ranked from lists of their own; an answer with no currency is the shilling list's, as before.
+    currency: Literal["KES", "USD"] = "KES"
 
 
 class AnalystInputs(BaseModel):

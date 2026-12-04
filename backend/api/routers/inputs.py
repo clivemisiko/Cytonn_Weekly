@@ -199,7 +199,7 @@ def make_router(d: Deps) -> APIRouter:
     @router.post("/api/settings/fund-list/decide")
     def decide_fund(body: FundDecision) -> dict:
         try:
-            return fund_snip.decide(body.page_name, body.decision, body.name, body.to, d.root)
+            return fund_snip.decide(body.page_name, body.decision, body.name, body.to, d.root, currency=body.currency)
         except weekly_inputs.InputError as exc:
             raise ProblemError(422, str(exc), "analyst_refused")
 

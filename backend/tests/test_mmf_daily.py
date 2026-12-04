@@ -184,3 +184,53 @@ def test_a_reader_that_fails_gives_a_422_in_words(tmp_path, root):
     client.put("/api/mmf-ranking/2026-12-03", content=PNG)
     r = client.post("/api/mmf-ranking/2026-12-03/read")
     assert r.status_code == 422 and "could not be read" in r.json()["detail"]
+
+
+@pytest.fixture
+def bare_root(tmp_path):
+    """A machine that has never been told the funds: no settings file, as a freshly deployed server has none."""
+    r = tmp_path / "inputs" / "weekly"
+    r.mkdir(parents=True)
+    return r
+
+
+def test_the_published_list_is_what_a_machine_with_no_settings_knows(bare_root):
+    s = fund_snip.read_settings(bare_root)
+    assert (len(s["include"]), len(s["include_usd"])) == (34, 14)
+    assert "Ziidi Money Market Fund" in s["include"] and "CIC Dollar Fund" in s["include_usd"]
+    ready(bare_root)
+    state = mmf_daily.state(DAY, bare_root)
+    assert (state["kes"], state["usd"], state["new"]) == (3, 2, 0)
+    assert [x["name"] for x in state["left_out"]] == ["Some Fixed Income Fund"]
+
+
+def test_a_fund_that_is_not_on_the_list_stops_the_pdf_until_it_is_decided(bare_root):
+    extra = rows() + [{"id": 6, "name": "Brand New Money Market Fund", "currency": "KES", "rate": "9.10", "once": False, "unresolved": []}]
+    ready(bare_root, extra)
+    assert mmf_daily.state(DAY, bare_root)["new"] == 1
+    with pytest.raises(InputError) as e:
+        mmf_daily.generate(DAY, bare_root)
+    assert "not on the list" in str(e.value)
+    after = fund_snip.decide("Brand New Money Market Fund", "include", root=bare_root)
+    assert "Brand New Money Market Fund" in after["include"]        # no currency means the shilling list, as before
+    kes, _ = mmf_daily.funds_to_rank(DAY, bare_root)
+    assert "Brand New Money Market Fund" in {k["fund"] for k in kes}
+
+
+def test_a_usd_fund_is_decided_on_the_usd_list_and_then_ranks(bare_root):
+    extra = rows() + [{"id": 6, "name": "Brand New Dollar Fund USD", "currency": "USD", "rate": "4.00", "once": False, "unresolved": []}]
+    ready(bare_root, extra)
+    state = mmf_daily.state(DAY, bare_root)
+    assert (state["new"], state["usd"]) == (1, 3)                   # the undecided USD fund is counted, as a shilling one is
+    put = fund_snip.decide("Brand New Dollar Fund USD", "include", root=bare_root, currency="USD")
+    assert "Brand New Dollar Fund USD" in put["include_usd"] and "Brand New Dollar Fund USD" not in put["include"]
+    _, usd = mmf_daily.funds_to_rank(DAY, bare_root)
+    assert "Brand New Dollar Fund USD" in {u["fund"] for u in usd}
+    left = fund_snip.decide("Some Other Dollar Fund USD", "exclude", root=bare_root, currency="USD")
+    assert left["exclude_usd"] == ["Some Other Dollar Fund USD"] and left["exclude"] == []
+
+
+def test_a_decision_needs_a_currency_the_tool_has_a_list_for(bare_root):
+    with pytest.raises(InputError) as e:
+        fund_snip.decide("Brand New Money Market Fund", "include", root=bare_root, currency="EUR")
+    assert "currency" in str(e.value)

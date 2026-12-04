@@ -26,6 +26,29 @@ MAX_LIST = 400
 AUTO_LEFT_OUT = ("fixedincome", "special", "equity", "balanced", "bond")   # the team's rule: these funds are not in the table
 SOURCE_NAME = "Daily Nation, Unit Trusts"
 
+# The funds the ranking covers, as Cytonn's own published tables print them: the 34 shilling funds of the Money Market
+# Fund Yield table and the 14 of the USD table, both as published on 03/12/2026 (the team's sheet, 2026-12-04).  They are
+# the default because the stored list lives under the data folder, which is not deployed: without them a fresh server
+# knows no fund, so every row would come up undecided and every USD row would rank unfiltered.  A list stored by an
+# analyst wins; clearing a list restores the published one.
+DEFAULT_INCLUDE = (
+    "Cytonn Money Market Fund", "Orient Kasha Money Market Fund", "Faulu Money Market Fund", "Lofty-Corban Money Market Fund",
+    "GenAfrica Money Market Fund", "Arvocap Money Market Fund", "Madison Money Market Fund", "Ndovu Money Market Fund",
+    "Nabo Africa Money Market Fund", "Etica Money Market Fund", "Old Mutual Money Market Fund", "Rejesha Money Market Fund",
+    "Kuza Money Market fund", "Gulfcap Money Market Fund", "Enwealth Money Market Fund", "Jubilee Money Market Fund",
+    "SanlamAllianz Money Market Fund", "Apollo Money Market Fund", "Globetec Money Market Fund", "KCB Money Market Fund",
+    "British-American Money Market Fund", "Dry Associates Money Market Fund", "CPF Money Market Fund", "Genghis Money Market Fund",
+    "CIC Money Market Fund", "Mayfair Money Market Fund", "Mali Money Market Fund", "Absa Shilling Money Market Fund",
+    "AA Kenya Shillings Fund", "Co-op Money Market Fund", "ICEA Lion Money Market Fund", "Ziidi Money Market Fund",
+    "Stanbic Money Market Fund", "Equity Money Market Fund",
+)
+DEFAULT_INCLUDE_USD = (
+    "Rejesha Money Market Fund", "Etica Money Market Fund USD", "Cytonn Money Market Fund USD", "Nabo Africa Money Market Fund USD",
+    "Jubilee Money Market Fund USD", "Old Mutual Dollar Money Market Fund", "Lofty Corban Money Market Fund USD",
+    "Kuza Money Market Fund USD", "SanlamAllianz US Dollar Fund", "Dry Associates Money Market Fund USD",
+    "KCB Money Market Fund USD", "Absa Money Market Fund USD", "British-American Money Market Fund USD", "CIC Dollar Fund",
+)
+
 Word = tuple[float, float, float, float, str]
 Reader = Callable[[bytes], list[dict[str, Any]]]
 
@@ -61,9 +84,14 @@ def read_settings(root: Optional[Path] = None) -> dict[str, Any]:
                               "include_usd": [], "exclude_usd": [], "aliases_usd": {}}
     try:
         data = json.loads(_settings_file(root).read_text(encoding="utf-8"))
-        return {**empty, **{k: data[k] for k in empty if isinstance(data.get(k), type(empty[k]))}}
+        out = {**empty, **{k: data[k] for k in empty if isinstance(data.get(k), type(empty[k]))}}
     except (OSError, ValueError, AttributeError):
-        return empty
+        out = dict(empty)
+    # No stored list means a machine that has never been told the funds, not a deliberate empty list.
+    for field, default in (("include", DEFAULT_INCLUDE), ("include_usd", DEFAULT_INCLUDE_USD)):
+        if not out[field]:
+            out[field] = list(default)
+    return out
 
 
 def check_settings(data: dict[str, Any]) -> dict[str, Any]:
@@ -112,24 +140,32 @@ def write_settings(data: dict[str, Any], root: Optional[Path] = None) -> dict[st
 
 
 @atomic.locked
-def decide(page_name: str, decision: str, name: Optional[str] = None, to: Optional[str] = None, root: Optional[Path] = None) -> dict[str, Any]:
-    """The analyst's answer for one page fund: put it on the list (as ``name``), leave it out, or say it is a listed fund under another name (``to``)."""
+def decide(page_name: str, decision: str, name: Optional[str] = None, to: Optional[str] = None, root: Optional[Path] = None,
+           *, currency: str = "KES") -> dict[str, Any]:
+    """The analyst's answer for one page fund: put it on the list (as ``name``), leave it out, or say it is a listed fund under another name (``to``).
+
+    ``currency`` picks the list the answer is written to, because the shilling and USD tables are ranked from lists of their own.
+    """
+    if str(currency).upper() not in ("KES", "USD"):
+        raise InputError(f"no such currency {currency!r}")
+    usd = str(currency).upper() == "USD"
+    inc, exc, als = ("include_usd", "exclude_usd", "aliases_usd") if usd else ("include", "exclude", "aliases")
     cur = read_settings(root)
     page, k = _name(page_name, "The fund"), match_key(page_name)
-    cur["exclude"] = [n for n in cur["exclude"] if match_key(n) != k]
-    cur["aliases"] = {p: v for p, v in cur["aliases"].items() if match_key(p) != k}
+    cur[exc] = [n for n in cur[exc] if match_key(n) != k]
+    cur[als] = {p: v for p, v in cur[als].items() if match_key(p) != k}
     if decision == "exclude":
-        cur["exclude"].append(page)
+        cur[exc].append(page)
     elif decision == "alias":
-        if to not in cur["include"]:
+        if to not in cur[inc]:
             raise InputError(f"{to!r} is not on the list of funds")
-        cur["aliases"][page] = to
+        cur[als][page] = to
     elif decision == "include":
         listed = _name(name or page, "The fund")
-        if match_key(listed) not in {match_key(n) for n in cur["include"]}:
-            cur["include"].append(listed)
+        if match_key(listed) not in {match_key(n) for n in cur[inc]}:
+            cur[inc].append(listed)
         if match_key(listed) != k:
-            cur["aliases"][page] = next(n for n in cur["include"] if match_key(n) == match_key(listed))
+            cur[als][page] = next(n for n in cur[inc] if match_key(n) == match_key(listed))
     else:
         raise InputError(f"no such decision {decision!r}")
     clean = check_settings(cur)
