@@ -128,10 +128,12 @@ class FundSnipEdits(BaseModel):
 
 
 class MmfEdits(BaseModel):
-    """The analyst's corrections to the daily ranking's reading: ``fixes`` by row id, and the funds typed beside the snip (fund, rate, currency)."""
+    """The analyst's corrections to the daily ranking's reading: ``fixes`` by row id, the funds typed beside the snip
+    (fund, rate, currency), and the listed funds this day's paper does not carry (fund, currency), kept for the day alone."""
 
     fixes: dict[str, Any] = Field(default_factory=dict)
     typed: list[dict[str, Any]] = Field(default_factory=list)
+    absent: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class FundSnipConfirm(BaseModel):

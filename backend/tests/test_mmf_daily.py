@@ -234,3 +234,51 @@ def test_a_decision_needs_a_currency_the_tool_has_a_list_for(bare_root):
     with pytest.raises(InputError) as e:
         fund_snip.decide("Brand New Money Market Fund", "include", root=bare_root, currency="EUR")
     assert "currency" in str(e.value)
+
+
+def missing(root):
+    return {(m["currency"], m["fund"]) for m in mmf_daily.state(DAY, root)["not_on_page"]}
+
+
+def test_the_listed_funds_this_page_does_not_carry_are_named_for_both_tables(bare_root):
+    ready(bare_root)
+    gaps = missing(bare_root)
+    assert ("KES", "Ziidi Money Market Fund") in gaps and ("USD", "CIC Dollar Fund") in gaps
+    assert ("KES", "Cytonn Money Market Fund") not in gaps          # it is on the page
+    assert len(gaps) == (34 - 3) + (14 - 2)
+
+
+def test_typing_a_missing_fund_answers_for_it_and_it_then_ranks(bare_root):
+    ready(bare_root)
+    mmf_daily.set_edits(DAY, {}, [{"fund": "Ziidi Money Market Fund", "rate": "6.11", "currency": "KES"}], bare_root)
+    assert ("KES", "Ziidi Money Market Fund") not in missing(bare_root)
+    kes, _ = mmf_daily.funds_to_rank(DAY, bare_root)
+    assert {"fund": "Ziidi Money Market Fund", "rate": "6.11"} in kes
+
+
+def test_a_fund_the_paper_did_not_print_is_answered_for_that_day_alone(bare_root):
+    ready(bare_root)
+    mmf_daily.set_edits(DAY, {}, [], bare_root, [{"fund": "Ziidi Money Market Fund", "currency": "KES"}])
+    s = mmf_daily.state(DAY, bare_root)
+    assert ("KES", "Ziidi Money Market Fund") not in missing(bare_root)
+    assert s["absent"] == [{"fund": "Ziidi Money Market Fund", "currency": "KES"}]
+    assert "Ziidi Money Market Fund" in fund_snip.read_settings(bare_root)["include"]   # it stays on the list
+    mmf_daily.set_edits(DAY, {}, [], bare_root, [])                                     # asked for again
+    assert ("KES", "Ziidi Money Market Fund") in missing(bare_root)
+
+
+def test_a_missing_fund_only_warns_and_the_pdf_is_still_made(bare_root):
+    ready(bare_root)
+    assert missing(bare_root)
+    summary = mmf_daily.generate(DAY, bare_root)                                        # no InputError
+    assert (summary["shilling"], summary["usd"]) == (3, 2)
+
+
+@pytest.mark.parametrize("absent,why", [
+    ([{"fund": "", "currency": "KES"}], "needs a name"),
+    ([{"fund": "Ziidi Money Market Fund", "currency": "EUR"}], "USD or KES"),
+])
+def test_bad_absent_answers_are_refused_in_words(bare_root, absent, why):
+    ready(bare_root)
+    with pytest.raises(InputError, match=why):
+        mmf_daily.set_edits(DAY, {}, [], bare_root, absent)

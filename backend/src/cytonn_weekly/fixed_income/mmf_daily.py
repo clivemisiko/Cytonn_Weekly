@@ -164,12 +164,15 @@ def read(day: date, root: Optional[Path] = None, reader: Callable[[bytes], list[
 
 def _edits(day: date, entry: dict[str, Any], root: Optional[Path]) -> dict[str, Any]:
     data = _json(_dir(day, root) / f"{entry['sha256']}.edits.json")
-    return data if isinstance(data, dict) else {"fixes": {}, "typed": []}
+    data = data if isinstance(data, dict) else {}
+    return {"fixes": data.get("fixes") or {}, "typed": data.get("typed") or [], "absent": data.get("absent") or []}
 
 
 @atomic.locked
-def set_edits(day: date, fixes: dict[str, Any], typed: list[dict[str, Any]], root: Optional[Path] = None) -> None:
-    """Keep the analyst's corrections to cells (by row id: name, currency, rate, or ignore the row) and the funds typed beside the snip."""
+def set_edits(day: date, fixes: dict[str, Any], typed: list[dict[str, Any]], root: Optional[Path] = None,
+              absent: Optional[list[dict[str, Any]]] = None) -> None:
+    """Keep the analyst's corrections to cells (by row id: name, currency, rate, or ignore the row), the funds typed beside the
+    snip, and the listed funds this day's paper does not carry (``absent``), which is kept for the day alone."""
     entry = _entry(day, root)
     if entry is None or not (_dir(day, root) / f"{entry['sha256']}.read.json").is_file():
         raise InputError("Read the snip before correcting it.")
@@ -206,9 +209,22 @@ def set_edits(day: date, fixes: dict[str, Any], typed: list[dict[str, Any]], roo
         else:
             seen.add(key)
             clean_typed.append({"fund": fund, "rate": rate, "currency": cur})
+    clean_absent, seen_absent = [], set()
+    for a in absent or []:
+        a = a if isinstance(a, dict) else {}
+        fund, cur = " ".join(str(a.get("fund", "")).split()), a.get("currency")
+        key = (match_key(fund), cur)
+        if not fund or len(fund) > fund_snip.MAX_NAME:
+            errors.append(f"a fund the paper does not carry needs a name of 1 to {fund_snip.MAX_NAME} characters")
+        elif cur not in ("USD", "KES"):
+            errors.append(f"{fund}: the currency is USD or KES")
+        elif key not in seen_absent:
+            seen_absent.add(key)
+            clean_absent.append({"fund": fund, "currency": cur})
     if errors:
         raise InputError("\n".join(errors[:12]))
-    atomic.write_atomic(_dir(day, root) / f"{entry['sha256']}.edits.json", json.dumps({"fixes": clean_fixes, "typed": clean_typed}))
+    atomic.write_atomic(_dir(day, root) / f"{entry['sha256']}.edits.json",
+                        json.dumps({"fixes": clean_fixes, "typed": clean_typed, "absent": clean_absent}))
 
 
 # ---------------------------------------------------------------------------
@@ -221,6 +237,7 @@ def state(day: date, root: Optional[Path] = None) -> dict[str, Any]:
     folder = _dir(day, root)
     out: dict[str, Any] = {"day": day.isoformat(), "image": entry, "read": False, "rows": [], "left_out": [], "ignored": [], "typed": [],
                            "unresolved": 0, "new": 0, "duplicates": [], "kes": 0, "usd": 0, "fixes": {}, "settings": settings,
+                           "not_on_page": [], "absent": [],
                            "ranking": _json(folder / "ranking.json") if (folder / "ranking.pdf").is_file() else None}
     rows = _json(folder / f"{entry['sha256']}.read.json") if entry else None
     if not isinstance(rows, list):
@@ -256,6 +273,13 @@ def state(day: date, root: Optional[Path] = None) -> dict[str, Any]:
         out["new"] += group in ("new", "new_usd")
     page = {(r["currency"], match_key(r["list_name"] or r["name"])) for r in out["rows"] if r["name"] and r["currency"]}
     out["typed"] = [t for t in edits["typed"] if (t["currency"], match_key(t["fund"])) not in page]
+    # The funds the list names that this day's page does not carry: not read, not typed, and not already answered for
+    # with "not in today's paper". They only warn; the PDF is still made without them.
+    answered = {(t["currency"], match_key(t["fund"])) for t in edits["typed"]} | {(a["currency"], match_key(a["fund"])) for a in edits["absent"]}
+    out["absent"] = list(edits["absent"])
+    out["not_on_page"] = [{"fund": n, "currency": cur}
+                          for cur, names in (("KES", settings["include"]), ("USD", settings["include_usd"]))
+                          for n in names if (cur, match_key(n)) not in page and (cur, match_key(n)) not in answered]
     out["duplicates"] = sorted({r["list_name"] or r["name"] for r in out["rows"] if r["duplicate"]})
     out["kes"] = sum(1 for r in out["rows"] if r["group"] in ("keep", "new")) + sum(1 for t in out["typed"] if t["currency"] == "KES")
     out["usd"] = sum(1 for r in out["rows"] if r["group"] in ("usd", "new_usd")) + sum(1 for t in out["typed"] if t["currency"] == "USD")
