@@ -127,6 +127,13 @@ class FundSnipEdits(BaseModel):
     typed: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class MmfEdits(BaseModel):
+    """The analyst's corrections to the daily ranking's reading: ``fixes`` by row id, and the funds typed beside the snip (fund, rate, currency)."""
+
+    fixes: dict[str, Any] = Field(default_factory=dict)
+    typed: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class FundSnipConfirm(BaseModel):
     published: str = Field(max_length=40)
 

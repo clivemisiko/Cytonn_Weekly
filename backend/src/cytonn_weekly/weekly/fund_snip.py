@@ -198,9 +198,12 @@ def _rows_of(words: list[Word], width: float) -> list[dict[str, Any]]:
     return out
 
 
-def rows_from_readings(readings: list[list[Word]], width: float) -> list[dict[str, Any]]:
-    """The rows both readings found, a cell kept only when they agree; any other cell is unresolved (None or empty) and named."""
-    a, b = (_rows_of(w, width) for w in readings)
+def rows_from_readings(readings: list[list[Word]], width: float, rows_of: Optional[Callable[[list[Word], float], list[dict[str, Any]]]] = None) -> list[dict[str, Any]]:
+    """The rows both readings found, a cell kept only when they agree; any other cell is unresolved (None or empty) and named.
+
+    ``rows_of`` finds the rows of one reading (``_rows_of``, the Daily Nation page's layout, when None); the daily ranking passes its own for other papers.
+    """
+    a, b = ((rows_of or _rows_of)(w, width) for w in readings)
     gaps = [y2["y"] - y1["y"] for y1, y2 in zip(a, a[1:])]
     tol = 0.4 * statistics.median(gaps) if gaps else 6.0
     rows, i, j = [], 0, 0

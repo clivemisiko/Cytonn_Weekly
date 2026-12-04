@@ -1,0 +1,112 @@
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const text = (v: unknown) => (typeof v === "string" ? v : "");
+const num = (v: unknown) => (typeof v === "number" ? v : 0);
+const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
+
+export type Currency = "KES" | "USD";
+export interface MmfRow {
+  id: number;
+  name: string;
+  currency: Currency | "";
+  rate: string | null;
+  group: "keep" | "new" | "pending" | "usd";
+  listName: string | null;
+  duplicate: boolean;
+  unresolved: string[];
+}
+export interface MmfFix {
+  name?: string;
+  currency?: Currency;
+  rate?: string;
+  ignore?: boolean;
+}
+export interface MmfTyped {
+  fund: string;
+  rate: string;
+  currency: Currency;
+}
+export interface MmfRanking {
+  published: string;
+  source: string;
+  shilling: number;
+  usd: number;
+  cytonn: string | null;
+  generated_at: string;
+}
+export interface MmfImage {
+  sha256: string;
+  type: string;
+  size: number;
+  source: string;
+}
+export interface MmfDay {
+  day: string;
+  image: MmfImage | null;
+  read: boolean;
+  rows: MmfRow[];
+  leftOut: { id: number; name: string; why: string }[];
+  ignored: { id: number; name: string }[];
+  typed: MmfTyped[];
+  unresolved: number;
+  newCount: number;
+  duplicates: string[];
+  kes: number;
+  usd: number;
+  fixes: Record<string, MmfFix>;
+  ranking: MmfRanking | null;
+}
+export interface MmfHistoryEntry {
+  day: string;
+  source: string;
+  shilling: number;
+  usd: number;
+  cytonn: string | null;
+}
+
+/** Parse the API's answer for a single day, checked whole. */
+export function parseMmfDay(data: unknown): MmfDay | null {
+  if (!isObject(data) || typeof data.read !== "boolean") return null;
+  const img = isObject(data.image) && typeof data.image.sha256 === "string"
+    ? { sha256: data.image.sha256, type: text(data.image.type), size: num(data.image.size), source: text(data.image.source) }
+    : null;
+  const rows: MmfRow[] = list(data.rows).map((r) => ({
+    id: num(r.id),
+    name: text(r.name),
+    currency: r.currency === "KES" || r.currency === "USD" ? r.currency : "",
+    rate: typeof r.rate === "string" ? r.rate : null,
+    group: (["keep", "new", "pending", "usd"].includes(text(r.group)) ? text(r.group) : "pending") as MmfRow["group"],
+    listName: typeof r.list_name === "string" ? r.list_name : null,
+    duplicate: !!r.duplicate,
+    unresolved: Array.isArray(r.unresolved) ? r.unresolved.filter((s: unknown): s is string => typeof s === "string") : [],
+  }));
+  const ranking = isObject(data.ranking)
+    ? { published: text(data.ranking.published), source: text(data.ranking.source), shilling: num(data.ranking.shilling), usd: num(data.ranking.usd), cytonn: typeof data.ranking.cytonn === "string" ? data.ranking.cytonn : null, generated_at: text(data.ranking.generated_at) }
+    : null;
+  return {
+    day: text(data.day),
+    image: img,
+    read: data.read as boolean,
+    rows,
+    leftOut: list(data.left_out).map((r) => ({ id: num(r.id), name: text(r.name), why: text(r.why) })),
+    ignored: list(data.ignored).map((r) => ({ id: num(r.id), name: text(r.name) })),
+    typed: list(data.typed).map((t) => ({ fund: text(t.fund), rate: text(t.rate), currency: t.currency === "USD" ? "USD" : "KES" })),
+    unresolved: num(data.unresolved),
+    newCount: num(data.new),
+    duplicates: Array.isArray(data.duplicates) ? data.duplicates.filter((s: unknown): s is string => typeof s === "string") : [],
+    kes: num(data.kes),
+    usd: num(data.usd),
+    fixes: isObject(data.fixes) ? Object.fromEntries(Object.entries(data.fixes).map(([k, v]) => [k, isObject(v) ? v as MmfFix : {}])) : {},
+    ranking,
+  };
+}
+
+export function parseMmfHistory(data: unknown): MmfHistoryEntry[] {
+  if (!isObject(data) || !Array.isArray(data.days)) return [];
+  return list(data.days).map((d) => ({
+    day: text(d.day),
+    source: text(d.source),
+    shilling: num(d.shilling),
+    usd: num(d.usd),
+    cytonn: typeof d.cytonn === "string" ? d.cytonn : null,
+  }));
+}
