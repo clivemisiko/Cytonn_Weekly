@@ -2,6 +2,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
+const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
 
 export type Currency = "KES" | "USD";
 export interface MmfRow {
@@ -39,6 +40,11 @@ export interface MmfImage {
   size: number;
   source: string;
 }
+/** A fund the list names that the day's page does not carry, or that the analyst says the paper did not print. */
+export interface MmfMissing {
+  fund: string;
+  currency: Currency;
+}
 export interface MmfDay {
   day: string;
   image: MmfImage | null;
@@ -53,6 +59,9 @@ export interface MmfDay {
   kes: number;
   usd: number;
   fixes: Record<string, MmfFix>;
+  notOnPage: MmfMissing[];
+  absent: MmfMissing[];
+  listed: { KES: number; USD: number };
   ranking: MmfRanking | null;
 }
 export interface MmfHistoryEntry {
@@ -90,6 +99,9 @@ export function parseMmfDay(data: unknown): MmfDay | null {
     leftOut: list(data.left_out).map((r) => ({ id: num(r.id), name: text(r.name), why: text(r.why) })),
     ignored: list(data.ignored).map((r) => ({ id: num(r.id), name: text(r.name) })),
     typed: list(data.typed).map((t) => ({ fund: text(t.fund), rate: text(t.rate), currency: t.currency === "USD" ? "USD" : "KES" })),
+    listed: isObject(data.settings) ? { KES: count(data.settings.include), USD: count(data.settings.include_usd) } : { KES: 0, USD: 0 },
+    notOnPage: list(data.not_on_page).map((m) => ({ fund: text(m.fund), currency: m.currency === "USD" ? "USD" : "KES" }) as MmfMissing),
+    absent: list(data.absent).map((m) => ({ fund: text(m.fund), currency: m.currency === "USD" ? "USD" : "KES" }) as MmfMissing),
     unresolved: num(data.unresolved),
     newCount: num(data.new),
     duplicates: Array.isArray(data.duplicates) ? data.duplicates.filter((s: unknown): s is string => typeof s === "string") : [],
