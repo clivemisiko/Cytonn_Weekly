@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { PhArrowClockwise, PhDownloadSimple, PhEye, PhFile, PhPlus, PhTrash, PhUpload, PhWarning, PhX } from "@phosphor-icons/vue";
 import { computed, onMounted, ref, watch } from "vue";
+import FieldHint from "@/components/help/FieldHint.vue";
 import { deleteMmfDay, generateMmfPdf, getMmfDay, getMmfHistory, mmfImageUrl, mmfPdfUrl, putMmfEdits, readMmfSnip, uploadMmfSnip } from "@/lib/api";
 import type { MmfDay, MmfFix, MmfHistoryEntry, MmfTyped } from "@/lib/mmfranking";
 import { parseMmfDay, parseMmfHistory } from "@/lib/mmfranking";
@@ -165,19 +166,23 @@ watch(selectedDay, loadDay);
 
     <!-- Day picker and source -->
     <div class="flex flex-wrap items-end gap-3">
-      <label class="space-y-1">
+      <label class="space-y-1" data-tour="mmf-day">
         <span class="text-xs font-medium text-muted-foreground">Date</span>
         <input v-model="selectedDay" type="date" :max="today" class="block rounded-md border bg-background px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring" />
       </label>
-      <label class="space-y-1">
-        <span class="text-xs font-medium text-muted-foreground">Newspaper</span>
-        <input v-model="source" type="text" maxlength="60" placeholder="e.g. The Star" class="block w-48 rounded-md border bg-background px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring" />
-      </label>
-      <label class="inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-within:ring-2 focus-within:ring-ring">
+      <div class="space-y-1" data-tour="mmf-source">
+        <span class="flex items-center gap-1.5">
+          <label for="mmf-source" class="text-xs font-medium text-muted-foreground">Newspaper</label>
+          <FieldHint name="mmf-source" />
+        </span>
+        <input id="mmf-source" v-model="source" type="text" maxlength="60" placeholder="e.g. The Star" class="block w-48 rounded-md border bg-background px-3 py-1.5 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+      </div>
+      <label data-tour="mmf-upload" class="inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 focus-within:ring-2 focus-within:ring-ring">
         <PhUpload weight="bold" class="size-4" aria-hidden="true" />
         Upload snip
         <input type="file" accept="image/png,image/jpeg" class="sr-only" @change="upload" />
       </label>
+      <span class="mb-2.5"><FieldHint name="mmf-upload" /></span>
     </div>
 
     <!-- Busy / error -->
@@ -193,7 +198,7 @@ watch(selectedDay, loadDay);
     <!-- The day's state -->
     <template v-if="day">
       <!-- Image preview -->
-      <section v-if="hasImage" class="space-y-3 rounded-lg border bg-card p-4 shadow-sm">
+      <section v-if="hasImage" data-tour="mmf-snip" class="space-y-3 rounded-lg border bg-card p-4 shadow-sm">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-foreground">Uploaded snip</h2>
           <div class="flex gap-2">
@@ -210,7 +215,7 @@ watch(selectedDay, loadDay);
       </section>
 
       <!-- Read results: the rows table -->
-      <section v-if="hasRead" class="space-y-3 rounded-lg border bg-card p-4 shadow-sm">
+      <section v-if="hasRead" data-tour="mmf-rows" class="space-y-3 rounded-lg border bg-card p-4 shadow-sm">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-foreground">Fund rows ({{ day.kes }} KES, {{ day.usd }} USD)</h2>
           <div class="flex gap-2">
@@ -304,7 +309,7 @@ watch(selectedDay, loadDay);
       </section>
 
       <!-- Ranking / PDF -->
-      <section v-if="hasRanking" class="space-y-3 rounded-lg border bg-card p-4 shadow-sm">
+      <section v-if="hasRanking" data-tour="mmf-pdf" class="space-y-3 rounded-lg border bg-card p-4 shadow-sm">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-foreground">Ranking PDF</h2>
           <div class="flex gap-2">
@@ -341,7 +346,7 @@ watch(selectedDay, loadDay);
     <p v-else-if="!busy" class="text-sm text-muted-foreground">No snip uploaded for {{ fmtDay(selectedDay) }}. Upload a newspaper's fund table to start.</p>
 
     <!-- History -->
-    <section v-if="history.length" class="space-y-3">
+    <section v-if="history.length" data-tour="mmf-history" class="space-y-3">
       <h2 class="text-sm font-semibold text-foreground">History</h2>
       <div class="overflow-x-auto rounded-lg border bg-card shadow-sm">
         <table class="w-full text-sm">

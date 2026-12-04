@@ -8,6 +8,7 @@ import LiveCards from "@/components/chat/LiveCards.vue";
 import PreparePage from "@/components/chat/PreparePage.vue";
 import ReadinessCard from "@/components/chat/ReadinessCard.vue";
 import ReviewSummaryCard from "@/components/chat/ReviewSummaryCard.vue";
+import FieldHint from "@/components/help/FieldHint.vue";
 import PageGrid from "@/components/nav/PageGrid.vue";
 import ActivityPanel from "@/components/review/ActivityPanel.vue";
 import DraftingBanner from "@/components/review/DraftingBanner.vue";
@@ -285,13 +286,13 @@ useBack((): BackTarget => (slug.value ? { kind: "go", to: "the section list", go
           <div class="space-y-1.5">
           <div class="flex flex-wrap items-end gap-3">
             <div class="space-y-1.5">
-              <label for="chat-type" class="block text-xs font-bold text-foreground">Report type</label>
+              <span class="flex items-center gap-1.5"><label for="chat-type" class="block text-xs font-bold text-foreground">Report type</label><FieldHint name="chat-type" /></span>
               <select id="chat-type" :class="[FIELD, PICK]" :value="pick.type.value" :disabled="!overview" @change="chooseType">
                 <option v-for="t in overview?.report_types ?? []" :key="t.slug" :value="t.slug">{{ t.title }}</option>
               </select>
             </div>
             <div v-if="weekly" class="space-y-1.5">
-              <label for="chat-week" class="block text-xs font-bold text-foreground">Week</label>
+              <span class="flex items-center gap-1.5"><label for="chat-week" class="block text-xs font-bold text-foreground">Week</label><FieldHint name="chat-week" /></span>
               <select id="chat-week" :class="[FIELD, PICK]" :value="period" @change="chooseWeek">
                 <option v-for="o in weekOptions" :key="o.period" :value="o.period">{{ o.label }}</option>
               </select>
@@ -465,7 +466,7 @@ useBack((): BackTarget => (slug.value ? { kind: "go", to: "the section list", go
 
       <template #aside>
         <FullView v-if="full" :key="`${full.reviewId}-${full.index}`" :review-id="full.reviewId" :index="full.index" @close="full = null" />
-        <dl v-if="current" class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[max-content_1fr] min-[1100px]:grid-cols-1">
+        <dl v-if="current" data-tour="conversation-facts" class="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[max-content_1fr] min-[1100px]:grid-cols-1">
           <dt class="eyebrow">Section</dt>
           <dd>{{ current.title }}</dd>
           <dt class="eyebrow">Week</dt>
