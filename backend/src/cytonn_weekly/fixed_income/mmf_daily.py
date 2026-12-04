@@ -237,7 +237,7 @@ def state(day: date, root: Optional[Path] = None) -> dict[str, Any]:
         row["unresolved"] = [k for k in ("name", "currency", "rate") if not row.get(k)]
         listed = None
         if row["name"] and row["currency"] == "USD":
-            group = "usd"
+            group, listed = fund_snip.classify(row["name"], "USD", settings)
         elif row["name"] and row["currency"]:
             group, listed = fund_snip.classify(row["name"], "KES", settings)
         else:
@@ -253,7 +253,7 @@ def state(day: date, root: Optional[Path] = None) -> dict[str, Any]:
             seen[key] = row
         out["rows"].append(row)
         out["unresolved"] += bool(row["unresolved"])
-        out["new"] += group == "new"
+        out["new"] += group in ("new", "new_usd")
     page = {(r["currency"], match_key(r["list_name"] or r["name"])) for r in out["rows"] if r["name"] and r["currency"]}
     out["typed"] = [t for t in edits["typed"] if (t["currency"], match_key(t["fund"])) not in page]
     out["duplicates"] = sorted({r["list_name"] or r["name"] for r in out["rows"] if r["duplicate"]})
@@ -280,7 +280,7 @@ def funds_to_rank(day: date, root: Optional[Path] = None) -> tuple[list[dict[str
         raise InputError("\n".join(errors))
     kes = [{"fund": _shown(r["list_name"] or r["name"]), "rate": r["rate"]} for r in s["rows"] if r["group"] in ("keep", "new")]
     kes += [{"fund": _shown(t["fund"]), "rate": t["rate"]} for t in s["typed"] if t["currency"] == "KES"]
-    usd = [{"fund": _shown(r["name"]), "rate": r["rate"]} for r in s["rows"] if r["group"] == "usd"]
+    usd = [{"fund": _shown(r["list_name"] or r["name"]), "rate": r["rate"]} for r in s["rows"] if r["group"] in ("usd", "new_usd")]
     usd += [{"fund": _shown(t["fund"]), "rate": t["rate"]} for t in s["typed"] if t["currency"] == "USD"]
     return kes, usd
 
