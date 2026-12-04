@@ -1,0 +1,186 @@
+"""The daily MMF ranking: store, read, correct, generate, history (fixed_income/mmf_daily.py) and its routes (api/routers/mmf_daily.py)."""
+
+import io
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import create_app
+from cytonn_weekly.fixed_income import mmf_daily
+from cytonn_weekly.weekly import fund_snip
+from cytonn_weekly.weekly.inputs import InputError
+
+DAY = date(2026, 12, 3)
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+LIST = ["Cytonn Money Market Fund", "Orient Kasha Money Market Fund", "Faulu Money Market Fund"]
+
+
+def rows():
+    return [
+        {"id": 0, "name": "Orient Kasha Money Market Fund", "currency": "KES", "rate": "11.08", "once": False, "unresolved": []},
+        {"id": 1, "name": "Cytonn Money Market Fund", "currency": "KES", "rate": "11.09", "once": False, "unresolved": []},
+        {"id": 2, "name": "Faulu Money Market Fund", "currency": "KES", "rate": "10.97", "once": False, "unresolved": []},
+        {"id": 3, "name": "Rejesha Money Market Fund USD", "currency": "USD", "rate": "7.43", "once": False, "unresolved": []},
+        {"id": 4, "name": "Cytonn Money Market Fund USD", "currency": "USD", "rate": "5.82", "once": False, "unresolved": []},
+        {"id": 5, "name": "Some Fixed Income Fund", "currency": "KES", "rate": "13.00", "once": False, "unresolved": []},
+    ]
+
+
+@pytest.fixture
+def root(tmp_path):
+    r = tmp_path / "inputs" / "weekly"
+    r.mkdir(parents=True)
+    fund_snip.write_settings({"include": LIST}, r)
+    return r
+
+
+def ready(root, read_rows=None):
+    mmf_daily.store(DAY, PNG, "Any Paper", root)
+    mmf_daily.read(DAY, root, lambda data: read_rows if read_rows is not None else rows())
+
+
+def test_parse_day_refuses_text_and_the_future():
+    assert mmf_daily.parse_day("2026-12-03") == DAY
+    for bad in ("", "3 Dec", "2026-13-40", "2999-01-01"):
+        with pytest.raises(InputError):
+            mmf_daily.parse_day(bad)
+
+
+def test_store_refuses_empty_non_image_big_and_long_source(root):
+    for data, why in ((b"", "empty"), (b"%PDF-1.4", "PNG or JPEG"), (PNG + b"0" * mmf_daily.MAX_BYTES, "limit")):
+        with pytest.raises(InputError, match=why):
+            mmf_daily.store(DAY, data, "", root)
+    with pytest.raises(InputError, match="characters"):
+        mmf_daily.store(DAY, PNG, "x" * 61, root)
+
+
+def test_a_new_snip_replaces_the_old_one_and_its_ranking(root):
+    ready(root)
+    mmf_daily.generate(DAY, root)
+    assert mmf_daily.pdf(DAY, root)
+    mmf_daily.store(DAY, PNG + b"1", "Other Paper", root)
+    assert mmf_daily.pdf(DAY, root) is None and mmf_daily.state(DAY, root)["read"] is False
+    assert mmf_daily.history(root) == []
+
+
+def test_state_groups_rows_and_leaves_out_funds_by_name(root):
+    ready(root)
+    s = mmf_daily.state(DAY, root)
+    assert (s["kes"], s["usd"], s["new"], s["unresolved"]) == (3, 2, 0, 0)
+    assert [x["name"] for x in s["left_out"]] == ["Some Fixed Income Fund"]
+
+
+def test_generate_ranks_and_prints_cytonn_with_its_dial_note(root):
+    ready(root)
+    summary = mmf_daily.generate(DAY, root)
+    assert (summary["shilling"], summary["usd"], summary["cytonn"], summary["source"]) == (3, 2, "11.09%", "Any Paper")
+    pdfplumber = pytest.importorskip("pdfplumber")
+    with pdfplumber.open(io.BytesIO(mmf_daily.pdf(DAY, root))) as pdf:
+        text = pdf.pages[0].extract_text()
+    assert "Cytonn Money Market Fund ( Dial *809# or download Cytonn App) 11.09%" in text
+    assert "Cytonn Money Market Fund USD ( Dial *809# or download Cytonn App) 5.82%" in text
+    assert "Some Fixed Income" not in text and "published on 03/12/2026" in text
+
+
+def test_an_unread_cell_a_new_fund_and_a_duplicate_each_stop_the_pdf(root):
+    bad = rows()
+    bad[2]["rate"] = None
+    bad[2]["unresolved"] = ["rate"]
+    bad.append({"id": 6, "name": "Brand New Money Market Fund", "currency": "KES", "rate": "9.1", "once": False, "unresolved": []})
+    bad.append({"id": 7, "name": "Orient Kasha Money Market Fund", "currency": "KES", "rate": "9.9", "once": False, "unresolved": []})
+    ready(root, bad)
+    with pytest.raises(InputError) as e:
+        mmf_daily.generate(DAY, root)
+    msg = str(e.value)
+    assert "could not be read twice" in msg and "must be decided" in msg and "Orient Kasha Money Market Fund appear more than once" in msg
+
+
+def test_corrections_fix_ignore_and_type_funds(root):
+    bad = rows()
+    bad[2]["rate"], bad[2]["unresolved"] = None, ["rate"]
+    ready(root, bad)
+    mmf_daily.set_edits(DAY, {"2": {"rate": "10.97"}, "3": {"ignore": True}}, [{"fund": "Etica Money Market Fund USD", "rate": "6.37", "currency": "USD"}], root)
+    s = mmf_daily.state(DAY, root)
+    assert (s["unresolved"], s["usd"], [i["name"] for i in s["ignored"]]) == (0, 2, ["Rejesha Money Market Fund USD"])
+    kes, usd = mmf_daily.funds_to_rank(DAY, root)
+    assert {u["fund"] for u in usd} == {"Cytonn Money Market Fund USD ( Dial *809# or download Cytonn App)", "Etica Money Market Fund USD"}
+
+
+@pytest.mark.parametrize("fixes,typed,why", [
+    ({"x": {}}, [], "not a row"),
+    ({"0": {"rate": "150"}}, [], "not usable"),
+    ({"0": {"currency": "EUR"}}, [], "not usable"),
+    ({}, [{"fund": "", "rate": "5", "currency": "KES"}], "needs a name"),
+    ({}, [{"fund": "A", "rate": "5", "currency": "XX"}], "currency"),
+    ({}, [{"fund": "A", "rate": "-1", "currency": "KES"}], "rate must be"),
+    ({}, [{"fund": "A", "rate": "5", "currency": "KES"}, {"fund": "a", "rate": "6", "currency": "KES"}], "typed twice"),
+])
+def test_bad_corrections_are_refused_in_words(root, fixes, typed, why):
+    ready(root)
+    with pytest.raises(InputError, match=why):
+        mmf_daily.set_edits(DAY, fixes, typed, root)
+
+
+def test_a_typed_fund_already_on_the_snip_is_dropped(root):
+    ready(root)
+    mmf_daily.set_edits(DAY, {}, [{"fund": "Faulu Money Market Fund", "rate": "1", "currency": "KES"}], root)
+    assert mmf_daily.state(DAY, root)["typed"] == []
+
+
+def test_history_lists_generated_days_newest_first(root):
+    ready(root)
+    mmf_daily.generate(DAY, root)
+    other = date(2026, 12, 2)
+    mmf_daily.store(other, PNG + b"2", "", root)
+    mmf_daily.read(other, root, lambda data: rows())
+    mmf_daily.generate(other, root)
+    assert [h["day"] for h in mmf_daily.history(root)] == ["2026-12-03", "2026-12-02"]
+    assert mmf_daily.remove(other, root) and [h["day"] for h in mmf_daily.history(root)] == ["2026-12-03"]
+
+
+# --- the routes ---------------------------------------------------------------
+
+@pytest.fixture
+def client(tmp_path, root):
+    app = create_app(db_path=tmp_path / "app.db", load_dotenv=False, inputs_root=root, read_mmf_page=lambda data: rows())
+    return TestClient(app)
+
+
+def test_the_whole_flow_over_http(client):
+    day = "2026-12-03"
+    assert client.get("/api/mmf-ranking").json() == {"days": []}
+    up = client.put(f"/api/mmf-ranking/{day}?source=The Star", content=PNG)
+    assert up.status_code == 200 and up.json()["image"]["source"] == "The Star" and up.json()["read"] is False
+    assert client.get(f"/api/mmf-ranking/{day}/image").content == PNG
+    assert client.post(f"/api/mmf-ranking/{day}/generate").status_code == 422   # not read yet
+    read = client.post(f"/api/mmf-ranking/{day}/read")
+    assert read.status_code == 200 and read.json()["kes"] == 3
+    edits = client.put(f"/api/mmf-ranking/{day}/edits", json={"fixes": {"5": {"ignore": True}}, "typed": []})
+    assert edits.status_code == 200
+    made = client.post(f"/api/mmf-ranking/{day}/generate")
+    assert made.status_code == 200 and made.json()["ranking"]["cytonn"] == "11.09%"
+    pdf = client.get(f"/api/mmf-ranking/{day}/pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF") and "inline" in pdf.headers["content-disposition"]
+    assert "attachment" in client.get(f"/api/mmf-ranking/{day}/pdf?download=true").headers["content-disposition"]
+    assert [d["day"] for d in client.get("/api/mmf-ranking").json()["days"]] == [day]
+    assert client.delete(f"/api/mmf-ranking/{day}").status_code == 200
+    assert client.get(f"/api/mmf-ranking/{day}/pdf").status_code == 404
+
+
+def test_route_errors_are_plain_sentences(client):
+    assert client.get("/api/mmf-ranking/not-a-date").status_code == 422
+    assert client.get("/api/mmf-ranking/2999-01-01").status_code == 422
+    assert client.put("/api/mmf-ranking/2026-12-03", content=b"junk").status_code == 422
+    assert client.post("/api/mmf-ranking/2026-12-03/read").status_code == 409
+    assert client.delete("/api/mmf-ranking/2026-12-03").status_code == 404
+    assert "PNG or JPEG" in client.put("/api/mmf-ranking/2026-12-03", content=b"junk").json()["detail"]
+
+
+def test_a_reader_that_fails_gives_a_422_in_words(tmp_path, root):
+    def boom(data):
+        raise ValueError("no fund row was found")
+    client = TestClient(create_app(db_path=tmp_path / "a.db", load_dotenv=False, inputs_root=root, read_mmf_page=boom))
+    client.put("/api/mmf-ranking/2026-12-03", content=PNG)
+    r = client.post("/api/mmf-ranking/2026-12-03/read")
+    assert r.status_code == 422 and "could not be read" in r.json()["detail"]

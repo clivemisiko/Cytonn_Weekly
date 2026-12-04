@@ -45,6 +45,7 @@ export const router = createRouter({
     },
     { path: "/runs/:runId", component: () => import("./pages/RunPage.vue"), props: true },
     { path: "/sources/:sourceId", component: () => import("./pages/SourcePage.vue"), props: true },
+    { path: "/mmf-ranking", component: () => import("./pages/MmfRankingPage.vue") },
     { path: "/:rest(.*)*", component: () => import("./pages/NotFoundPage.vue") },
   ],
 });

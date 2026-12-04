@@ -396,6 +396,20 @@ export const confirmFundSnip = (weekEnding: string, section: string, published: 
 
 export const fundSnipImageUrl = (weekEnding: string, version: string) => `${API_BASE}${fundSnipPath(weekEnding)}/image?v=${encodeURIComponent(version)}`;
 
+// --- MMF daily ranking (its own page, separate from the weekly fund snip) ---
+const mmfPath = "/api/mmf-ranking";
+export const getMmfHistory = () => request<unknown>(mmfPath);
+export const getMmfDay = (day: string) => request<unknown>(`${mmfPath}/${day}`);
+export const uploadMmfSnip = (day: string, file: Blob, source: string) =>
+  request<unknown>(`${mmfPath}/${day}?source=${encodeURIComponent(source)}`, { method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" } }, UPLOAD_TIMEOUT_MS);
+export const deleteMmfDay = (day: string) => request<unknown>(`${mmfPath}/${day}`, { method: "DELETE" });
+export const readMmfSnip = (day: string) => request<unknown>(`${mmfPath}/${day}/read`, { method: "POST" }, 600_000);
+export const putMmfEdits = (day: string, edits: { fixes: Record<string, unknown>; typed: unknown[] }) =>
+  request<unknown>(`${mmfPath}/${day}/edits`, json(edits));
+export const generateMmfPdf = (day: string) => request<unknown>(`${mmfPath}/${day}/generate`, { method: "POST" });
+export const mmfPdfUrl = (day: string) => `${API_BASE}${mmfPath}/${day}/pdf`;
+export const mmfImageUrl = (day: string, version: string) => `${API_BASE}${mmfPath}/${day}/image?v=${encodeURIComponent(version)}`;
+
 export const saveFundList = (include: string[]) => request<unknown>("/api/settings/fund-list", json({ include }));
 
 /** One page fund: put it on the list (include), leave it out (exclude), or say it is a list fund under another name (alias, `to`). */
