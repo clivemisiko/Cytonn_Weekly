@@ -142,6 +142,9 @@ class FundListSettings(BaseModel):
     include: Optional[list[str]] = None
     exclude: Optional[list[str]] = None
     aliases: Optional[dict[str, str]] = None
+    include_usd: Optional[list[str]] = None
+    exclude_usd: Optional[list[str]] = None
+    aliases_usd: Optional[dict[str, str]] = None
 
 
 class FundDecision(BaseModel):

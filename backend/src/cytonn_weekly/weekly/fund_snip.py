@@ -57,7 +57,8 @@ def _settings_file(root: Optional[Path]) -> Path:
 
 
 def read_settings(root: Optional[Path] = None) -> dict[str, Any]:
-    empty: dict[str, Any] = {"include": [], "exclude": [], "aliases": {}}
+    empty: dict[str, Any] = {"include": [], "exclude": [], "aliases": {},
+                              "include_usd": [], "exclude_usd": [], "aliases_usd": {}}
     try:
         data = json.loads(_settings_file(root).read_text(encoding="utf-8"))
         return {**empty, **{k: data[k] for k in empty if isinstance(data.get(k), type(empty[k]))}}
@@ -68,8 +69,10 @@ def read_settings(root: Optional[Path] = None) -> dict[str, Any]:
 def check_settings(data: dict[str, Any]) -> dict[str, Any]:
     """The settings cleaned, or InputError listing every reason, one a line."""
     errors: list[str] = []
-    out: dict[str, Any] = {"include": [], "exclude": [], "aliases": {}}
-    for field, what in (("include", "The list of funds"), ("exclude", "The funds left out")):
+    out: dict[str, Any] = {"include": [], "exclude": [], "aliases": {},
+                            "include_usd": [], "exclude_usd": [], "aliases_usd": {}}
+    for field, what in (("include", "The list of funds"), ("exclude", "The funds left out"),
+                        ("include_usd", "The USD list of funds"), ("exclude_usd", "The USD funds left out")):
         seen: set[str] = set()
         values = data.get(field) or []
         if not isinstance(values, list) or len(values) > MAX_LIST:
@@ -85,15 +88,17 @@ def check_settings(data: dict[str, Any]) -> dict[str, Any]:
                 errors.append(f"{what}: {name} is listed twice")
             seen.add(match_key(name))
             out[field].append(name)
-    aliases = data.get("aliases") or {}
-    if not isinstance(aliases, dict):
-        errors.append("The name matches: send them as page name to list name")
-        aliases = {}
-    for page, listed in aliases.items():
-        if listed not in out["include"]:
-            errors.append(f"The name match for {page}: {listed} is not on the list of funds")
-        else:
-            out["aliases"][_name(page, "The name matches")] = listed
+    for alias_field, include_field, label in (("aliases", "include", "The name matches"),
+                                               ("aliases_usd", "include_usd", "The USD name matches")):
+        aliases = data.get(alias_field) or {}
+        if not isinstance(aliases, dict):
+            errors.append(f"{label}: send them as page name to list name")
+            aliases = {}
+        for page, listed in aliases.items():
+            if listed not in out[include_field]:
+                errors.append(f"{label} for {page}: {listed} is not on the list of funds")
+            else:
+                out[alias_field][_name(page, label)] = listed
     if errors:
         raise InputError("\n".join(errors[:12]))
     return out
@@ -135,7 +140,20 @@ def decide(page_name: str, decision: str, name: Optional[str] = None, to: Option
 def classify(name: str, currency: str, settings: dict[str, Any]) -> tuple[str, Optional[str]]:
     """(group, the list's name for it): usd, keep, excluded (by the analyst), auto (by its words) or new (not decided)."""
     if currency == "USD":
-        return "usd", None
+        inc = settings.get("include_usd") or []
+        exc = settings.get("exclude_usd") or []
+        als = settings.get("aliases_usd") or {}
+        k = match_key(name)
+        listed = {match_key(n): n for n in inc}
+        listed.update({match_key(p): v for p, v in als.items()})
+        if k in listed:
+            return "usd", listed[k]
+        if k in {match_key(n) for n in exc}:
+            return "excluded", None
+        # USD funds with no list default to "usd" with no canonical name (backward compatible)
+        if not inc:
+            return "usd", None
+        return ("auto", None) if any(w in k for w in AUTO_LEFT_OUT) else ("new_usd", None)
     k = match_key(name)
     listed = {match_key(n): n for n in settings["include"]}
     listed.update({match_key(p): v for p, v in settings["aliases"].items()})
