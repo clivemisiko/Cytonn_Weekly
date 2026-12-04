@@ -31,7 +31,7 @@ def api(tmp_path):
     client = TestClient(create_app(db_path=tmp_path / "app.db", load_dotenv=False, inputs_root=tmp_path / "weekly",
                                    read_fund_snip=lambda data: pages["rows"]))
     client.pages, client.db = pages, tmp_path / "app.db"
-    client.put("/api/settings/fund-list", json={"include": LIST})
+    client.put("/api/settings/fund-list", json={"include": LIST, "include_usd": ["Alpha Dollar Fund"]})
     return client
 
 
