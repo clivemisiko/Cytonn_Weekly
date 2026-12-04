@@ -96,6 +96,21 @@ async function readSnip() {
   }
 }
 
+/** The page prints this fund under another name: match it to the one on the list, kept from now on. */
+async function aliasRow(row: MmfRow, to: string) {
+  if (!to || busy.value) return;
+  busy.value = "Matching the fund to the list...";
+  error.value = null;
+  try {
+    await decideFund(row.listName || row.name, "alias", row.currency === "USD" ? "USD" : "KES", to);
+    await loadDay();
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : "The fund could not be matched";
+  } finally {
+    busy.value = null;
+  }
+}
+
 /** The answer for a fund the page carries that is not on the list, written to the list of its own currency. */
 async function decideRow(row: MmfRow, decision: "include" | "exclude") {
   if (busy.value) return;
@@ -317,6 +332,17 @@ watch(selectedDay, loadDay);
                     <span class="text-xs text-amber-600 dark:text-amber-400">not on the {{ row.currency === "USD" ? "USD" : "shilling" }} list</span>
                     <button type="button" class="rounded border px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="decideRow(row, 'include')">Put on the list</button>
                     <button type="button" class="rounded border px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted" :disabled="!!busy" @click="decideRow(row, 'exclude')">Leave out</button>
+                    <select
+                      v-if="missingOf(row.currency === 'USD' ? 'USD' : 'KES').length"
+                      :value="''"
+                      :disabled="!!busy"
+                      :aria-label="`Match ${row.listName || row.name} to a fund on the list`"
+                      class="rounded border bg-background px-1 py-0.5 text-xs"
+                      @change="(e) => aliasRow(row, (e.target as HTMLSelectElement).value)"
+                    >
+                      <option value="">Same fund as…</option>
+                      <option v-for="m in missingOf(row.currency === 'USD' ? 'USD' : 'KES')" :key="missingKey(m)" :value="m.fund">{{ m.fund }}</option>
+                    </select>
                   </span>
                   <span v-else class="text-xs text-muted-foreground">pending</span>
                 </td>
