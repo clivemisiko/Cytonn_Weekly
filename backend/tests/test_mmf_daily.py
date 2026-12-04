@@ -227,7 +227,7 @@ def test_a_usd_fund_is_decided_on_the_usd_list_and_then_ranks(bare_root):
     _, usd = mmf_daily.funds_to_rank(DAY, bare_root)
     assert "Brand New Dollar Fund USD" in {u["fund"] for u in usd}
     left = fund_snip.decide("Some Other Dollar Fund USD", "exclude", root=bare_root, currency="USD")
-    assert left["exclude_usd"] == ["Some Other Dollar Fund USD"] and left["exclude"] == []
+    assert left["exclude_usd"] == ["Some Other Dollar Fund USD"] and "Some Other Dollar Fund USD" not in left["exclude"]
 
 
 def test_a_decision_needs_a_currency_the_tool_has_a_list_for(bare_root):
@@ -282,3 +282,69 @@ def test_bad_absent_answers_are_refused_in_words(bare_root, absent, why):
     ready(bare_root)
     with pytest.raises(InputError, match=why):
         mmf_daily.set_edits(DAY, {}, [], bare_root, absent)
+
+
+def test_the_panel_funds_that_are_not_money_market_funds_are_left_out_by_default(bare_root):
+    s = fund_snip.read_settings(bare_root)
+    assert s["exclude"] == ["African Alliance Kenya Enhanced Fund", "Arvocap Almasi Fund"]
+    for name in s["exclude"]:
+        assert fund_snip.classify(name, "KES", s)[0] == "excluded"
+    # Arvocap's own money market fund is on the list and is not caught by its Almasi fund being left out.
+    assert fund_snip.classify("Arvocap Money Market Fund", "KES", s) == ("keep", "Arvocap Money Market Fund")
+
+
+@pytest.mark.parametrize("read,want", [
+    ("6t AfricanAllianceKenyaMoneyMarketFund", "AfricanAllianceKenyaMoneyMarketFund"),   # a neighbouring cell's figure
+    (".1 AbsaDollarMMF", "AbsaDollarMMF"),
+    ("12 Kuza Money Market Fund", "Kuza Money Market Fund"),                             # a rank, as before
+    ("1CEA LION Money Market Fund", "1CEA LION Money Market Fund"),                      # the page's own ICEA, misread
+    ("ICEA Lion Money Market Fund", "ICEA Lion Money Market Fund"),
+])
+def test_a_figure_that_led_the_name_is_dropped_but_a_name_of_its_own_is_kept(read, want):
+    assert fund_snip.LEADING_FIGURE.sub("", read) == want
+
+
+def test_britam_is_the_list_s_british_american_without_being_asked(bare_root):
+    extra = rows() + [{"id": 6, "name": "Britam Money Market Fund", "currency": "KES", "rate": "9.42", "once": False, "unresolved": []},
+                      {"id": 7, "name": "BritamMoneyMarketFund USD", "currency": "USD", "rate": "4.45", "once": False, "unresolved": []}]
+    ready(bare_root, extra)
+    s = mmf_daily.state(DAY, bare_root)
+    assert s["new"] == 0                                        # neither needs an answer
+    kes, usd = mmf_daily.funds_to_rank(DAY, bare_root)
+    assert {"fund": "British-American Money Market Fund", "rate": "9.42"} in kes
+    assert {"fund": "British-American Money Market Fund USD", "rate": "4.45"} in usd
+    for cur, name in (("KES", "British-American Money Market Fund"), ("USD", "British-American Money Market Fund USD")):
+        assert (cur, name) not in missing(bare_root)            # and it is not also reported as one the page lacks
+
+
+def test_a_page_name_the_list_does_not_know_can_be_matched_to_one_it_does(bare_root):
+    extra = rows() + [{"id": 6, "name": "Zeta Capital Money Market Fund", "currency": "KES", "rate": "6.11", "once": False, "unresolved": []}]
+    ready(bare_root, extra)
+    assert mmf_daily.state(DAY, bare_root)["new"] == 1
+    fund_snip.decide("Zeta Capital Money Market Fund", "alias", to="Ziidi Money Market Fund", root=bare_root)
+    assert mmf_daily.state(DAY, bare_root)["new"] == 0
+    kes, _ = mmf_daily.funds_to_rank(DAY, bare_root)
+    assert {"fund": "Ziidi Money Market Fund", "rate": "6.11"} in kes
+    assert ("KES", "Ziidi Money Market Fund") not in missing(bare_root)
+
+
+def test_matching_to_a_fund_that_is_not_on_the_list_is_refused(bare_root):
+    ready(bare_root)
+    with pytest.raises(InputError, match="not on the list"):
+        fund_snip.decide("Zeta Capital Money Market Fund", "alias", to="No Such Money Market Fund", root=bare_root)
+
+
+def test_a_shorter_list_of_its_own_does_not_refuse_the_settings_file(bare_root):
+    """A default match names a fund on the default list; a list that leaves that fund out must still be storable."""
+    kept = fund_snip.write_settings({"include": ["Cytonn Money Market Fund", "Faulu Money Market Fund"]}, bare_root)
+    assert kept["include"] == ["Cytonn Money Market Fund", "Faulu Money Market Fund"]
+    assert kept["aliases"] == {}                                    # the Britam match went with the fund it pointed at
+    again = fund_snip.read_settings(bare_root)
+    assert again["aliases"] == {} and again["include"] == kept["include"]
+
+
+def test_a_fund_put_on_the_list_stays_on_it_though_the_default_leaves_it_out(bare_root):
+    """Putting a default-excluded fund on the list wins: the list is read before the funds left out."""
+    fund_snip.decide("Arvocap Almasi Fund", "include", root=bare_root)
+    s = fund_snip.read_settings(bare_root)
+    assert fund_snip.classify("Arvocap Almasi Fund", "KES", s) == ("keep", "Arvocap Almasi Fund")

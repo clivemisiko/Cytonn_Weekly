@@ -143,7 +143,7 @@ def test_the_analysts_decisions_are_remembered_for_the_next_week(api):
     assert api.post("/api/settings/fund-list/decide", json={"page_name": "Q", "decision": "alias", "to": "Not listed"}).status_code == 422
     api.post("/api/settings/fund-list/decide", json={"page_name": "Zeta Money Market Fund", "decision": "include"})
     assert "Zeta Money Market Fund" in api.get("/api/settings/fund-list").json()["include"]
-    assert api.get("/api/settings/fund-list").json()["exclude"] == []
+    assert "Zeta Money Market Fund" not in api.get("/api/settings/fund-list").json()["exclude"]   # the decision was undone
 
 
 def test_a_fund_the_page_lacks_can_be_typed_and_a_listed_one_it_has_is_not_used_twice(api):

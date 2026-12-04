@@ -78,7 +78,7 @@ def _rows_of(words: list[Word], width: float) -> list[dict[str, Any]]:
         line.sort(key=lambda w: w[0])
         figures = [w for w in line if fund_snip._FIGURE.match(w[4].strip()) and fund_snip._rate(w[4])]
         body = " ".join(w[4].strip() for w in line if w not in figures)
-        name = re.sub(r"^\d{1,3}\s+", "", _CURRENCY_TAIL.sub("", body).strip())   # a leading rank is not part of the name
+        name = fund_snip.LEADING_FIGURE.sub("", _CURRENCY_TAIL.sub("", body).strip())   # a leading rank or a neighbour's figure is not part of the name
         if figures and re.search(r"[A-Za-z]{3}", name):
             rate = fund_snip._rate(max(figures, key=lambda w: w[2])[4])
             out.append({"y": sum((w[1] + w[3]) / 2 for w in line) / len(line), "name": name,
