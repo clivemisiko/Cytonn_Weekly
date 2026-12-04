@@ -257,7 +257,7 @@ def state(day: date, root: Optional[Path] = None) -> dict[str, Any]:
     page = {(r["currency"], match_key(r["list_name"] or r["name"])) for r in out["rows"] if r["name"] and r["currency"]}
     out["typed"] = [t for t in edits["typed"] if (t["currency"], match_key(t["fund"])) not in page]
     out["duplicates"] = sorted({r["list_name"] or r["name"] for r in out["rows"] if r["duplicate"]})
-    out["kes"] = sum(1 for r in out["rows"] if r["group"] == "keep") + sum(1 for t in out["typed"] if t["currency"] == "KES")
+    out["kes"] = sum(1 for r in out["rows"] if r["group"] in ("keep", "new")) + sum(1 for t in out["typed"] if t["currency"] == "KES")
     out["usd"] = sum(1 for r in out["rows"] if r["group"] == "usd") + sum(1 for t in out["typed"] if t["currency"] == "USD")
     return out
 
@@ -274,13 +274,11 @@ def funds_to_rank(day: date, root: Optional[Path] = None) -> tuple[list[dict[str
         errors.append("Read the snip first.")
     if s["unresolved"]:
         errors.append(f"{s['unresolved']} row{'s' if s['unresolved'] != 1 else ''} still have a cell that could not be read twice the same way; type it or ignore the row.")
-    if s["new"]:
-        errors.append(f"{s['new']} fund{'s' if s['new'] != 1 else ''} not on the list must be decided: include it or leave it out.")
     if s["duplicates"]:
         errors.append(f"{', '.join(s['duplicates'])} appear more than once; ignore the extra rows.")
     if errors:
         raise InputError("\n".join(errors))
-    kes = [{"fund": _shown(r["list_name"]), "rate": r["rate"]} for r in s["rows"] if r["group"] == "keep"]
+    kes = [{"fund": _shown(r["list_name"] or r["name"]), "rate": r["rate"]} for r in s["rows"] if r["group"] in ("keep", "new")]
     kes += [{"fund": _shown(t["fund"]), "rate": t["rate"]} for t in s["typed"] if t["currency"] == "KES"]
     usd = [{"fund": _shown(r["name"]), "rate": r["rate"]} for r in s["rows"] if r["group"] == "usd"]
     usd += [{"fund": _shown(t["fund"]), "rate": t["rate"]} for t in s["typed"] if t["currency"] == "USD"]
