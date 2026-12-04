@@ -82,7 +82,7 @@ def make_router(d: Deps) -> APIRouter:
     def put_mmf_edits(day: str, body: MmfEdits) -> dict:
         when = day_of(day)
         try:
-            mmf_daily.set_edits(when, body.fixes, body.typed, d.root)
+            mmf_daily.set_edits(when, body.fixes, body.typed, d.root, body.absent)
         except InputError as exc:
             raise HTTPException(422, str(exc))
         return mmf_daily.state(when, d.root)

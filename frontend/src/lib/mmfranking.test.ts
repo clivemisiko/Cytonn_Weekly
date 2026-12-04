@@ -32,6 +32,25 @@ describe("parseMmfDay", () => {
     expect(day!.image!.source).toBe("Star");
   });
 
+  it("parses the listed funds the page lacks, the ones said not to be in the paper, and how many are listed", () => {
+    const day = parseMmfDay({
+      day: "2026-12-03", image: null, read: true, rows: [], left_out: [], ignored: [], typed: [], unresolved: 0, new: 0, duplicates: [], kes: 0, usd: 0, fixes: {}, ranking: null,
+      settings: { include: ["A", "B", "C"], include_usd: ["D"] },
+      not_on_page: [{ fund: "B", currency: "KES" }, { fund: "D", currency: "USD" }],
+      absent: [{ fund: "C", currency: "KES" }],
+    });
+    expect(day!.listed).toEqual({ KES: 3, USD: 1 });
+    expect(day!.notOnPage).toEqual([{ fund: "B", currency: "KES" }, { fund: "D", currency: "USD" }]);
+    expect(day!.absent).toEqual([{ fund: "C", currency: "KES" }]);
+  });
+
+  it("takes a day that carries none of them, as an older stored one does", () => {
+    const day = parseMmfDay({ day: "2026-12-03", image: null, read: true, rows: [], left_out: [], ignored: [], typed: [], unresolved: 0, new: 0, duplicates: [], kes: 0, usd: 0, fixes: {}, ranking: null, settings: {} });
+    expect(day!.notOnPage).toEqual([]);
+    expect(day!.absent).toEqual([]);
+    expect(day!.listed).toEqual({ KES: 0, USD: 0 });
+  });
+
   it("parses a ranking summary", () => {
     const day = parseMmfDay({
       day: "2026-12-03", image: null, read: true, rows: [], left_out: [], ignored: [], typed: [], unresolved: 0, new: 0, duplicates: [], kes: 3, usd: 2, fixes: {},

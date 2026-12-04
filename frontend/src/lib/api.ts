@@ -404,7 +404,7 @@ export const uploadMmfSnip = (day: string, file: Blob, source: string) =>
   request<unknown>(`${mmfPath}/${day}?source=${encodeURIComponent(source)}`, { method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" } }, UPLOAD_TIMEOUT_MS);
 export const deleteMmfDay = (day: string) => request<unknown>(`${mmfPath}/${day}`, { method: "DELETE" });
 export const readMmfSnip = (day: string) => request<unknown>(`${mmfPath}/${day}/read`, { method: "POST" }, 600_000);
-export const putMmfEdits = (day: string, edits: { fixes: Record<string, unknown>; typed: unknown[] }) =>
+export const putMmfEdits = (day: string, edits: { fixes: Record<string, unknown>; typed: unknown[]; absent?: unknown[] }) =>
   request<unknown>(`${mmfPath}/${day}/edits`, json(edits));
 export const generateMmfPdf = (day: string) => request<unknown>(`${mmfPath}/${day}/generate`, { method: "POST" });
 export const mmfPdfUrl = (day: string) => `${API_BASE}${mmfPath}/${day}/pdf`;

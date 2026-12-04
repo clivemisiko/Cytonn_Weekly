@@ -3,7 +3,7 @@ import { PhArrowClockwise, PhDownloadSimple, PhEye, PhFile, PhPlus, PhTrash, PhU
 import { computed, onMounted, ref, watch } from "vue";
 import FieldHint from "@/components/help/FieldHint.vue";
 import { decideFund, deleteMmfDay, generateMmfPdf, getMmfDay, getMmfHistory, mmfImageUrl, mmfPdfUrl, putMmfEdits, readMmfSnip, uploadMmfSnip } from "@/lib/api";
-import type { MmfDay, MmfFix, MmfHistoryEntry, MmfRow, MmfTyped } from "@/lib/mmfranking";
+import type { MmfDay, MmfFix, MmfHistoryEntry, MmfMissing, MmfRow, MmfTyped } from "@/lib/mmfranking";
 import { parseMmfDay, parseMmfHistory } from "@/lib/mmfranking";
 
 // --- state ---
@@ -17,6 +17,11 @@ const error = ref<string | null>(null);
 // Typed funds (the ones beside the snip, not on it)
 const typedDraft = ref<MmfTyped[]>([]);
 const showTyped = ref(false);
+// The funds the paper did not carry, answered for this day alone, and the rate typed beside each one still missing.
+const absentDraft = ref<MmfMissing[]>([]);
+const missingRates = ref<Record<string, string>>({});
+const missingKey = (m: MmfMissing) => `${m.currency}|${m.fund}`;
+const missingOf = (c: "KES" | "USD") => day.value?.notOnPage.filter((m) => m.currency === c) ?? [];
 
 // --- helpers ---
 const today = new Date().toISOString().slice(0, 10);
@@ -47,6 +52,7 @@ async function loadDay() {
     if (day.value) {
       inlineFixes.value = { ...day.value.fixes };
       typedDraft.value = day.value.typed.map((t) => ({ ...t }));
+      absentDraft.value = day.value.absent.map((a) => ({ ...a }));
     }
   } else {
     day.value = null;
@@ -81,6 +87,7 @@ async function readSnip() {
     if (day.value) {
       inlineFixes.value = { ...day.value.fixes };
       typedDraft.value = day.value.typed.map((t) => ({ ...t }));
+      absentDraft.value = day.value.absent.map((a) => ({ ...a }));
     }
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : "Reading failed";
@@ -108,7 +115,7 @@ async function saveEdits() {
   busy.value = "Saving corrections...";
   error.value = null;
   try {
-    const data = await putMmfEdits(selectedDay.value, { fixes: inlineFixes.value, typed: typedDraft.value });
+    const data = await putMmfEdits(selectedDay.value, { fixes: inlineFixes.value, typed: typedDraft.value, absent: absentDraft.value });
     day.value = parseMmfDay(data);
     if (day.value) {
       inlineFixes.value = { ...day.value.fixes };
@@ -154,6 +161,29 @@ function setFix(id: number, field: string, value: string | boolean) {
   const key = String(id);
   if (!inlineFixes.value[key]) inlineFixes.value[key] = {};
   (inlineFixes.value[key] as Record<string, unknown>)[field] = value;
+}
+
+/** The rate for a listed fund the page does not carry: kept as typed, beside the snip's own rows. */
+async function addMissing(m: MmfMissing) {
+  const rate = (missingRates.value[missingKey(m)] ?? "").trim();
+  if (!rate || busy.value) return;
+  typedDraft.value.push({ fund: m.fund, rate, currency: m.currency });
+  await saveEdits();
+  delete missingRates.value[missingKey(m)];
+}
+
+/** The paper did not print this fund today: it stops being asked for, for this day only, and stays on the list. */
+async function markAbsent(m: MmfMissing) {
+  if (busy.value) return;
+  absentDraft.value.push({ fund: m.fund, currency: m.currency });
+  await saveEdits();
+}
+
+/** Ask for it again: the analyst marked it absent by mistake. */
+async function unmarkAbsent(m: MmfMissing) {
+  if (busy.value) return;
+  absentDraft.value = absentDraft.value.filter((a) => !(a.fund === m.fund && a.currency === m.currency));
+  await saveEdits();
 }
 
 function addTyped() {
@@ -306,6 +336,32 @@ watch(selectedDay, loadDay);
             <li v-for="r in day.ignored" :key="'ig-' + r.id">{{ r.name }} (ignored)</li>
           </ul>
         </details>
+
+        <!-- Funds the list names that this page does not carry: a warning, never a block on the PDF -->
+        <div v-if="day.notOnPage.length || day.absent.length" class="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
+          <p v-for="c in (['KES', 'USD'] as const)" v-show="missingOf(c).length" :key="c" class="text-sm font-medium text-amber-700 dark:text-amber-300">
+            {{ missingOf(c).length }} of the {{ day.listed[c] }} {{ c === "KES" ? "shilling" : "USD" }} funds on the list
+            {{ missingOf(c).length === 1 ? "is" : "are" }} not on this page. Type a rate to add one, or say the paper did not print it.
+          </p>
+          <ul class="space-y-1.5">
+            <li v-for="m in day.notOnPage" :key="missingKey(m)" class="flex flex-wrap items-center gap-2 text-sm">
+              <span class="min-w-0 flex-1">{{ m.fund }} <span class="text-xs text-muted-foreground">{{ m.currency }}</span></span>
+              <label class="sr-only" :for="'rate-' + missingKey(m)">Rate for {{ m.fund }}</label>
+              <input :id="'rate-' + missingKey(m)" v-model="missingRates[missingKey(m)]" type="text" placeholder="Rate %" class="w-20 rounded border bg-background px-2 py-1 text-sm" @keydown.enter.prevent="addMissing(m)" />
+              <button type="button" class="rounded border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy || !(missingRates[missingKey(m)] ?? '').trim()" @click="addMissing(m)">Add</button>
+              <button type="button" class="rounded border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted" :disabled="!!busy" @click="markAbsent(m)">Not in today's paper</button>
+            </li>
+          </ul>
+          <details v-if="day.absent.length" class="text-xs text-muted-foreground">
+            <summary class="cursor-pointer">{{ day.absent.length }} said not to be in today's paper</summary>
+            <ul class="mt-1 space-y-1 pl-4">
+              <li v-for="m in day.absent" :key="missingKey(m)" class="flex items-center gap-2">
+                <span>{{ m.fund }} ({{ m.currency }})</span>
+                <button type="button" class="text-xs text-primary hover:underline" :disabled="!!busy" @click="unmarkAbsent(m)">Ask again</button>
+              </li>
+            </ul>
+          </details>
+        </div>
 
         <!-- Typed funds -->
         <div class="space-y-2">
