@@ -43,8 +43,11 @@ DEFAULT_INCLUDE = (
     "Stanbic Money Market Fund", "Equity Money Market Fund",
 )
 DEFAULT_EXCLUDE = ("African Alliance Kenya Enhanced Fund", "Arvocap Almasi Fund")
-# The page's name for a fund the list knows by another: Britam is British-American (the team, 2026-12-04).
-DEFAULT_ALIASES = {"Britam Money Market Fund": "British-American Money Market Fund"}
+# The page's name for a fund the list knows by another (the team, 2026-12-04): Britam is British-American, and the
+# panel's African Alliance Kenya Money Market Fund is the list's AA Kenya Shillings Fund. Their Enhanced Fund is a
+# different fund and is left out, so the two must not share a match key.
+DEFAULT_ALIASES = {"Britam Money Market Fund": "British-American Money Market Fund",
+                   "African Alliance Kenya Money Market Fund": "AA Kenya Shillings Fund"}
 DEFAULT_ALIASES_USD = {"Britam Money Market Fund USD": "British-American Money Market Fund USD"}
 DEFAULT_EXCLUDE_USD: tuple[str, ...] = ()
 DEFAULT_INCLUDE_USD = (
@@ -101,12 +104,15 @@ def read_settings(root: Optional[Path] = None) -> dict[str, Any]:
                            ("exclude", DEFAULT_EXCLUDE), ("exclude_usd", DEFAULT_EXCLUDE_USD)):
         if not out[field]:
             out[field] = list(default)
-    # A default match is only meaningful while the fund it points at is on the list. An analyst who replaces the list
-    # with a shorter one would otherwise have the whole settings file refused, because check_settings rejects a match
-    # to a fund that is not listed.
-    for field, default, listed in (("aliases", DEFAULT_ALIASES, "include"), ("aliases_usd", DEFAULT_ALIASES_USD, "include_usd")):
-        if not out[field]:
-            out[field] = {page: name for page, name in default.items() if name in out[listed]}
+    # Default matches are merged in, not used only when the file holds none: a file that already holds one match would
+    # otherwise never see a match added later. A match of the analyst's own wins, and so does leaving the fund out by
+    # hand, which the page can undo with "Ask again". A match is dropped when the fund it points at is not on the list
+    # in force, because check_settings refuses a match to a fund that is not listed.
+    for field, default, listed, left_out in (("aliases", DEFAULT_ALIASES, "include", "exclude"),
+                                             ("aliases_usd", DEFAULT_ALIASES_USD, "include_usd", "exclude_usd")):
+        answered = {match_key(name) for name in out[left_out]}
+        known = {page: name for page, name in default.items() if name in out[listed] and match_key(page) not in answered}
+        out[field] = {**known, **out[field]}
     return out
 
 

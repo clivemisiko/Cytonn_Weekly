@@ -383,3 +383,31 @@ def test_a_fund_the_auto_rule_left_out_can_still_be_put_on_the_list(bare_root):
     fund_snip.decide("Some Fixed Income Fund", "include", root=bare_root)
     s = mmf_daily.state(DAY, bare_root)
     assert s["left_out"] == [] and "Some Fixed Income Fund" in [r["name"] for r in s["rows"]]
+
+
+def test_african_alliance_is_the_list_s_aa_kenya_shillings_fund(bare_root):
+    s = fund_snip.read_settings(bare_root)
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+    assert fund_snip.classify("AfricanAllianceKenyaMoneyMarketFund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+    # Their Enhanced Fund is a different fund and stays left out: the two must never share a match key.
+    assert fund_snip.classify("African Alliance Kenya Enhanced Fund", "KES", s)[0] == "excluded"
+
+
+def test_leaving_a_fund_out_by_hand_wins_over_a_default_match_until_it_is_asked_about_again(bare_root):
+    """An answer of the analyst's own is respected; the page undoes it with Ask again, and the match then applies."""
+    fund_snip.decide("African Alliance Kenya Money Market Fund", "exclude", root=bare_root)
+    s = fund_snip.read_settings(bare_root)
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("excluded", None)
+
+    fund_snip.decide("African Alliance Kenya Money Market Fund", "reset", root=bare_root)
+    s = fund_snip.read_settings(bare_root)
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+
+
+def test_a_match_added_later_reaches_a_file_that_already_holds_one(bare_root):
+    """Defaults are merged, so a file holding one match still sees a match added afterwards."""
+    fund_snip.write_settings({"aliases": {"Zeta Capital Money Market Fund": "Ziidi Money Market Fund"}}, bare_root)
+    s = fund_snip.read_settings(bare_root)
+    assert s["aliases"]["Zeta Capital Money Market Fund"] == "Ziidi Money Market Fund"
+    assert fund_snip.classify("African Alliance Kenya Money Market Fund", "KES", s) == ("keep", "AA Kenya Shillings Fund")
+    assert fund_snip.classify("Britam Money Market Fund", "KES", s) == ("keep", "British-American Money Market Fund")
