@@ -24,6 +24,7 @@ from cytonn_weekly.review.blocks import (
 from cytonn_weekly.common.run_events import Observer, fetch_source, report_blocks, report_failed_rows
 from cytonn_weekly.review.model import CoordinatorReview
 from cytonn_weekly.equities import fetcher, stubs
+from cytonn_weekly.equities.results import weekly as results_weekly
 from cytonn_weekly.drafting.base import IN_THE_WEEK, NarrativeBrief, NarrativeProvider
 from cytonn_weekly.drafting.drafter import draft_pieces
 
@@ -64,8 +65,12 @@ TABLE_TITLES = (("indices", "Market Performance: NSE indices"), ("gainers", "Wee
                 ("losers", "Weekly top losers"))
 
 
-def compose(market: Optional[dict[str, Any]], draft: dict[str, Any], down: Optional[str] = None) -> dict[str, Any]:
-    """``market`` is None when afx could not be reached; ``down`` is then why (fetcher.down_reason)."""
+def compose(market: Optional[dict[str, Any]], draft: dict[str, Any], down: Optional[str] = None,
+            results: Optional[list[dict[str, Any]]] = None, results_notes: Optional[list[str]] = None) -> dict[str, Any]:
+    """``market`` is None when afx could not be reached; ``down`` is then why (fetcher.down_reason).
+
+    ``results`` are the per-bank results blocks for the week (equities/results/weekly.py), after the highlights, as
+    the issue prints them."""
     titles = dict(TABLE_TITLES)
     warnings = list(draft["warnings"])
     if market is None:
@@ -93,6 +98,8 @@ def compose(market: Optional[dict[str, Any]], draft: dict[str, Any], down: Optio
         unavailable_block("universe_of_coverage", stubs.UNIVERSE_TITLE, stubs.UNIVERSE_REASON, stubs.UNIVERSE_UNBLOCK),
     ]
     blocks += [narrative_block(f"highlight_{p['brief_id']}", p) for p in draft["pieces"]]
+    blocks += results or []
+    warnings += results_notes or []
     return {
         "section": SECTION, "title": TITLE, "week_start": draft["week_start"], "week_end": draft["week_end"],
         "blocks": numbered(blocks), "pieces_found": len(draft["pieces"]), "pieces_expected": N_HIGHLIGHTS,
@@ -122,6 +129,8 @@ def build_equities_review(
     else:
         report_failed_rows(on_event, market["shares"], lambda s: f"{fetcher.SOURCE_NAME}: {s['ticker']} share page")
     draft = draft_pieces(BRIEFS, N_HIGHLIGHTS, provider=provider, today=today, on_event=on_event)
-    content = compose(market, draft, down)
+    # The results statements among the week's saved sources: read, never fetched again and never guessed from a name.
+    found, results_notes = results_weekly.statements_for(date.fromisoformat(draft["week_end"]))
+    content = compose(market, draft, down, results_weekly.blocks_for(found), results_notes)
     report_blocks(on_event, content)
     return build_review(content, check_section(content, on_event))
