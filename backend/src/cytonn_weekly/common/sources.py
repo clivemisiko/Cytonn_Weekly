@@ -453,6 +453,21 @@ def list_all(week_end: date, root: Optional[Path] = None) -> list[SourceText]:
     return [_load(folder, m) for m in _read_manifest(folder)]
 
 
+def raw_path(source_id: str, root: Optional[Path] = None) -> Optional[Path]:
+    """The file a source was saved from (its .pdf or .html), or None when it was pasted or has no raw file.
+
+    The text of a source is what the drafting path reads; this is for a reader that needs the file itself, such as the
+    bank results statement reader, which works on the PDF's own layout and cannot use extracted text.
+    """
+    found = _find(source_id, root)
+    if found is None:
+        return None
+    folder, meta = found
+    name = meta.get("raw") or ""
+    path = folder / name if name else None
+    return path if path is not None and path.is_file() else None
+
+
 def list_for(subject: str, week_end: date, root: Optional[Path] = None) -> list[SourceText]:
     """The sources saved for one piece, oldest first.  SourceError if any file changed since it was saved."""
     key = subject_key(subject)
