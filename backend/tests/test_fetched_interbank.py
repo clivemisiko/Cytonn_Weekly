@@ -49,7 +49,7 @@ def test_a_page_not_in_the_expected_shape_is_refused_whole(payload):
 def test_two_weeks_of_weekdays_are_fetched_with_the_source_in_the_note():
     rows, note = fetched_items.interbank(Week(date(2026, 10, 2)), TODAY, post=post)
     assert [r["date"] for r in rows][:2] == ["2026-09-18", "2026-09-21"] and rows[-1]["date"] == "2026-10-01" and len(rows) == 10
-    assert note.startswith("Central Bank of Kenya, KESONIA, https://www.centralbank.go.ke/kesonia/, fetched 2026-11-18, sha256 ")
+    assert note.startswith("Central Bank of Kenya, KESONIA, https://centralbank.go.ke/kesonia/, fetched 2026-11-18, sha256 ")
 
 
 def test_a_day_the_table_does_not_have_yet_is_not_filled_in():

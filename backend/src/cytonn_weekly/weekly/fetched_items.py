@@ -31,7 +31,7 @@ def _mn(thousands: Decimal) -> str:
 
 
 def remittances(week: Week, today: date, get: Optional[Any] = None) -> Fetched:
-    months, sha = cbk_remittances.fetch_months(get)
+    months, sha = cbk_remittances.fetch_months(post=get)
     keys = sorted((m for m in months if m <= week.ending.strftime("%Y-%m")), reverse=True)[:24]
     index = [int(m[:4]) * 12 + int(m[5:]) for m in keys]
     if len(keys) < 24 or any(a - b != 1 for a, b in zip(index, index[1:])):
