@@ -66,7 +66,7 @@ from cytonn_weekly.review.figures import MISSING
 from cytonn_weekly.common import atomic
 from cytonn_weekly.common.computed import ANALYST, SOURCE, an_input
 from cytonn_weekly.common.formatting import NUMBER, TEXT
-from cytonn_weekly.common.http import http_get, http_head
+from cytonn_weekly.common.http import http_get, http_head, http_post
 from cytonn_weekly.review.blocks import table_block
 from cytonn_weekly.fixed_income import bond_issues, cbk_auctions
 
@@ -294,7 +294,7 @@ def fetch_releases(start: date, end: date, cache_dir: Path, get: Getter = http_g
         warnings.append(f"CBK auction results: {len(cache.unchecked)} kept file(s) could not be re-checked against "
                         f"centralbank.go.ke this run and are used as downloaded: {', '.join(cache.unchecked[:5])}"
                         f"{', ...' if len(cache.unchecked) > 5 else ''}.")
-    issues = bond_issues.read_maturities(cache.pages.get(cbk_auctions.TBOND_LISTING), cache.folder)
+    issues = bond_issues.read_maturities(cache.pages.get(cbk_auctions.TBOND_LISTING), cache.folder, get=get, post=http_post)
     warnings += issues["warnings"]
     return {"start": start.isoformat(), "end": end.isoformat(), "releases": releases, "warnings": warnings,
             "maturities": issues["maturities"], "issues_sha256": issues["sha256"],

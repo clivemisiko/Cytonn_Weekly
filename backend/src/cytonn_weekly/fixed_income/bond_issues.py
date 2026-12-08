@@ -36,13 +36,23 @@ import re
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from cytonn_weekly.common import atomic
+from cytonn_weekly.common.http import http_get, http_post
 
 HEADING = "Issues of Treasury Bonds"
 SOURCE_NAME = "CBK, Issues of Treasury Bonds"
 CACHE_FILE = "bond_issues.json"
+
+ISSUES_PAGE = "https://centralbank.go.ke/historical-treasury-bonds-issues/"
+AJAX_URL = "https://centralbank.go.ke/wp-admin/admin-ajax.php"
+_ISSUES_POST_ID = "15318"
+_NONCE = re.compile(r'StatisticsServerSide\s*=\s*\{[^}]*"nonce"\s*:\s*"([0-9A-Za-z]+)"')
+_ROWS_PER_CALL = 100
+
+Getter = Callable[[str], bytes]
+Poster = Callable[[str, dict[str, str]], bytes]
 
 # Rows of CBK's table that are known to be wrong, by (Issue No, Maturity Date as printed) -> why.
 # Keep this short and documented: a row goes here only when another CBK source shows it is wrong.
@@ -121,6 +131,48 @@ def parse_issues(page: str) -> list[dict[str, Any]]:
     return out
 
 
+def parse_issues_ajax(rows: list[list[str]]) -> list[dict[str, Any]]:
+    """Same output as ``parse_issues`` but from the AJAX response rows (lists of 8 strings)."""
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        if len(r) != 8:
+            continue
+        issue_date_s, issue_no, isin, _tenor, face_s, maturity_s, coupon_s, _yield_s = r
+        day = _iso(maturity_s.strip())
+        try:
+            amount = float(Decimal(face_s.strip().replace(",", "")))
+        except (ArithmeticError, ValueError):
+            continue
+        if day is None or not issue_no.strip():
+            continue
+        out.append({"issue_date": _iso(issue_date_s.strip()), "issue": issue_no.strip(), "isin": isin.strip(),
+                    "face_kes_m": amount, "maturity_date": day, "maturity_printed": maturity_s.strip()})
+    if not out:
+        raise IssuesTableError("the AJAX response had no readable row")
+    return out
+
+
+def fetch_issues(get: Getter = http_get, post: Poster = http_post) -> list[dict[str, Any]]:
+    """Fetch the bond issues table from CBK's AJAX endpoint."""
+    page = get(ISSUES_PAGE).decode("utf-8", errors="replace")
+    nonce = _NONCE.search(page)
+    if not nonce:
+        raise IssuesTableError(f"CBK's bond issues page {ISSUES_PAGE} does not print a nonce")
+    all_rows: list[list[str]] = []
+    for call in range(20):
+        form = {"action": "statistics_datatable", "nonce": nonce.group(1), "post_id": _ISSUES_POST_ID,
+                "field_names": "[]", "stats_filters": "{}", "draw": str(call + 1),
+                "start": str(call * _ROWS_PER_CALL), "length": str(_ROWS_PER_CALL)}
+        reply = json.loads(post(AJAX_URL, form).decode("utf-8", errors="replace"))
+        rows = reply.get("data") if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            raise IssuesTableError(f"CBK's bond issues table refused the request: {reply!r:.200}")
+        all_rows.extend(rows)
+        if len(rows) < _ROWS_PER_CALL:
+            break
+    return parse_issues_ajax(all_rows)
+
+
 def _name(issue: str) -> str:
     """"FXD1/2010/10(R1)" is a reopening of FXD1/2010/10."""
     return re.sub(r"\s*\(.*\)\s*$", "", issue).strip()
@@ -145,26 +197,43 @@ def maturities(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for _, g in sorted(grouped.items())]
 
 
-def read_maturities(page: Optional[bytes], folder: Path) -> dict[str, Any]:
+def read_maturities(page: Optional[bytes], folder: Path, get: Getter = http_get,
+                    post: Poster = http_post) -> dict[str, Any]:
     """The maturities from the page just fetched, kept under ``folder`` with the table's sha256.
 
     {"maturities": [...] or None, "sha256", "fetched_at", "warnings": [...]}.  The table as read
     is kept in ``bond_issues.json``; when this run's page has no readable table (or there is no
     page), the kept reading is used and a warning says from when.  With neither, ``maturities``
     is None and the warning says the maturity check was not made.
+
+    Tries the old HTML path first (a page with the heading and table inline), then the AJAX
+    endpoint on /historical-treasury-bonds-issues/ (CBK's December 2026 layout).
     """
     path = Path(folder) / CACHE_FILE
-    problem = "CBK's treasury-bonds page was not fetched"
+    problem = "CBK's bond issues table was not fetched"
+    rows: Optional[list[dict[str, Any]]] = None
+
     if page is not None:
         try:
             text = page.decode("utf-8", errors="replace")
             digest = hashlib.sha256(table_html(text).encode("utf-8")).hexdigest()
             rows = parse_issues(text)
-            kept = {"sha256": digest, "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rows": rows}
-            atomic.write_atomic(path, json.dumps(kept, indent=1, sort_keys=True))
-            return {"maturities": maturities(rows), "sha256": digest, "fetched_at": kept["fetched_at"], "warnings": []}
-        except IssuesTableError as exc:
+        except IssuesTableError:
+            pass
+
+    if rows is None:
+        try:
+            rows = fetch_issues(get=get, post=post)
+            digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+        except (IssuesTableError, LookupError, ValueError, OSError) as exc:
             problem = str(exc)
+
+    if rows is not None:
+        fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        kept = {"sha256": digest, "fetched_at": fetched_at, "rows": rows}
+        atomic.write_atomic(path, json.dumps(kept, indent=1, sort_keys=True))
+        return {"maturities": maturities(rows), "sha256": digest, "fetched_at": fetched_at, "warnings": []}
+
     if path.is_file():
         try:
             kept = json.loads(path.read_text(encoding="utf-8"))

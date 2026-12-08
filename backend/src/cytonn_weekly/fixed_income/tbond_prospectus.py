@@ -13,18 +13,26 @@ settlement date, not the day the offer opened, so the newest few files are read 
 from __future__ import annotations
 
 import io
+import json
 import re
 from datetime import date, datetime
 from typing import Any, Callable, Optional
+from urllib.parse import urljoin
 
 import pdfplumber
 
-from cytonn_weekly.common.http import http_get
-from cytonn_weekly.fixed_income.cbk_auctions import TBOND_LISTING, latest_pdf_links
+from cytonn_weekly.common.http import http_get, http_post
+from cytonn_weekly.fixed_income.cbk_auctions import AJAX_URL, TBOND_LISTING, latest_pdf_links
 
 Getter = Callable[[str], bytes]
+Poster = Callable[[str, dict[str, str]], bytes]
 
 PROSPECTUS_FOLDER = "treasury_bonds_prospectuses"
+PROSPECTUS_PAGE = "https://centralbank.go.ke/historical-treasury-bonds-issues/"
+_PROSPECTUS_POST_ID = "16333"
+_NONCE = re.compile(r'StatisticsServerSide\s*=\s*\{[^}]*"nonce"\s*:\s*"([0-9A-Za-z]+)"')
+_ROW_PDF = re.compile(r"""href=\\?["']([^"'\\]+\.pdf)""", re.I)
+_ROWS_PER_CALL = 100
 NEWEST_FILES = 6   # how many of the listing's newest prospectuses are read to find the week's
 
 _CODE = re.compile(r"[A-Z]{3}\d/\d{4}/\d{1,3}")
@@ -84,13 +92,41 @@ def _pdf_text(data: bytes) -> str:
         return "\n".join(p.extract_text() or "" for p in pdf.pages[:1])   # the terms are on the first page
 
 
-def fetch_prospectuses(start: date, end: date, get: Getter = http_get) -> dict[str, Any]:
+def _ajax_prospectus_links(get: Getter = http_get, post: Poster = http_post) -> list[str]:
+    """PDF URLs from the prospectuses DataTable (post_id 16333) on /historical-treasury-bonds-issues/."""
+    page = get(PROSPECTUS_PAGE).decode("utf-8", errors="replace")
+    nonce = _NONCE.search(page)
+    if not nonce:
+        return []
+    out: list[str] = []
+    for call in range(10):
+        form = {"action": "statistics_datatable", "nonce": nonce.group(1), "post_id": _PROSPECTUS_POST_ID,
+                "field_names": "[]", "stats_filters": "{}", "draw": str(call + 1),
+                "start": str(call * _ROWS_PER_CALL), "length": str(_ROWS_PER_CALL)}
+        reply = json.loads(post(AJAX_URL, form).decode("utf-8", errors="replace"))
+        rows = reply.get("data") if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            break
+        for row in rows:
+            for cell in row:
+                for href in _ROW_PDF.findall(str(cell)):
+                    url = urljoin("https://centralbank.go.ke/", href)
+                    if url not in out:
+                        out.append(url)
+        if len(rows) < _ROWS_PER_CALL:
+            break
+    return out
+
+
+def fetch_prospectuses(start: date, end: date, get: Getter = http_get, post: Poster = http_post) -> dict[str, Any]:
     """The prospectuses whose period of sale opens from ``start`` to ``end``, newest first.
 
     ``unread`` lists the newest files that could not be read, each with its reason and its place in the listing (0 is the
     newest): such a file may be this week's.
     """
     links = latest_pdf_links(get(TBOND_LISTING).decode("utf-8", errors="replace"), PROSPECTUS_FOLDER)
+    if not links:
+        links = _ajax_prospectus_links(get=get, post=post)
     found: list[dict[str, Any]] = []
     unread: list[dict[str, str]] = []
     for rank, url in enumerate(links[:NEWEST_FILES]):
