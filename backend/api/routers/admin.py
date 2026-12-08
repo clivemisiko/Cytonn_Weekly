@@ -9,7 +9,7 @@ from cytonn_weekly import auto_store
 from cytonn_weekly.report_sections import SECTIONS
 from cytonn_weekly.report_types import WEEKLY
 
-from api import auth
+from api import auth, inbox_ingest
 from api.deps import Deps
 from api.scheduler import AutoScheduler, schedule_settings, target_period
 
@@ -50,7 +50,11 @@ def make_router(d: Deps, scheduler: AutoScheduler) -> APIRouter:
     def get_schedule() -> dict:
         _, period = target_period()
         return {
-            "schedule": {**schedule_settings(), "next_run_at": scheduler.next_run_at()},
+            "schedule": {
+                **schedule_settings(),
+                "ingest_enabled": inbox_ingest.ingest_configured(),
+                "next_run_at": scheduler.next_run_at(),
+            },
             "period": period,
             "assignments": auto_store.list_assignments(d.db_path),
             "runs": _format_runs(period, d.db_path),

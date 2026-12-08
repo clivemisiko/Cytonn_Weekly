@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+import email
+import hashlib
+import imaplib
+import json
+import logging
+import os
+from datetime import timedelta
+from email.header import decode_header
+from email.message import Message
+from email.utils import parseaddr
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from cytonn_weekly.common import atomic
+from cytonn_weekly.weekly import inputs as weekly_inputs
+from cytonn_weekly.weekly.week import Week
+
+log = logging.getLogger(__name__)
+
+IMAP_HOST_ENV = "CYTONN_INGEST_IMAP_HOST"
+IMAP_PORT_ENV = "CYTONN_INGEST_IMAP_PORT"
+INGEST_EMAIL_ENV = "CYTONN_INGEST_EMAIL"
+INGEST_PASSWORD_ENV = "CYTONN_INGEST_PASSWORD"
+INGEST_MAILBOX_ENV = "CYTONN_INGEST_MAILBOX"
+ALLOWED_SENDERS_ENV = "CYTONN_INGEST_ALLOWED_SENDERS"
+
+DEFAULT_IMAP_HOST = "imap.gmail.com"
+DEFAULT_IMAP_PORT = 993
+DEFAULT_MAILBOX = "INBOX"
+IMAP_TIMEOUT_SECONDS = 30
+
+_XLSX_SLOTS = (weekly_inputs.EQUITIES_WORKBOOK, weekly_inputs.FI_WORKBOOK, weekly_inputs.DP_WORKBOOK)
+_PDF_SLOTS = (weekly_inputs.KCB_DAILY, weekly_inputs.CBK_BULLETIN, weekly_inputs.NSE_YIELD_CURVE)
+
+
+def ingest_configured() -> bool:
+    return bool(
+        (os.environ.get(INGEST_EMAIL_ENV) or "").strip()
+        and (os.environ.get(INGEST_PASSWORD_ENV) or "").strip()
+    )
+
+
+def _ingest_settings() -> Optional[dict[str, Any]]:
+    user = (os.environ.get(INGEST_EMAIL_ENV) or "").strip()
+    password = (os.environ.get(INGEST_PASSWORD_ENV) or "").strip()
+    if not user or not password:
+        return None
+    host = (os.environ.get(IMAP_HOST_ENV) or "").strip() or DEFAULT_IMAP_HOST
+    raw_port = (os.environ.get(IMAP_PORT_ENV) or "").strip()
+    try:
+        port = int(raw_port) if raw_port else DEFAULT_IMAP_PORT
+    except ValueError:
+        log.warning("%s=%r is not a number; using %d", IMAP_PORT_ENV, raw_port, DEFAULT_IMAP_PORT)
+        port = DEFAULT_IMAP_PORT
+    mailbox = (os.environ.get(INGEST_MAILBOX_ENV) or "").strip() or DEFAULT_MAILBOX
+    allowed = [
+        item.strip().lower()
+        for item in (os.environ.get(ALLOWED_SENDERS_ENV) or "").split(",")
+        if item.strip()
+    ]
+    return {
+        "host": host,
+        "port": port,
+        "user": user,
+        "password": password,
+        "mailbox": mailbox,
+        "allowed": allowed,
+    }
+
+
+def _sender_allowed(sender_header: str, allowed: list[str]) -> bool:
+    if not allowed:
+        return True
+    _, addr = parseaddr(sender_header or "")
+    addr = addr.strip().lower()
+    if not addr:
+        return False
+    for rule in allowed:
+        if rule.startswith("@"):
+            if addr.endswith(rule):
+                return True
+        elif addr == rule:
+            return True
+    return False
+
+
+def _decode_filename(part: Message) -> str:
+    raw = part.get_filename() or ""
+    if not raw:
+        return ""
+    chunks = []
+    for text, charset in decode_header(raw):
+        if isinstance(text, bytes):
+            chunks.append(text.decode(charset or "utf-8", errors="replace"))
+        else:
+            chunks.append(text)
+    return "".join(chunks).strip()
+
+
+def _ingested_path(week: Week, root: Optional[Path]) -> Path:
+    return weekly_inputs.week_dir(week, root) / "ingested.json"
+
+
+@atomic.locked
+def _load_ingested(week: Week, root: Optional[Path]) -> dict[str, list[str]]:
+    path = _ingested_path(week, root)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {str(k): list(v) for k, v in data.items() if isinstance(v, list)}
+    except (ValueError, TypeError):
+        return {}
+
+
+@atomic.locked
+def _save_ingested(week: Week, root: Optional[Path], state: dict[str, list[str]]) -> None:
+    atomic.write_atomic(_ingested_path(week, root), json.dumps(state, indent=1, sort_keys=True))
+
+
+def _store_attachment(
+    week: Week,
+    data: bytes,
+    filename: str,
+    *,
+    root: Optional[Path],
+    db_path: Optional[Path],
+) -> Optional[dict[str, Any]]:
+    """Identify an email attachment by its bytes and store it if it matches a slot for ``week``."""
+    if not data or len(data) > weekly_inputs.MAX_BYTES:
+        return None
+    if data.startswith(weekly_inputs.XLSX_MAGIC):
+        candidates = _XLSX_SLOTS
+    elif data.startswith(weekly_inputs.PDF_MAGIC):
+        candidates = _PDF_SLOTS
+    else:
+        return None
+
+    manifest = weekly_inputs.read_manifest(week, root)
+    existing_hashes = {e.get("sha256") for e in manifest.values()}
+    digest = hashlib.sha256(data).hexdigest()
+
+    for slug in candidates:
+        slot = weekly_inputs.BY_SLUG[slug]
+        try:
+            found = weekly_inputs.identify(slot, data, week)
+        except weekly_inputs.InputError:
+            continue
+        if not found["matches"]:
+            continue
+        if digest in existing_hashes and found["stored_name"] in manifest:
+            return None
+        entry = weekly_inputs.store(week, slug, data, filename, root, db_path=db_path)
+        weekly_inputs.warm_in_background([week], root, (slug,))
+        return entry
+    return None
+
+
+def _default_imap(host: str, port: int) -> imaplib.IMAP4_SSL:
+    return imaplib.IMAP4_SSL(host, port, timeout=IMAP_TIMEOUT_SECONDS)
+
+
+def ingest_week(
+    week: Week,
+    *,
+    inputs_root: Optional[Path] = None,
+    db_path: Optional[Path] = None,
+    imap_factory: Optional[Callable[[str, int], Any]] = None,
+) -> dict[str, Any]:
+    """Poll the configured Google Workspace/IMAP mailbox for KCB PDFs and workbooks matching ``week``."""
+    cfg = _ingest_settings()
+    if cfg is None:
+        return {"enabled": False, "checked_messages": 0, "stored": []}
+
+    since_date = (week.monday - timedelta(days=1)).strftime("%d-%b-%Y")
+    state = _load_ingested(week, inputs_root)
+    stored: list[dict[str, Any]] = []
+    checked = 0
+
+    client_factory = imap_factory or _default_imap
+    client = None
+    try:
+        client = client_factory(cfg["host"], cfg["port"])
+        client.login(cfg["user"], cfg["password"])
+        status, _ = client.select(cfg["mailbox"], readonly=True)
+        if status != "OK":
+            log.warning("inbox select %s failed: %s", cfg["mailbox"], status)
+            return {"enabled": True, "checked_messages": 0, "stored": []}
+
+        status, msg_nums = client.search(None, "SINCE", since_date)
+        if status != "OK" or not msg_nums or not msg_nums[0]:
+            return {"enabled": True, "checked_messages": 0, "stored": []}
+
+        for num in msg_nums[0].split():
+            checked += 1
+            hdr_status, hdr_parts = client.fetch(num, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID FROM)])")
+            if hdr_status == "OK" and hdr_parts:
+                hdr_bytes = next((item[1] for item in hdr_parts if isinstance(item, tuple) and len(item) >= 2), b"")
+                hdr_msg = email.message_from_bytes(hdr_bytes)
+                msg_key = (hdr_msg.get("Message-ID") or f"seq:{num.decode(errors='ignore')}").strip()
+                if msg_key in state:
+                    continue
+                if not _sender_allowed(hdr_msg.get("From", ""), cfg["allowed"]):
+                    state[msg_key] = []
+                    continue
+            else:
+                msg_key = f"seq:{num.decode(errors='ignore')}"
+                if msg_key in state:
+                    continue
+
+            fetch_status, parts = client.fetch(num, "(RFC822)")
+            if fetch_status != "OK" or not parts:
+                continue
+            raw_bytes = next((item[1] for item in parts if isinstance(item, tuple) and len(item) >= 2), None)
+            if not raw_bytes:
+                continue
+            msg = email.message_from_bytes(raw_bytes)
+            msg_key = (msg.get("Message-ID") or msg_key).strip()
+            if msg_key in state:
+                continue
+            if not _sender_allowed(msg.get("From", ""), cfg["allowed"]):
+                state[msg_key] = []
+                continue
+
+            saved_names: list[str] = []
+            for part in msg.walk():
+                if part.is_multipart():
+                    continue
+                payload = part.get_payload(decode=True)
+                if not payload:
+                    continue
+                filename = _decode_filename(part)
+                entry = _store_attachment(week, payload, filename, root=inputs_root, db_path=db_path)
+                if entry is not None:
+                    saved_names.append(entry["stored_name"])
+                    stored.append({"slot": entry["slot"], "stored_name": entry["stored_name"], "read_date": entry["read_date"]})
+            state[msg_key] = saved_names
+
+        _save_ingested(week, inputs_root, state)
+    except Exception as exc:  # noqa: BLE001 - inbox glitches must never block scheduled drafting
+        log.warning("inbox ingestion failed for %s: %s", week.ending.isoformat(), type(exc).__name__)
+    finally:
+        if client is not None:
+            try:
+                client.logout()
+            except Exception:  # noqa: BLE001
+                pass
+
+    return {"enabled": True, "checked_messages": checked, "stored": stored}
