@@ -622,6 +622,7 @@ export interface SectionAssignment {
 
 export interface AutoScheduleConfig {
   enabled: boolean;
+  ingest_enabled: boolean;
   timezone: string;
   poll_minutes: number;
   max_retries: number;
