@@ -240,3 +240,22 @@ CREATE TABLE IF NOT EXISTS series_points (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_series_points_current ON series_points (series_id, as_of) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS idx_series_points_week ON series_points (week_ending);
+
+-- ---------------------------------------------------------------------------
+-- auto_runs (auto_store.py): scheduled and manual weekly auto-draft tracking,
+-- retry state and per-section analyst notification guard.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS auto_runs (
+    report_type    TEXT    NOT NULL,
+    period         TEXT    NOT NULL DEFAULT '',
+    section        TEXT    NOT NULL,
+    status         TEXT    NOT NULL CHECK (status IN ('pending', 'queued', 'running', 'finished', 'failed', 'skipped')),
+    run_id         TEXT,
+    review_id      INTEGER,
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    last_error     TEXT,
+    next_retry_at  TEXT,
+    notified_at    TEXT,
+    updated_at     TEXT    NOT NULL,
+    PRIMARY KEY (report_type, period, section)
+);

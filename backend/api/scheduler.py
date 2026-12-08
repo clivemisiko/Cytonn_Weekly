@@ -1,0 +1,338 @@
+from __future__ import annotations
+
+import logging
+import os
+import threading
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Optional
+from zoneinfo import ZoneInfo
+
+from apscheduler.schedulers.background import BackgroundScheduler
+
+from cytonn_weekly import auto_store
+from cytonn_weekly.real_estate import snips as snip_store
+from cytonn_weekly.report_sections import SECTIONS, latest_runs
+from cytonn_weekly.report_types import WEEKLY
+from cytonn_weekly.weekly import inputs as weekly_inputs
+from cytonn_weekly.weekly.week import Week, latest_friday
+
+from api.deps import Deps, provider_problem
+from api.runs import ACTIVE
+from api.schemas import RunRequest
+
+log = logging.getLogger(__name__)
+
+NAIROBI_TZ = ZoneInfo("Africa/Nairobi")
+
+AUTO_ENABLED_ENV = "CYTONN_AUTO_DRAFT_ENABLED"
+POLL_MINUTES_ENV = "CYTONN_AUTO_DRAFT_POLL_MINUTES"
+MAX_RETRIES_ENV = "CYTONN_AUTO_MAX_RETRIES"
+RETRY_MINUTES_ENV = "CYTONN_AUTO_RETRY_MINUTES"
+START_HOUR_FRI_ENV = "CYTONN_AUTO_START_HOUR_FRI"
+DP_TIME_SAT_ENV = "CYTONN_AUTO_DP_TIME_SAT"
+CUTOFF_HOUR_SAT_ENV = "CYTONN_AUTO_CUTOFF_HOUR_SAT"
+END_TIME_SAT_ENV = "CYTONN_AUTO_END_TIME_SAT"
+
+DEFAULT_POLL_MINUTES = 30
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_RETRY_MINUTES = 15
+DEFAULT_START_HOUR_FRI = 20
+DEFAULT_DP_TIME_SAT = (0, 15)
+DEFAULT_CUTOFF_HOUR_SAT = 8
+DEFAULT_END_TIME_SAT = (19, 30)
+
+
+def _int_env(name: str, default: int, low: int, high: int) -> int:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        log.warning("%s=%r is not an integer; using default %d", name, raw, default)
+        return default
+    if not (low <= value <= high):
+        log.warning("%s=%d is outside [%d, %d]; using default %d", name, value, low, high, default)
+        return default
+    return value
+
+
+def _hhmm_env(name: str, default: tuple[int, int]) -> tuple[int, int]:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    parts = raw.split(":")
+    if len(parts) != 2:
+        log.warning("%s=%r must be HH:MM; using default %02d:%02d", name, raw, default[0], default[1])
+        return default
+    try:
+        hour, minute = int(parts[0]), int(parts[1])
+    except ValueError:
+        log.warning("%s=%r must be HH:MM; using default %02d:%02d", name, raw, default[0], default[1])
+        return default
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        log.warning("%s=%r is out of range; using default %02d:%02d", name, raw, default[0], default[1])
+        return default
+    return hour, minute
+
+
+def auto_enabled() -> bool:
+    return (os.environ.get(AUTO_ENABLED_ENV) or "").strip() == "1"
+
+
+def poll_minutes() -> int:
+    return _int_env(POLL_MINUTES_ENV, DEFAULT_POLL_MINUTES, 1, 180)
+
+
+def max_retries() -> int:
+    return _int_env(MAX_RETRIES_ENV, DEFAULT_MAX_RETRIES, 1, 10)
+
+
+def retry_minutes() -> int:
+    return _int_env(RETRY_MINUTES_ENV, DEFAULT_RETRY_MINUTES, 1, 180)
+
+
+def schedule_settings() -> dict[str, Any]:
+    start_hour = _int_env(START_HOUR_FRI_ENV, DEFAULT_START_HOUR_FRI, 0, 23)
+    dp_hour, dp_min = _hhmm_env(DP_TIME_SAT_ENV, DEFAULT_DP_TIME_SAT)
+    cutoff_hour = _int_env(CUTOFF_HOUR_SAT_ENV, DEFAULT_CUTOFF_HOUR_SAT, 0, 23)
+    end_hour, end_min = _hhmm_env(END_TIME_SAT_ENV, DEFAULT_END_TIME_SAT)
+    return {
+        "enabled": auto_enabled(),
+        "timezone": "Africa/Nairobi",
+        "poll_minutes": poll_minutes(),
+        "max_retries": max_retries(),
+        "retry_minutes": retry_minutes(),
+        "start_fri": f"{start_hour:02d}:00",
+        "dp_ready_sat": f"{dp_hour:02d}:{dp_min:02d}",
+        "cutoff_sat": f"{cutoff_hour:02d}:00",
+        "end_sat": f"{end_hour:02d}:{end_min:02d}",
+    }
+
+
+def target_period(today: Optional[date] = None) -> tuple[date, str]:
+    """Return ``(week_ending_friday, normalized_period)`` for the current weekly report."""
+    friday = latest_friday(today or datetime.now(NAIROBI_TZ).date())
+    return friday, f"Week ending {friday.isoformat()}"
+
+
+class AutoScheduler:
+    """Periodic weekly auto-draft orchestrator running inside the single FastAPI process."""
+
+    def __init__(
+        self,
+        deps: Deps,
+        *,
+        now_fn: Optional[Callable[[], datetime]] = None,
+    ) -> None:
+        self._deps = deps
+        self._now_fn = now_fn or (lambda: datetime.now(NAIROBI_TZ))
+        self._lock = threading.Lock()
+        self._scheduler: Optional[BackgroundScheduler] = None
+
+    def start(self) -> None:
+        """Start the APScheduler background loop when CYTONN_AUTO_DRAFT_ENABLED=1."""
+        if not auto_enabled():
+            log.info("auto-draft scheduler disabled (%s != 1)", AUTO_ENABLED_ENV)
+            return
+        if self._scheduler is not None:
+            return
+        minutes = poll_minutes()
+        scheduler = BackgroundScheduler(timezone=NAIROBI_TZ)
+        scheduler.add_job(
+            self.tick,
+            trigger="interval",
+            minutes=minutes,
+            id="weekly_auto_draft",
+            max_instances=1,
+            coalesce=True,
+        )
+        scheduler.start()
+        self._scheduler = scheduler
+        log.info("auto-draft scheduler started (every %d min, Africa/Nairobi)", minutes)
+
+    def stop(self) -> None:
+        if self._scheduler is not None:
+            self._scheduler.shutdown(wait=False)
+            self._scheduler = None
+
+    def next_run_at(self) -> Optional[str]:
+        if self._scheduler is None:
+            return None
+        job = self._scheduler.get_job("weekly_auto_draft")
+        if job is None or job.next_run_time is None:
+            return None
+        return job.next_run_time.isoformat()
+
+    def _window_bounds(self, friday: date) -> tuple[datetime, datetime, datetime, datetime]:
+        cfg = schedule_settings()
+        start_h = int(str(cfg["start_fri"]).split(":")[0])
+        dp_h, dp_m = (int(x) for x in str(cfg["dp_ready_sat"]).split(":"))
+        cutoff_h = int(str(cfg["cutoff_sat"]).split(":")[0])
+        end_h, end_m = (int(x) for x in str(cfg["end_sat"]).split(":"))
+        saturday = friday + timedelta(days=1)
+        return (
+            datetime(friday.year, friday.month, friday.day, start_h, 0, tzinfo=NAIROBI_TZ),
+            datetime(saturday.year, saturday.month, saturday.day, dp_h, dp_m, tzinfo=NAIROBI_TZ),
+            datetime(saturday.year, saturday.month, saturday.day, cutoff_h, 0, tzinfo=NAIROBI_TZ),
+            datetime(saturday.year, saturday.month, saturday.day, end_h, end_m, tzinfo=NAIROBI_TZ),
+        )
+
+    def _probe_bulletin(self, week: Week) -> bool:
+        """Check whether Friday's CBK Weekly Bulletin is published yet and cache it if fetched."""
+        try:
+            data, url = self._deps.fetch_bulletin(week.ending)
+        except Exception as exc:  # noqa: BLE001 - not yet published or transient fetch error
+            log.debug("CBK bulletin probe for %s not ready: %s", week.ending, type(exc).__name__)
+            return False
+        try:
+            weekly_inputs.store(
+                week,
+                weekly_inputs.CBK_BULLETIN,
+                data,
+                url.rsplit("/", 1)[-1],
+                self._deps.root,
+                fetched_from=url,
+            )
+        except Exception as exc:  # noqa: BLE001 - still proceed even if store check fails
+            log.warning("CBK bulletin probe fetched %s but store failed: %s", week.ending, type(exc).__name__)
+            return False
+        return True
+
+    def _section_ready(
+        self,
+        slug: str,
+        week: Week,
+        local_now: datetime,
+        dp_ready_at: datetime,
+        cutoff_at: datetime,
+        *,
+        force: bool,
+    ) -> bool:
+        if force or local_now >= cutoff_at:
+            return True
+        if slug == "digital_payments":
+            return local_now >= dp_ready_at
+        if slug == "fixed_income":
+            inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
+            return inputs.bulletin is not None or self._probe_bulletin(week)
+        if slug == "equities":
+            inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
+            return inputs.equities_book is not None or bool(inputs.kcb_daily)
+        if slug == "real_estate":
+            return bool(snip_store.list_snips(week.ending, self._deps.snips_dir))
+        return False
+
+    def tick(self, *, now: Optional[datetime] = None, force: bool = False) -> list[dict[str, Any]]:
+        """Evaluate all weekly sections for the current week and enqueue any ready drafts."""
+        with self._lock:
+            local_now = (now or self._now_fn()).astimezone(NAIROBI_TZ)
+            friday, period = target_period(local_now.date())
+            window_start, dp_ready_at, cutoff_at, window_end = self._window_bounds(friday)
+            if not force and not (window_start <= local_now <= window_end):
+                return list(auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path).values())
+
+            problem = provider_problem()
+            if problem:
+                log.warning("auto-draft skipped for %s: %s", period, problem)
+                return list(auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path).values())
+
+            week = Week(friday)
+            existing_reviews = latest_runs(self._deps.db_path, WEEKLY, period)
+            records = auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path)
+            retries_cap = max_retries()
+            utc_now = local_now.astimezone(timezone.utc)
+
+            for spec in SECTIONS:
+                slug = spec.slug
+                record = records.get(slug)
+
+                if slug in existing_reviews:
+                    review_row = existing_reviews[slug]
+                    if record is None or record["status"] != "finished":
+                        auto_store.upsert_auto_run(
+                            WEEKLY,
+                            period,
+                            slug,
+                            status="finished",
+                            run_id=record["run_id"] if record else None,
+                            review_id=review_row["run_id"],
+                            db_path=self._deps.db_path,
+                        )
+                    continue
+
+                if spec.needs_topic:
+                    if record is None or record["status"] != "skipped":
+                        auto_store.upsert_auto_run(
+                            WEEKLY,
+                            period,
+                            slug,
+                            status="skipped",
+                            last_error="Skipped: Focus of the Week requires an analyst-supplied topic.",
+                            db_path=self._deps.db_path,
+                        )
+                    continue
+
+                active_run_id = self._deps.runs.running_id(WEEKLY, period, slug)
+                if active_run_id is not None:
+                    active_run = self._deps.runs.get(active_run_id)
+                    if active_run is not None and active_run.status in ACTIVE:
+                        continue
+
+                if record is not None and record["status"] == "failed":
+                    if not force:
+                        if record["attempts"] >= retries_cap:
+                            continue
+                        next_retry = record.get("next_retry_at")
+                        if next_retry and utc_now < datetime.fromisoformat(next_retry):
+                            continue
+
+                if not self._section_ready(slug, week, local_now, dp_ready_at, cutoff_at, force=force):
+                    if record is None:
+                        auto_store.upsert_auto_run(
+                            WEEKLY,
+                            period,
+                            slug,
+                            status="pending",
+                            db_path=self._deps.db_path,
+                        )
+                    continue
+
+                attempts = (record["attempts"] if record else 0) + 1
+                def _record_started(run, *, _slug=slug, _attempts=attempts):
+                    auto_store.upsert_auto_run(
+                        WEEKLY,
+                        period,
+                        _slug,
+                        status=run.status,
+                        run_id=run.run_id,
+                        attempts=_attempts,
+                        last_error=None,
+                        next_retry_at=None,
+                        clear_notified=True,
+                        db_path=self._deps.db_path,
+                    )
+
+                try:
+                    self._deps.enqueue_run(
+                        RunRequest(section=slug, report_type=WEEKLY, period=period),
+                        is_auto=True,
+                        on_registered=_record_started,
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep other sections moving if one enqueue refuses
+                    log.warning("auto-draft could not enqueue %s for %s: %s", slug, period, type(exc).__name__)
+                    auto_store.upsert_auto_run(
+                        WEEKLY,
+                        period,
+                        slug,
+                        status="failed",
+                        attempts=attempts,
+                        last_error=str(exc),
+                        next_retry_at=(utc_now + timedelta(minutes=retry_minutes())).isoformat(timespec="seconds")
+                        if attempts < retries_cap else None,
+                        clear_notified=True,
+                        db_path=self._deps.db_path,
+                    )
+                    continue
+
+            return list(auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path).values())
