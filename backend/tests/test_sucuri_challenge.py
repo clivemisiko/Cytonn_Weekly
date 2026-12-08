@@ -52,6 +52,38 @@ EXPECTED_COOKIE_NAME = "sucuri_cloudproxy_Uuid_1bbfb39cc"
 EXPECTED_COOKIE_VALUE = "ecfc802c6382f78ed8c6ab0655db5c97"
 
 
+# A second real challenge from CBK's server (2026-12-08), where the variable is ``l`` not ``h``.
+SERVER_CHALLENGE_S = (
+    "bD1TdHJpbmcuZnJvbUNoYXJDb2RlKDUyKSArIFN0cmluZy5mcm9tQ2hhckNvZGUoNTMp"
+    "ICsgIjEiICsgU3RyaW5nLmZyb21DaGFyQ29kZSg1NikgKyBTdHJpbmcuZnJvbUNoYXJD"
+    "b2RlKDEwMCkgKyAnMycgKyBTdHJpbmcuZnJvbUNoYXJDb2RlKDUxKSArICJmIiArICJi"
+    "IiArICI3IiArIFN0cmluZy5mcm9tQ2hhckNvZGUoNTIpICsgImEiICsgImYiICsgJ2En"
+    "ICsgJ2QnICsgJ2InICsgU3RyaW5nLmZyb21DaGFyQ29kZSg1MSkgKyAnOScgKyBTdHJp"
+    "bmcuZnJvbUNoYXJDb2RlKDU1KSArIFN0cmluZy5mcm9tQ2hhckNvZGUoNTEpICsgU3Ry"
+    "aW5nLmZyb21DaGFyQ29kZSg5OCkgKyAiMSIgKyAnYicgKyAnNicgKyAiMyIgKyAiNyIg"
+    "KyAnZScgKyAiYSIgKyAnOScgKyAiOSIgKyBTdHJpbmcuZnJvbUNoYXJDb2RlKDUzKSAr"
+    "IFN0cmluZy5mcm9tQ2hhckNvZGUoMTAwKSArICcnO2RvY3VtZW50LmNvb2tpZT0ncycr"
+    "J3UnKydjJysndScrJ3InKydpJysnXycrJ2MnKydsJysnbycrJ3UnKydkJysncCcrJ3In"
+    "KydvJysneCcrJ3knKydfJysndScrJ3UnKydpJysnZCcrJ18nKycxJysnZicrJzMnKycw"
+    "JysnYycrJzknKydhJysnMCcrJzknKyI9IiArIGwgKyAnO3BhdGg9LzttYXgtYWdlPTg2"
+    "NDAwO1NhbWVTaXRlPUxheDtTZWN1cmUnOyBsb2NhdGlvbi5yZWxvYWQoKTs="
+)
+
+SERVER_CHALLENGE_HTML = (
+    b'<html><title>You are being redirected...</title>'
+    b'<noscript>Javascript is required.</noscript>'
+    b"<script>var s={},u,c,U,r,i,l=0,a,e=eval,w=String.fromCharCode,"
+    b"sucuri_cloudproxy_js='',S='" + SERVER_CHALLENGE_S.encode() + b"';"
+    b"L=S.length;U=0;r='';var A='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop"
+    b"qrstuvwxyz0123456789+/';for(u=0;u<64;u++){s[A.charAt(u)]=u;}"
+    b"for(i=0;i<L;i++){c=s[S.charAt(i)];U=(U<<6)+c;l+=6;"
+    b"while(l>=8){((a=(U>>>(l-=8))&0xff)||(i<(L-2)))&&(r+=w(a));}}e(r);"
+    b"</script></html>"
+)
+
+SERVER_COOKIE_NAME = "sucuri_cloudproxy_uuid_1f30c9a09"
+
+
 # -- _js_concat --
 
 def test_js_concat_literals():
@@ -78,6 +110,15 @@ def test_solve_sucuri_real_challenge():
     name, value = result
     assert name == EXPECTED_COOKIE_NAME
     assert value == EXPECTED_COOKIE_VALUE
+
+
+def test_solve_sucuri_server_challenge_variable_l():
+    """The server's challenge uses ``l=`` instead of ``h=``."""
+    result = _solve_sucuri(SERVER_CHALLENGE_HTML)
+    assert result is not None
+    name, value = result
+    assert name == SERVER_COOKIE_NAME
+    assert len(value) > 20   # a hex hash
 
 
 def test_solve_sucuri_not_a_challenge():

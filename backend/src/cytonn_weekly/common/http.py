@@ -75,7 +75,8 @@ def _solve_sucuri(body: bytes) -> tuple[str, str] | None:
     except ValueError:
         return None
     h_part = js[:dc].rstrip("; \t\n")
-    if not h_part.startswith("h="):
+    # The variable name is a single letter — h, l, or others depending on the site.
+    if len(h_part) < 2 or h_part[1] != "=" or not h_part[0].isalpha():
         return None
     h_value = _js_concat(h_part[2:])
     cookie_part = js[dc + len("document.cookie="):]
