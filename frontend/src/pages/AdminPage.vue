@@ -3,8 +3,17 @@ import { PhPlus, PhTrash, PhEnvelope, PhKey } from "@phosphor-icons/vue";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import Button from "@/components/ui/Button.vue";
-import { addUser, getUsers, removeUser, resendInvite, resetPassword } from "@/lib/api";
-import type { AdminUser } from "@/lib/api";
+import {
+  addUser,
+  getAdminSchedule,
+  getUsers,
+  removeUser,
+  resendInvite,
+  resetPassword,
+  runAutoDraftNow,
+  saveSectionAssignments,
+} from "@/lib/api";
+import type { AdminScheduleResponse, AdminUser, AutoRunStatus, SectionAssignment } from "@/lib/api";
 import { auth } from "@/lib/auth";
 import { BACK_NONE, useBack } from "@/lib/nav";
 
@@ -15,6 +24,16 @@ const users = ref<AdminUser[]>([]);
 const loading = ref(true);
 const error = ref("");
 const busy = ref<number | null>(null);
+
+const schedule = ref<AdminScheduleResponse["schedule"] | null>(null);
+const schedulePeriod = ref("");
+const assignments = ref<SectionAssignment[]>([]);
+const autoRuns = ref<AutoRunStatus[]>([]);
+const assignmentDraft = ref<Record<string, string>>({});
+const scheduleError = ref("");
+const savingAssignments = ref(false);
+const runningNow = ref(false);
+const scheduleNotice = ref("");
 
 // Add user form
 const showAdd = ref(false);
@@ -35,14 +54,72 @@ onMounted(async () => {
 async function refresh() {
   loading.value = true;
   error.value = "";
+  scheduleError.value = "";
   try {
-    const result = await getUsers();
-    users.value = result.users;
+    const [usersResult, scheduleResult] = await Promise.all([getUsers(), getAdminSchedule()]);
+    users.value = usersResult.users;
+    schedule.value = scheduleResult.schedule;
+    schedulePeriod.value = scheduleResult.period;
+    assignments.value = scheduleResult.assignments;
+    autoRuns.value = scheduleResult.runs;
+    const next: Record<string, string> = {};
+    for (const item of scheduleResult.assignments) {
+      next[item.slug] = item.current_analyst || "";
+    }
+    assignmentDraft.value = next;
   } catch (err: unknown) {
     error.value = (err as Error).message || "Could not load users.";
   } finally {
     loading.value = false;
   }
+}
+
+async function doSaveAssignments() {
+  scheduleError.value = "";
+  scheduleNotice.value = "";
+  savingAssignments.value = true;
+  try {
+    const payload: Record<string, string | null> = {};
+    for (const item of assignments.value) {
+      const value = (assignmentDraft.value[item.slug] || "").trim();
+      payload[item.slug] = value || null;
+    }
+    const res = await saveSectionAssignments(payload);
+    assignments.value = res.assignments;
+    scheduleNotice.value = "Section analyst assignments saved.";
+  } catch (err: unknown) {
+    scheduleError.value = (err as Error).message || "Could not save assignments.";
+  } finally {
+    savingAssignments.value = false;
+  }
+}
+
+async function doRunNow() {
+  scheduleError.value = "";
+  scheduleNotice.value = "";
+  runningNow.value = true;
+  try {
+    const res = await runAutoDraftNow();
+    autoRuns.value = res.runs;
+    scheduleNotice.value = `Auto-draft check ran for ${res.period}.`;
+  } catch (err: unknown) {
+    scheduleError.value = (err as Error).message || "Could not trigger auto-draft.";
+  } finally {
+    runningNow.value = false;
+  }
+}
+
+function runStatusLabel(status: string): string {
+  if (status === "finished") return "Ready for review";
+  if (status === "not_started") return "Not started";
+  return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+function runStatusClass(status: string): string {
+  if (status === "finished") return "text-green-600 dark:text-green-400";
+  if (status === "failed") return "text-red-600 dark:text-red-400";
+  if (status === "running" || status === "queued") return "text-amber-600 dark:text-amber-400";
+  return "text-muted-foreground";
 }
 
 async function doAdd() {
@@ -217,6 +294,83 @@ function statusClass(u: AdminUser): string {
           </div>
         </li>
       </ul>
+
+      <!-- Weekly auto-draft schedule & section owners -->
+      <section class="mt-10 border-t border-border pt-8">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 class="text-xl font-bold text-foreground">Weekly auto-draft &amp; analyst notifications</h2>
+            <p class="mt-1 text-sm text-muted-foreground">
+              Assign the analyst to notify as each section finishes drafting for {{ schedulePeriod || "this week" }}.
+            </p>
+          </div>
+          <Button size="sm" :disabled="runningNow || loading" @click="doRunNow">
+            {{ runningNow ? "Starting..." : "Run weekly auto-draft now" }}
+          </Button>
+        </div>
+
+        <p v-if="scheduleError" class="mt-3 text-sm text-red-600 dark:text-red-400">{{ scheduleError }}</p>
+        <p v-if="scheduleNotice" class="mt-3 text-sm text-green-600 dark:text-green-400">{{ scheduleNotice }}</p>
+
+        <div v-if="schedule" class="mt-4 rounded-lg border border-border bg-background p-4 text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-medium text-foreground">
+              Scheduler:
+              <span :class="schedule.enabled ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'">
+                {{ schedule.enabled ? "Enabled" : "Disabled (CYTONN_AUTO_DRAFT_ENABLED != 1)" }}
+              </span>
+            </span>
+            <span class="text-xs text-muted-foreground">
+              Window ({{ schedule.timezone }}): Fri {{ schedule.start_fri }} → Sat {{ schedule.cutoff_sat }} cutoff (DP ≥ {{ schedule.dp_ready_sat }}), polls every {{ schedule.poll_minutes }} min
+            </span>
+          </div>
+        </div>
+
+        <form v-if="assignments.length" class="mt-4 rounded-lg border border-border bg-background p-4" @submit.prevent="doSaveAssignments">
+          <h3 class="text-sm font-semibold text-foreground">Section analyst assignments</h3>
+          <div class="mt-3 grid gap-3 sm:grid-cols-2">
+            <div v-for="item in assignments" :key="item.slug" class="flex flex-col gap-1">
+              <label class="text-xs font-medium text-muted-foreground">{{ item.title }}</label>
+              <select
+                v-model="assignmentDraft[item.slug]"
+                class="rounded-md border border-border bg-background px-2.5 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-cw-accent"
+              >
+                <option value="">All analysts (fallback)</option>
+                <option v-for="u in users" :key="u.email" :value="u.email">
+                  {{ u.name }} ({{ u.email }})
+                </option>
+              </select>
+            </div>
+          </div>
+          <div class="mt-4">
+            <Button type="submit" size="sm" :disabled="savingAssignments">
+              {{ savingAssignments ? "Saving..." : "Save assignments" }}
+            </Button>
+          </div>
+        </form>
+
+        <ul v-if="autoRuns.length" class="mt-4 divide-y divide-border rounded-lg border border-border bg-background">
+          <li v-for="r in autoRuns" :key="r.section" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+            <div class="min-w-0">
+              <p class="font-medium text-foreground">{{ r.section_title }}</p>
+              <p v-if="r.last_error" class="text-xs text-muted-foreground">{{ r.last_error }}</p>
+              <p v-else-if="r.notified_at" class="text-xs text-muted-foreground">Analyst notified at {{ r.notified_at }}</p>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="text-xs font-medium" :class="runStatusClass(r.status)">
+                {{ runStatusLabel(r.status) }}
+              </span>
+              <router-link
+                v-if="r.review_id"
+                :to="`/reviews/${r.review_id}`"
+                class="text-xs font-medium text-cw-accent hover:underline"
+              >
+                Open review
+              </router-link>
+            </div>
+          </li>
+        </ul>
+      </section>
     </div>
   </main>
 </template>

@@ -612,3 +612,56 @@ export const resendInvite = (userId: number) =>
 
 export const resetPassword = (userId: number) =>
   request<{ ok: true }>(`/api/auth/users/${userId}/reset-password`, { method: "POST" });
+
+export interface SectionAssignment {
+  slug: string;
+  title: string;
+  name: string;
+  current_analyst: string | null;
+}
+
+export interface AutoScheduleConfig {
+  enabled: boolean;
+  timezone: string;
+  poll_minutes: number;
+  max_retries: number;
+  retry_minutes: number;
+  start_fri: string;
+  dp_ready_sat: string;
+  cutoff_sat: string;
+  end_sat: string;
+  next_run_at: string | null;
+}
+
+export interface AutoRunStatus {
+  report_type: string;
+  period: string;
+  section: string;
+  section_title: string;
+  status: string;
+  run_id: string | null;
+  review_id: number | null;
+  attempts: number;
+  last_error: string | null;
+  next_retry_at: string | null;
+  notified_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AdminScheduleResponse {
+  schedule: AutoScheduleConfig;
+  period: string;
+  assignments: SectionAssignment[];
+  runs: AutoRunStatus[];
+}
+
+export const getAdminSchedule = () => request<AdminScheduleResponse>("/api/admin/schedule");
+
+export const saveSectionAssignments = (assignments: Record<string, string | null>) =>
+  request<{ assignments: SectionAssignment[] }>("/api/admin/sections/assignments", {
+    method: "PUT",
+    body: JSON.stringify({ assignments }),
+  });
+
+export const runAutoDraftNow = () =>
+  request<{ period: string; runs: AutoRunStatus[] }>("/api/admin/schedule/run-now", { method: "POST" });
