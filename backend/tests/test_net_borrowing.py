@@ -268,7 +268,10 @@ def test_releases_are_fetched_kept_and_carry_their_hash(tmp_path):
     held = {(r["value_date"], r["kind"]): r for r in RELEASES}
     for r in out["releases"]:
         if r["error"] is None:
-            assert {k: v for k, v in held[(r["value_date"], r["kind"])].items()} == r
+            # the file was captured when CBK served from www.; the host is the one thing the move changed (the T-bill fixture
+            # page links relatively, so it now resolves to the bare host, and the T-bond one links www. absolutely)
+            was, now = ({**x, "url": x["url"].replace("https://www.centralbank.go.ke", cbk.CBK)} for x in (held[(r["value_date"], r["kind"])], r))
+            assert was == now
     again = nb.fetch_releases(date(2026, 8, 11), date(2026, 10, 2), tmp_path, get=cbk_get, probe=None, sleep=lambda s: None)
     assert again["downloaded"] == [] and again["releases"] == out["releases"]
 
