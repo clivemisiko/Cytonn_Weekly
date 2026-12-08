@@ -5,13 +5,15 @@ results, and by the Markets Reviews for the period's bond table.  The weekly T-b
 figures come from the CBK Weekly Bulletin's Table 4 (weekly/cbk_bulletin.py), which
 prints this week's and the previous week's auctions side by side.
 
-Where the results live (checked 2026-10-02):
-
-* T-bills: centralbank.go.ke/bills-bonds/treasury-bills/ links one PDF per weekly
-  auction under /uploads/91_day_historical_treasury_bill_results/, newest first.
-* T-bonds: centralbank.go.ke/bills-bonds/treasury-bonds/ links one PDF per
-  auction under /uploads/historical_treasury_bond_results/, newest first
-  (switch and tap-sale results are listed too, and skipped here).
+Where the results live.  Until CBK rebuilt its site (checked 2026-12-08) each listing page
+linked one PDF per auction under /uploads/91_day_historical_treasury_bill_results/ and
+/uploads/historical_treasury_bond_results/, newest first (switch and tap-sale results are
+listed too, and skipped here).  Now the pages hold no result links: the results are two
+server-side DataTables on centralbank.go.ke/statistics/treasury-bills-results/ and
+.../treasury-bond-results/, which the page loads by POSTing ``statistics_datatable`` to
+admin-ajax.php with a nonce printed in the page (``results_links``).  Each row links one PDF
+under /wp-content/uploads/statistics/, its file name ending "DATED-07-12-2026"; the newest
+come first.  A saved page in the old layout is still read, which is what the fixtures are.
 
 Both PDFs have a text layer; pdfplumber's table extraction kerns digits apart
 ("1 6,546.14"), repaired by clean_pdf_number.  Rows are matched on their printed
@@ -22,6 +24,7 @@ figure None rather than shifting the rest.
 from __future__ import annotations
 
 import io
+import json
 import re
 from datetime import date
 from decimal import Decimal
@@ -31,13 +34,20 @@ from urllib.parse import urljoin
 import pdfplumber
 
 from cytonn_weekly.common.formatting import NUMBER, PCT, TEXT, clean_pdf_number
-from cytonn_weekly.common.http import http_get
+from cytonn_weekly.common.http import http_get, http_post
 
-CBK = "https://www.centralbank.go.ke"
-TBILL_LISTING = f"{CBK}/bills-bonds/treasury-bills/"
-TBOND_LISTING = f"{CBK}/bills-bonds/treasury-bonds/"
+CBK = "https://centralbank.go.ke"
+TBILL_LISTING = f"{CBK}/treasury-bills/"
+TBOND_LISTING = f"{CBK}/treasury-bonds/"
+# The pages that hold the results lists (and, on each, the nonce the list's own script sends).
+TBILL_RESULTS_PAGE = f"{CBK}/statistics/treasury-bills-results/"
+TBOND_RESULTS_PAGE = f"{CBK}/statistics/treasury-bond-results/"
+AJAX_URL = f"{CBK}/wp-admin/admin-ajax.php"
+_ROWS_PER_CALL = 100   # one call returns this many rows (the T-bill list held 811 on 2026-12-08, the T-bond list 303)
+_MAX_CALLS = 20
 
 Getter = Callable[[str], bytes]
+Poster = Callable[[str, dict[str, str]], bytes]
 
 # Units and precision follow Cytonn Weekly #38.2026 (published 2026-09-27, still the newest
 # issue on 2026-10-02), which reports this very auction (cbk_tbill_2026-09-28.pdf) in prose:
@@ -135,6 +145,52 @@ def latest_pdf_links(listing_html: str, folder: str) -> list[str]:
         if url not in seen:
             seen.add(url)
             out.append(url)
+    return out
+
+
+_NONCE = re.compile(r'StatisticsServerSide\s*=\s*\{[^}]*"nonce"\s*:\s*"([0-9A-Za-z]+)"')
+_POST_ID = re.compile(r"\bpost_id\s*=\s*(\d+)|\bpostid-(\d+)")
+_ROW_PDF = re.compile(r"""href=\\?["']([^"'\\]+\.pdf)""", re.I)
+
+
+def results_links(listing_url: str, results_page: str, folder: str, get: Getter = http_get, post: Poster = http_post,
+                  since: Optional[date] = None) -> list[str]:
+    """Absolute URLs of the results PDFs, newest first.
+
+    A page in the layout CBK used until late 2026 links them itself under ``folder`` and is read as before.  On the live
+    site the listing page links none, so the list is asked for the way the results page's own script does: the nonce and
+    post id printed in ``results_page`` go with ``statistics_datatable`` to admin-ajax.php, ``_ROWS_PER_CALL`` rows a
+    call, newest first.  With ``since`` it stops after the first call that reaches a file older than that day, so a
+    week's draft reads one call and the history backfill, which asks from years back, reads them all.  LookupError, saying why, when the page or the
+    answer is not what this expects: a list never silently comes back empty because the page changed.
+    """
+    static = latest_pdf_links(get(listing_url).decode("utf-8", errors="replace"), folder)
+    if static:
+        return static
+    page = get(results_page).decode("utf-8", errors="replace")
+    nonce, ident = _NONCE.search(page), _POST_ID.search(page)
+    if not nonce or not ident:
+        raise LookupError(f"CBK's results page {results_page} does not print the list's nonce and post id, so its results "
+                          "cannot be listed (the page has changed)")
+    post_id = next(g for g in ident.groups() if g)
+    out: list[str] = []
+    for call in range(_MAX_CALLS):
+        form = {"action": "statistics_datatable", "nonce": nonce.group(1), "post_id": post_id, "field_names": "[]",
+                "stats_filters": "{}", "draw": str(call + 1), "start": str(call * _ROWS_PER_CALL), "length": str(_ROWS_PER_CALL)}
+        try:
+            reply = json.loads(post(AJAX_URL, form).decode("utf-8", errors="replace"))
+        except ValueError:
+            raise LookupError(f"CBK's results list at {results_page} did not answer with JSON") from None
+        rows = reply.get("data") if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            raise LookupError(f"CBK's results list at {results_page} refused the request: {reply!r:.200}")
+        links = [urljoin(CBK + "/", h) for row in rows for cell in row for h in _ROW_PDF.findall(str(cell))]
+        out += [u for u in links if u not in out]
+        dated = [d for d in (link_value_date(u, dotted=True) for u in links) if d]
+        if len(rows) < _ROWS_PER_CALL or call * _ROWS_PER_CALL + len(rows) >= int(reply.get("recordsTotal") or 0):
+            break
+        if since is not None and dated and min(dated) < since:   # newest first: the rest of the list is older still
+            break
     return out
 
 
@@ -305,10 +361,10 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
 
 SKIPPED_NEWEST = 10      # how many of the listing's newest files are named when their file name carries no value date
 SKIPPED_NEAR_DAYS = 7    # a file whose value date is this close to the window is named when it is left out
-_LINK_DATE = re.compile(r"DATED\s+(\d{2})-(\d{2})-(\d{4})", re.I)
+_LINK_DATE = re.compile(r"DATED[\s_-]+(\d{2})-(\d{2})-(\d{4})", re.I)
 # Files of 2024 and before write the date every way: dots ("21.09.2024"), a space after a dot ("28.10. 2024"), a two-digit year
 # ("08-04-24", "11-09-23.xlsx.pdf") and, in 2023, "DTD" for "DATED".
-_LINK_DATE_DOTTED = re.compile(r"(?:DATED|DTD)\s+(\d{1,2})[-.]\s*(\d{2})[-.]\s*(\d{4}|\d{2})(?!\d)", re.I)
+_LINK_DATE_DOTTED = re.compile(r"(?:DATED|DTD)[\s_-]+(\d{1,2})[-.]\s*(\d{2})[-.]\s*(\d{4}|\d{2})(?!\d)", re.I)
 
 
 def link_value_date(url: str, dotted: bool = False) -> Optional[date]:
@@ -331,7 +387,7 @@ def link_kind(url: str) -> str:
     return "tap" if "TAP" in name.replace(" ", "") else "primary"
 
 
-def fetch_period_tbonds(start: date, end: date, get: Getter = http_get) -> dict[str, Any]:
+def fetch_period_tbonds(start: date, end: date, get: Getter = http_get, post: Poster = http_post) -> dict[str, Any]:
     """Every T-bond auction (primary, tap sale or switch) with a value date in ``start``..``end``, newest first.
 
     This is what the Markets Reviews' "Bond Issuances in <period>" table reports (checked
@@ -344,7 +400,7 @@ def fetch_period_tbonds(start: date, end: date, get: Getter = http_get) -> dict[
     is the government retiring bonds, not issuing them, so it is left out: H1'2026's "H1'2025
     Total" (offered 335.0, accepted 464.1) only reconciles without that one's 50.0 and 50.1.
     """
-    links = latest_pdf_links(get(TBOND_LISTING).decode("utf-8", errors="replace"), "historical_treasury_bond_results")
+    links = results_links(TBOND_LISTING, TBOND_RESULTS_PAGE, "historical_treasury_bond_results", get, post, since=start)
     auctions: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []   # newest files left out for their name or a value date just outside the window; never changes what is included
     for n, url in enumerate(links):
@@ -370,7 +426,8 @@ def fetch_period_tbonds(start: date, end: date, get: Getter = http_get) -> dict[
             "skipped_files": skipped}
 
 
-def fetch_period_tbills(start: date, end: date, get: Getter = http_get, dotted: bool = False) -> dict[str, Any]:
+def fetch_period_tbills(start: date, end: date, get: Getter = http_get, dotted: bool = False,
+                        post: Poster = http_post) -> dict[str, Any]:
     """Every weekly T-bill auction with a value date in ``start``..``end``, newest first.
 
     The counterpart of fetch_period_tbonds: each results PDF is taken by the value date in its
@@ -378,7 +435,7 @@ def fetch_period_tbills(start: date, end: date, get: Getter = http_get, dotted: 
     ``value_date``; one that cannot be read keeps its place with an ``error``.  Files of 2024
     and before write the date with dots and are not matched unless ``dotted`` is set (the history backfill).
     """
-    links = latest_pdf_links(get(TBILL_LISTING).decode("utf-8", errors="replace"), "91_day_historical_treasury_bill_results")
+    links = results_links(TBILL_LISTING, TBILL_RESULTS_PAGE, "91_day_historical_treasury_bill_results", get, post, since=start)
     auctions: list[dict[str, Any]] = []
     for url in links:
         when = link_value_date(url, dotted)
@@ -395,18 +452,18 @@ def fetch_period_tbills(start: date, end: date, get: Getter = http_get, dotted: 
     return {"listing_url": TBILL_LISTING, "start": start.isoformat(), "end": end.isoformat(), "auctions": auctions}
 
 
-def fetch_latest_tbill_results(get: Getter = http_get) -> dict[str, Any]:
+def fetch_latest_tbill_results(get: Getter = http_get, post: Poster = http_post) -> dict[str, Any]:
     """The newest T-bill auction's results.  Raises LookupError if the listing links no results PDF."""
-    links = latest_pdf_links(get(TBILL_LISTING).decode("utf-8", errors="replace"), "91_day_historical_treasury_bill_results")
+    links = results_links(TBILL_LISTING, TBILL_RESULTS_PAGE, "91_day_historical_treasury_bill_results", get, post, since=date.max)
     if not links:
         raise LookupError(f"no T-bill results PDF linked from {TBILL_LISTING}")
     tables, text = _tables_and_text(get(links[0]))
     return {"source_url": links[0], **parse_tbill_results(tables, text)}
 
 
-def fetch_latest_tbond_results(get: Getter = http_get) -> dict[str, Any]:
+def fetch_latest_tbond_results(get: Getter = http_get, post: Poster = http_post) -> dict[str, Any]:
     """The newest primary T-bond auction's results (switch and tap-sale results skipped)."""
-    links = [u for u in latest_pdf_links(get(TBOND_LISTING).decode("utf-8", errors="replace"), "historical_treasury_bond_results")
+    links = [u for u in results_links(TBOND_LISTING, TBOND_RESULTS_PAGE, "historical_treasury_bond_results", get, post, since=date.max)
              if link_kind(u) == "primary"]
     if not links:
         raise LookupError(f"no T-bond results PDF linked from {TBOND_LISTING}")

@@ -1,0 +1,78 @@
+{
+ "captured": "2026-12-08",
+ "note": "CBK's statistics_datatable answers for the T-bill (post 23480) and T-bond (post 16337) results lists, cut to the newest rows; recordsTotal and the row shape are as served. Public data.",
+ "tbills": {
+  "draw": 1,
+  "recordsTotal": 811,
+  "recordsFiltered": 811,
+  "data": [
+   [
+    "07/12/2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/949987500_RESULTS-2711-091-2685-182-2641-364-DATED-07-12-2026.pdf\" class=\"button button-small\" download>Download</a>",
+    "2711",
+    "2685",
+    "2641"
+   ],
+   [
+    "30/11/2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/1181646288_RESULTS-2710-091-2685-182-2640-364-DATED-30-11-2026.pdf\" class=\"button button-small\" download>Download</a>",
+    "2710",
+    "2685",
+    "2640"
+   ],
+   [
+    "23/11/2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/1907969733_RESULTS-2709-091-2683-182-2638-364-DATED-23-11-2026.pdf\" class=\"button button-small\" download>Download</a>",
+    "2709",
+    "2683",
+    "2638"
+   ],
+   [
+    "16/11/2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/171143691_RESULTS-2708-091-2682-182-2637-364-DATED-16-11-2026.pdf\" class=\"button button-small\" download>Download</a>",
+    "2708",
+    "2682",
+    "2637"
+   ]
+  ]
+ },
+ "tbonds": {
+  "draw": 1,
+  "recordsTotal": 303,
+  "recordsFiltered": 303,
+  "data": [
+   [
+    "RESULTS FXD1-2019-015 AND SDB1-2011-030 DATED 23-11-2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/897831540_RESULTS-FXD1-2019-015-AND-SDB1-2011-030-DATED-23-11-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ],
+   [
+    "RESULTS OF SWITCH FXD4-2019-010 DATED 11-11-2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/1589642194_RESULTS-OF-SWITCH-FXD4-2019-010-DATED-11-11-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ],
+   [
+    "RESULTS FXD3-2019-015 AND FXD1-2026-030 DATED 09-11-2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/1535245295_RESULTS-FXD3-2019-015-AND-FXD1-2026-030-DATED-09-11-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ],
+   [
+    "RESULTS FOR SDB1-2011-030 AND FXD1-2026-030 DATED 19-10-2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/1810820315_RESULTS-SDB1-2011-030-AND-FXD1-2026-030-DATED-19-10-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ],
+   [
+    "SWITCH RESULTS FXD1-2018-015 DATED 07-10-2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/1036982453_SWITCH-RESULTS-FXD1-2018-015-DATED-07-10-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ],
+   [
+    "RESULTS FOR FXD3-2019-015 AND FXD1-2019-020 DATED 05-10-2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/250350777_RESULTS-FOR-FXD3-2019-015-AND-FXD1-2019-020-DATED-05-10-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ],
+   [
+    "RESULTS FXD1-2019-020 AND FXD1-2026-030 DATED 21-09-2026",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/1905119114_RESULTS-FXD1-2019-020-AND-FXD1-2026-030-DATED-21-09-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ],
+   [
+    "SWITCH RESULTS FXD4-2019-010 DATED 09-09-2026 -",
+    "<a href=\"https://centralbank.go.ke/wp-content/uploads/statistics/593081049_SWITCH-RESULTS-FXD4-2019-010-DATED-09-09-2026.pdf\" class=\"button button-small\" download>Download</a>"
+   ]
+  ]
+ }
+}
