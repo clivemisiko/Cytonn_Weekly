@@ -1,7 +1,7 @@
 """CBK's foreign exchange reserves into the history store: the series behind the import cover chart.
 
 Table 2 of each weekly bulletin prints five Thursdays: the reserves in USD million and in months of import cover.  This reads the
-bulletins CBK's listing page links and keeps one point a Thursday and figure, as CBK prints them (nothing is worked out).  Each
+bulletins CBK's media library lists and keeps one point a Thursday and figure, as CBK prints them (nothing is worked out).  Each
 bulletin repeats four dates the one before it printed; the figure of the LATEST bulletin to print a date is the one kept (CBK revises a figure by printing it again), and
 every change is listed as a revision.  A point the store already
 holds is never replaced.
@@ -17,7 +17,6 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
-from urllib.parse import quote
 
 from cytonn_weekly.common.formatting import round_half_up
 from cytonn_weekly.common.http import http_get
@@ -89,16 +88,14 @@ def top_up(db_path: Optional[Union[Path, str]], bulletins: list[dict[str, Any]])
 
 
 def read_bulletins(start: date, end: date, get: Callable[[str], bytes] = http_get) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Every bulletin CBK's listing links with an issue date in ``start``..``end``, parsed for Table 2, and what the listing holds
-    (the number of links, their first and last dates: a listing that does not reach ``start`` is said, not guessed)."""
-    listing = get(cbk_bulletin.LISTING).decode("utf-8", errors="replace")
-    links = [(cbk_bulletin.link_date(h), h) for h in cbk_bulletin._LINK.findall(listing)]
-    dated = sorted({d for d, _ in links if d})
-    info = {"links": len(links), "undated": sum(1 for d, _ in links if d is None),
+    """Every bulletin CBK's media library lists with an issue date in ``start``..``end``, parsed for Table 2, and what the library holds
+    (the number of issues, their first and last dates: a library that does not reach ``start`` is said, not guessed)."""
+    links = cbk_bulletin.bulletin_links(get)
+    dated = sorted(d for d, _ in links)
+    info = {"links": len(links), "undated": 0,
             "listing_first": dated[0].isoformat() if dated else None, "listing_last": dated[-1].isoformat() if dated else None}
     found: list[dict[str, Any]] = []
-    for issued, href in sorted({(d, h) for d, h in links if d and start <= d <= end}):
-        url = cbk_bulletin.CBK + quote(href, safe="/")
+    for issued, url in sorted((d, u) for d, u in links if start <= d <= end):
         entry: dict[str, Any] = {"issue_date": issued.isoformat(), "url": url, "reserves": [], "error": None}
         try:
             parsed = cbk_bulletin.parse_bulletin(get(url))

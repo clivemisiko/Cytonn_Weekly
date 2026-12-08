@@ -1,8 +1,8 @@
+import json
 import re
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from urllib.parse import quote
 
 import pdfplumber
 import pytest
@@ -23,18 +23,23 @@ TODAY = date(2026, 11, 18)
 KEYS = {"2018_10y", "2018_30y", "2019_12y", "2021_13y", "2024_7y"}
 
 
-def href(day):
-    return f"/uploads/weekly_bulletin/Weekly CBK Bulletin, {day.day} {day:%B}, {day.year}.pdf"
+DOCS = "https://centralbank.go.ke/wp-content/uploads/documents"
+
+
+def src_url(day):
+    return f"{DOCS}/Weekly-CBK-Bulletin-{day.day}-{day:%B}-{day.year}.pdf"
 
 
 def archive(missing=()):
+    live = {src_url(d): name for d, name in FILES.items() if d not in missing}
+
     def get(url):
-        if url == bulletin.LISTING:
-            return "".join(f'<a href="{href(d)}">x</a>' for d in FILES if d not in missing).encode()
-        for day, name in FILES.items():
-            if url == bulletin.CBK + quote(href(day), safe="/") and day not in missing:
-                return (SOURCES / name).read_bytes()
+        if url.startswith(bulletin.MEDIA_API):   # CBK's REST media library: one page of source_urls
+            return json.dumps([{"source_url": u} for u in live]).encode() if "page=1" in url else b"[]"
+        if url in live:
+            return (SOURCES / live[url]).read_bytes()
         raise NotFound(url)
+
     return get
 
 
@@ -130,12 +135,12 @@ def test_a_page_without_the_table_is_refused(monkeypatch):
 
 def test_the_first_printed_day_comes_from_an_issue_that_reaches_back_before_the_1st():
     day, yields, url, sha = opens.opening(2026, 10, 7, date(2026, 10, 9), archive())
-    assert day == date(2026, 10, 1) and set(yields) == KEYS and len(sha) == 64 and "2%20October" in url
+    assert day == date(2026, 10, 1) and set(yields) == KEYS and len(sha) == 64 and "2-October" in url
 
 
 def test_a_missing_issue_is_skipped_for_any_issue_that_prints_the_day_and_if_none_does_the_analyst_types_it():
     day, _, url, _ = opens.opening(2026, 10, 7, date(2026, 10, 9), archive(missing=[date(2026, 10, 2)]))
-    assert day == date(2026, 10, 1) and "9%20October" in url
+    assert day == date(2026, 10, 1) and "9-October" in url
     day, *_ = opens.opening(2026, 1, 8, date(2026, 1, 9), archive())
     assert day == date(2026, 1, 1)   # a month's first printed day counts a holiday row
     day, *_ = opens.opening(2026, 1, 8, date(2026, 1, 9), archive(), frozenset({date(2026, 1, 1)}))

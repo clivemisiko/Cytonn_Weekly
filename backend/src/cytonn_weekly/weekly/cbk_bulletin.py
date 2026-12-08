@@ -27,19 +27,20 @@ out whole (nothing of it is kept, so no figure is partly read) and named in
 ``Bulletin.unavailable`` with the reason, the issue date and the file's sha256; the other
 tables still load.  Only a PDF that is not the bulletin at all is refused.
 
-It can be fetched by date: the listing page links every issue
-under ``/uploads/weekly_bulletin/`` with the issue date in the file name.
+It can be fetched by date from CBK's WordPress media library (``/wp-json/wp/v2/media``): the listing page
+itself loads the issues over AJAX and holds no static links, but each file name in the library carries the
+issue date.
 """
 
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any, Callable, Optional
-from urllib.parse import quote
+from typing import Any, Callable, Iterator, Optional
 
 import pdfplumber
 
@@ -47,8 +48,13 @@ from cytonn_weekly.common.formatting import clean_pdf_number
 from cytonn_weekly.common.http import http_get
 
 SOURCE_NAME = "CBK Weekly Bulletin"
-CBK = "https://www.centralbank.go.ke"
-LISTING = f"{CBK}/weekly-bulletin/"
+CBK = "https://centralbank.go.ke"
+# The public listing page, shown as the source URL on the review.  CBK redirects the bare host from www and
+# the old short /weekly-bulletin/ path to here (checked 2026-12-08).
+LISTING = f"{CBK}/publications/releases/weekly-bulletin/"
+# The issues themselves live in CBK's WordPress media library: the listing page loads them over AJAX with no
+# static links, but the REST media endpoint lists every file, and each file name carries the issue date.
+MEDIA_API = f"{CBK}/wp-json/wp/v2/media"
 
 TENORS = ("91-day", "182-day", "364-day")
 # Table 6's Eurobond columns, by maturity year, as the report names the issues.
@@ -450,23 +456,24 @@ def refused(exc: Exception, pdf_bytes: bytes, issue_date: date) -> str:
 # ---------------------------------------------------------------------------
 
 Getter = Callable[[str], bytes]
-_LINK = re.compile(r'href="(/uploads/weekly_bulletin/[^"]+\.pdf)"', re.I)
 _MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
            "november", "december"]
+_PER_PAGE = 100   # the REST media endpoint caps a page at 100 (its default is 10)
+_MAX_PAGES = 20   # 530 files were in the library on 2026-12-08 (6 pages at 100); 20 is headroom
 
 
-def link_date(href: str) -> Optional[date]:
-    """The issue date in a bulletin link's file name ("...Weekly CBK Bulletin, 2 October, 2026.pdf").
+def link_date(name: str) -> Optional[date]:
+    """The issue date in a bulletin file name ("Weekly-CBK-Bulletin-4-December-2026.pdf", "...2 October, 2026.pdf").
 
-    CBK writes it several ways ("Feb 6 2026", "April 24, 2026", "04 September 2026"); a
-    name read no way returns None.
+    CBK writes it several ways and separates the words with spaces, hyphens or underscores ("Feb 6 2026",
+    "April 24, 2026", "04 September 2026", "4-December-2026"); a name read no way returns None.
     """
-    name = href.rsplit("/", 1)[-1].lower().replace(",", " ").replace("_", " ")
-    m = re.search(r"(\d{1,2})\s+([a-z]{3,9})\.?\s+(20\d{2})", name) or None
+    text = name.rsplit("/", 1)[-1].lower().replace(",", " ").replace("_", " ").replace("-", " ")
+    m = re.search(r"(\d{1,2})\s+([a-z]{3,9})\.?\s+(20\d{2})", text)
     if m:
         day, month, year = m.group(1), m.group(2), m.group(3)
     else:
-        m = re.search(r"([a-z]{3,9})\.?\s+(\d{1,2})\s+(20\d{2})", name)
+        m = re.search(r"([a-z]{3,9})\.?\s+(\d{1,2})\s+(20\d{2})", text)
         if not m:
             return None
         month, day, year = m.group(1), m.group(2), m.group(3)
@@ -479,20 +486,62 @@ def link_date(href: str) -> Optional[date]:
         return None
 
 
-def bulletin_url(listing_html: str, issue_date: date) -> Optional[str]:
-    for href in _LINK.findall(listing_html):
-        if link_date(href) == issue_date:
-            return CBK + quote(href, safe="/")
-    return None
+def _is_bulletin(url: str) -> bool:
+    """A media file is a weekly-bulletin issue: a PDF whose name says "bulletin" (a chart image or the landing page is not)."""
+    name = url.rsplit("/", 1)[-1].lower()
+    return name.endswith(".pdf") and "bulletin" in name
+
+
+def _iter_media_urls(get: Getter, max_pages: int) -> Iterator[str]:
+    """Every file URL CBK's media library lists for "weekly bulletin", newest upload first, paged lazily.
+
+    WordPress answers HTTP 400 for a page past the last (which ``http_get`` raises), so a failure after the first
+    page simply ends the walk; a failure on the first page is a real problem and propagates.
+    """
+    for page in range(1, max_pages + 1):
+        query = (f"{MEDIA_API}?search=weekly+bulletin&orderby=date&order=desc"
+                 f"&per_page={_PER_PAGE}&page={page}&_fields=source_url")
+        try:
+            body = get(query)
+        except Exception:   # noqa: BLE001 - a later page that 400s (past the last) or fails ends the walk; page 1 re-raises
+            if page == 1:
+                raise
+            return
+        try:
+            items = json.loads(body.decode("utf-8", errors="replace"))
+        except ValueError:
+            return
+        if not isinstance(items, list) or not items:
+            return
+        for item in items:
+            url = item.get("source_url") if isinstance(item, dict) else None
+            if url:
+                yield url
+        if len(items) < _PER_PAGE:
+            return
+
+
+def bulletin_links(get: Getter = http_get, *, max_pages: int = _MAX_PAGES) -> list[tuple[date, str]]:
+    """Every weekly-bulletin issue in CBK's media library as (issue date, URL), newest issue first.
+
+    CBK sometimes uploads one issue more than once (seen as identical re-uploads); the most recently uploaded copy
+    of each date is kept, so there is one URL per issue date.
+    """
+    newest: dict[date, str] = {}
+    for url in _iter_media_urls(get, max_pages):
+        issued = link_date(url)
+        if issued is not None and _is_bulletin(url) and issued not in newest:
+            newest[issued] = url   # media is ordered newest upload first, so the first seen is the newest copy
+    return sorted(newest.items(), reverse=True)
 
 
 def fetch_bulletin(issue_date: date, get: Getter = http_get) -> tuple[bytes, str]:
     """The bulletin issued on ``issue_date`` (a Friday): (PDF bytes, its URL).
 
-    LookupError if CBK's listing has no issue of that date (not yet published).
+    The issue is found in CBK's media library by the date in its file name, taking the most recently uploaded copy
+    (the caller parses it, which confirms the issue date).  LookupError if no issue of that date is listed yet.
     """
-    listing = get(LISTING).decode("utf-8", errors="replace")
-    url = bulletin_url(listing, issue_date)
-    if url is None:
-        raise LookupError(f"CBK's weekly bulletin page lists no issue dated {issue_date.isoformat()}")
-    return get(url), url
+    for url in _iter_media_urls(get, _MAX_PAGES):
+        if _is_bulletin(url) and link_date(url) == issue_date:
+            return get(url), url
+    raise LookupError(f"CBK's weekly-bulletin media library lists no issue dated {issue_date.isoformat()}")
