@@ -131,15 +131,18 @@ def test_a_page_without_the_table_says_so():
 
 
 def test_the_table_is_kept_with_its_hash_and_the_kept_reading_is_the_fallback(tmp_path):
+    def _no_net(url, *a, **kw):
+        raise OSError("network blocked")
+
     first = bi.read_maturities(PAGE.encode("utf-8"), tmp_path)
     assert first["maturities"] == MATURITIES and first["warnings"] == [] and len(first["sha256"]) == 64
     kept = json.loads((tmp_path / bi.CACHE_FILE).read_text(encoding="utf-8"))
     assert kept["sha256"] == first["sha256"] and len(kept["rows"]) == 15
     assert bi.read_maturities(PAGE.encode("utf-8"), tmp_path)["sha256"] == first["sha256"]      # the same table, the same hash
-    later = bi.read_maturities(b"<html>maintenance</html>", tmp_path)
+    later = bi.read_maturities(b"<html>maintenance</html>", tmp_path, get=_no_net, post=_no_net)
     assert later["maturities"] == MATURITIES and later["sha256"] == first["sha256"]
     assert "the table as read on" in later["warnings"][0] and "is used for the bond maturity check" in later["warnings"][0]
-    nothing = bi.read_maturities(None, tmp_path / "empty")
+    nothing = bi.read_maturities(None, tmp_path / "empty", get=_no_net, post=_no_net)
     assert nothing["maturities"] is None and "were not looked for this run" in nothing["warnings"][0]
 
 
