@@ -268,7 +268,10 @@ def test_releases_are_fetched_kept_and_carry_their_hash(tmp_path):
     held = {(r["value_date"], r["kind"]): r for r in RELEASES}
     for r in out["releases"]:
         if r["error"] is None:
-            assert {k: v for k, v in held[(r["value_date"], r["kind"])].items()} == r
+            # the file was captured when CBK served from www.; the host is the one thing the move changed (the T-bill fixture
+            # page links relatively, so it now resolves to the bare host, and the T-bond one links www. absolutely)
+            was, now = ({**x, "url": x["url"].replace("https://www.centralbank.go.ke", cbk.CBK)} for x in (held[(r["value_date"], r["kind"])], r))
+            assert was == now
     again = nb.fetch_releases(date(2026, 8, 11), date(2026, 10, 2), tmp_path, get=cbk_get, probe=None, sleep=lambda s: None)
     assert again["downloaded"] == [] and again["releases"] == out["releases"]
 
@@ -305,7 +308,11 @@ def test_the_whole_set_of_result_files_reads_as_the_captured_values(tmp_path):
         return files[("tbill" if "treasury_bill" in url else cbk.link_kind(url), cbk.link_value_date(url).isoformat())].read_bytes()
 
     out = nb.fetch_releases(FY, date(2026, 10, 9), tmp_path, get=get, probe=None, sleep=lambda s: None)
-    assert out["releases"] == RELEASES and len(out["releases"]) == 24 and out["warnings"] == []
+
+    def bare(releases):   # the value file was captured when CBK served from www.; the host is all the move changed
+        return [{**r, "url": r["url"].replace("https://www.centralbank.go.ke", cbk.CBK)} for r in releases]
+
+    assert bare(out["releases"]) == bare(RELEASES) and len(out["releases"]) == 24 and out["warnings"] == []
 
 
 # ---------------------------------------------------------------------------

@@ -68,6 +68,19 @@ def http_get(url: str) -> bytes:
     return _capped(url, once)
 
 
+def http_post(url: str, data: dict[str, str]) -> bytes:
+    """POST a form to ``url`` and return the body: the same limits as http_get (CBK's results lists are read this way)."""
+    def once() -> bytes:
+        with _client() as client:
+            resp = client.post(safe_url(url), data=data)
+            if resp.status_code == 404:
+                raise NotFound(url)
+            resp.raise_for_status()
+            return resp.content
+
+    return _capped(url, once)
+
+
 def http_head(url: str) -> dict[str, str]:
     """HEAD ``url``: its response headers, names in lower case (size and modification time, without the body)."""
     def once() -> dict[str, str]:
