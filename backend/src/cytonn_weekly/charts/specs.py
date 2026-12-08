@@ -16,9 +16,12 @@ from typing import Optional
 
 from cytonn_weekly.weekly.equities_workbook import VALUATION_SHEET
 
-# The "Average = x" the team puts on these charts is the mean of every point from here on, not just
-# the years the picture shows.  It is a named constant so it is one line to change.
-AVERAGE_FROM = date(2009, 1, 1)
+# The "Average = x" the team puts on these charts is the mean of every point in the workbook's own
+# AVERAGE formula range: from the oldest data row (12 Dec 2008) onward, not just the years the
+# picture shows.  Confirmed against the 13 Nov and 4 Dec 2026 workbooks: B7 = AVERAGE(B8:B947),
+# D7 = AVERAGE(D8:D947); row 947 is dated 12 Dec 2008.  PE_AVERAGE_FROM in history/reads.py is
+# the same date.
+AVERAGE_FROM = date(2008, 12, 12)
 # The window the picture shows (Ryan, 3 Nov 2026): it follows the month the report is in and is fixed within that month,
 # starting on the first of that month this many years earlier.  The October 2026 published charts start at Oct-19.
 NASI_WINDOW_YEARS = 7
