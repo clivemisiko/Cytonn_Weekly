@@ -1,7 +1,7 @@
 """CBK's daily interbank rate into the history store: the series behind the interbank rates chart.
 
 Table 3 of each weekly bulletin prints the days of the week and the one before: the number of deals, their value and the average rate.
-This reads the bulletins CBK's listing page links and keeps one point a day, as CBK prints it (nothing is worked out).  A bulletin
+This reads the bulletins CBK's media library lists and keeps one point a day, as CBK prints it (nothing is worked out).  A bulletin
 repeats days the one before it printed; the figure of the LATEST bulletin to print a day is kept and every change is listed as a
 revision.  A closed day has no row, so no point.  Since late 2025 CBK heads the rate column "KESONIA (%)" instead of "Average Interbank
 Rate (%)"; the bulletin's heading is kept in the point's source_ref ("(kesonia)") so a step between the two can be traced.  A point the
@@ -18,7 +18,6 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
-from urllib.parse import quote
 
 from cytonn_weekly.common.formatting import round_half_up
 from cytonn_weekly.common.http import http_get
@@ -83,15 +82,13 @@ def top_up(db_path: Optional[Union[Path, str]], bulletins: list[dict[str, Any]])
 
 
 def read_bulletins(start: date, end: date, get: Callable[[str], bytes] = http_get) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Every bulletin CBK's listing links with an issue date in ``start``..``end``, parsed for Table 3, and what the listing holds."""
-    listing = get(cbk_bulletin.LISTING).decode("utf-8", errors="replace")
-    links = [(cbk_bulletin.link_date(h), h) for h in cbk_bulletin._LINK.findall(listing)]
-    dated = sorted({d for d, _ in links if d})
-    info = {"links": len(links), "undated": sum(1 for d, _ in links if d is None),
+    """Every bulletin CBK's media library lists with an issue date in ``start``..``end``, parsed for Table 3, and what the library holds."""
+    links = cbk_bulletin.bulletin_links(get)
+    dated = sorted(d for d, _ in links)
+    info = {"links": len(links), "undated": 0,
             "listing_first": dated[0].isoformat() if dated else None, "listing_last": dated[-1].isoformat() if dated else None}
     found: list[dict[str, Any]] = []
-    for issued, href in sorted({(d, h) for d, h in links if d and start <= d <= end}):
-        url = cbk_bulletin.CBK + quote(href, safe="/")
+    for issued, url in sorted((d, u) for d, u in links if start <= d <= end):
         entry: dict[str, Any] = {"issue_date": issued.isoformat(), "url": url, "interbank": [], "basis": None, "error": None}
         try:
             parsed = cbk_bulletin.parse_bulletin(get(url))

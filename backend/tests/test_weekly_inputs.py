@@ -301,34 +301,60 @@ def test_a_pdf_that_is_not_the_bulletin_is_refused():
     assert f"sha256 {hashlib.sha256(pdf).hexdigest()})" in str(refused.value) and "issue date read from the file: none" in str(refused.value)
 
 
-LISTING = """
-<a href="/uploads/weekly_bulletin/1216473036_Weekly CBK Bulletin Feb 6 2026.pdf">x</a>
-<a href="/uploads/weekly_bulletin/502949172_Weekly CBK Bulletin April 24, 2026.pdf">x</a>
-<a href="/uploads/weekly_bulletin/1596007887_Weekly CBK Bulletin 18 September 2026_260918_161546.pdf">x</a>
-<a href="/uploads/weekly_bulletin/1344231437_Weekly CBK Bulletin, 2 October, 2026.pdf">x</a>
-<a href="/uploads/weekly_bulletin/2100282233_07-10-2016.pdf">x</a>
-"""
+DOCS = "https://centralbank.go.ke/wp-content/uploads/documents"
+# issue date -> the library file name, in CBK's current hyphenated style; newest issue first
+MEDIA_FILES = {
+    date(2026, 10, 2): "Weekly-CBK-Bulletin-2-October-2026.pdf",
+    date(2026, 9, 18): "Weekly-CBK-Bulletin-18-September-2026.pdf",
+    date(2026, 4, 24): "Weekly-CBK-Bulletin-24-April-2026.pdf",
+    date(2026, 2, 6): "Weekly-CBK-Bulletin-6-February-2026.pdf",
+}
+
+
+def media_get(bulletin_bytes, files=MEDIA_FILES):
+    """A fake ``get`` mimicking CBK's REST media library: one page of source_urls, then the PDF for each."""
+    urls = {f"{DOCS}/{name}": d for d, name in files.items()}
+
+    def get(url):
+        if url.startswith(cbk_bulletin.MEDIA_API):   # newest upload first; a short page ends the walk
+            return json.dumps([{"source_url": u} for u in urls]).encode() if "page=1" in url else b"[]"
+        if url in urls:
+            return bulletin_bytes
+        raise NotFound(url)
+
+    return get
 
 
 def test_the_bulletin_is_found_by_its_issue_date_however_cbk_names_the_file():
     assert cbk_bulletin.link_date("/x/1216473036_Weekly CBK Bulletin Feb 6 2026.pdf") == date(2026, 2, 6)
     assert cbk_bulletin.link_date("/x/502949172_Weekly CBK Bulletin April 24, 2026.pdf") == date(2026, 4, 24)
     assert cbk_bulletin.link_date("/x/1596007887_Weekly CBK Bulletin 18 September 2026_260918_161546.pdf") == date(2026, 9, 18)
+    assert cbk_bulletin.link_date(f"{DOCS}/Weekly-CBK-Bulletin-4-December-2026.pdf") == date(2026, 12, 4)   # hyphenated REST name
     assert cbk_bulletin.link_date("/x/2100282233_07-10-2016.pdf") is None   # no month name: not guessed
-    url = cbk_bulletin.bulletin_url(LISTING, date(2026, 10, 2))
-    assert url == "https://www.centralbank.go.ke/uploads/weekly_bulletin/1344231437_Weekly%20CBK%20Bulletin%2C%202%20October%2C%202026.pdf"
-    assert cbk_bulletin.bulletin_url(LISTING, date(2026, 10, 9)) is None
+    links = cbk_bulletin.bulletin_links(media_get(BULLETIN))
+    assert [d for d, _ in links] == [date(2026, 10, 2), date(2026, 9, 18), date(2026, 4, 24), date(2026, 2, 6)]   # newest issue first
+    assert links[0][1] == f"{DOCS}/Weekly-CBK-Bulletin-2-October-2026.pdf"
+
+
+def test_duplicate_uploads_take_the_newest_copy():
+    # CBK re-uploads an issue under "-1"/"-2" names; the most recently uploaded copy (listed first) is kept
+    files = {date(2026, 10, 2): "Weekly-CBK-Bulletin-2-October-2026-2.pdf"}
+    get = media_get(BULLETIN, files={**files, date(2026, 9, 18): "Weekly-CBK-Bulletin-18-September-2026.pdf"})
+    links = dict(cbk_bulletin.bulletin_links(get))
+    assert links[date(2026, 10, 2)].endswith("Weekly-CBK-Bulletin-2-October-2026-2.pdf")
 
 
 def test_fetching_the_bulletin_asks_cbk_for_that_fridays_issue():
     asked = []
+    base = media_get(BULLETIN)
 
     def get(url):
         asked.append(url)
-        return LISTING.encode() if url == cbk_bulletin.LISTING else BULLETIN
+        return base(url)
 
     data, url = cbk_bulletin.fetch_bulletin(date(2026, 10, 2), get)
-    assert data == BULLETIN and asked == [cbk_bulletin.LISTING, url]
+    assert data == BULLETIN and url == f"{DOCS}/Weekly-CBK-Bulletin-2-October-2026.pdf"
+    assert asked[0].startswith(cbk_bulletin.MEDIA_API) and asked[-1] == url   # the library is read, then the issue
     with pytest.raises(LookupError, match="lists no issue dated 2026-10-09"):
         cbk_bulletin.fetch_bulletin(date(2026, 10, 9), get)
 

@@ -1,8 +1,8 @@
 """CBK's reserves into the history store (history/reserves.py): the points, the first-printed rule and revisions, the week rule, and
 the backfill against the committed bulletins.  No network: the listing is built here and the PDFs are the committed fixtures."""
 
+import json
 from datetime import date
-from urllib.parse import quote
 
 from cytonn_weekly.history import reserves, store
 from cytonn_weekly.weekly import cbk_bulletin
@@ -67,15 +67,19 @@ def test_an_unreadable_bulletin_or_a_missing_figure_is_left_out_with_a_reason():
     assert any("2026-09-25" in r and "no Table 2" in r for r in left_out) and any("no months" in r for r in left_out)
 
 
-def listing(*names):
-    return "".join(f'<a href="/uploads/weekly_bulletin/{n}.pdf">x</a>' for n in names).encode()
+DOCS = "https://centralbank.go.ke/wp-content/uploads/documents"
 
 
 def getter(files):
-    pages = {cbk_bulletin.LISTING: listing(*files)}
-    for name, path in files.items():
-        pages[cbk_bulletin.CBK + quote(f"/uploads/weekly_bulletin/{name}.pdf", safe="/")] = (FX / path).read_bytes()
-    return pages.__getitem__
+    """A fake ``get`` serving CBK's REST media library (one page of source_urls) and the committed PDFs."""
+    urls = {f"{DOCS}/{name}.pdf": path for name, path in files.items()}
+
+    def get(url):
+        if url.startswith(cbk_bulletin.MEDIA_API):
+            return json.dumps([{"source_url": u} for u in urls]).encode() if "page=1" in url else b"[]"
+        return (FX / urls[url]).read_bytes()
+
+    return get
 
 
 FILES = {"Weekly CBK Bulletin, 2 October, 2026": "cbk_weekly_bulletin_2026-10-02.pdf",
