@@ -3,10 +3,11 @@ import os
 import threading
 from collections import deque
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 from fastapi import HTTPException
+from cytonn_weekly import auto_store
 from cytonn_weekly.charts import store as chart_store
 from cytonn_weekly.common import gather as source_gather
 from cytonn_weekly.common import sources as source_store
@@ -31,10 +32,11 @@ from cytonn_weekly.weekly.week import NotAFriday, Week, latest_friday
 from api.problems import ProblemError
 from api.chat import Chat
 from api.draft_slot import Claim, DraftBusy, DraftSlot, busy_message, draft_concurrency, draft_queue_max
-from api.runs import ACTIVE, RUNNING, Run, RunRegistry
+from api.notify import notify_section_failed, notify_section_finished
+from api.runs import ACTIVE, RUNNING, Run, RunAlreadyRunning, RunRegistry
 from cytonn_weekly.run_store import RunStore
 from api.serialize import DEV_MODE_LABEL, is_dev_draft, serialize_review
-from api.schemas import DraftRequest
+from api.schemas import DraftRequest, RunRequest
 
 log = logging.getLogger(__name__)
 
@@ -141,7 +143,7 @@ class Deps:
 
     def __init__(self, db_path, *, draft_stale_after, clock, run_keepalive, inputs_root, fetch_bulletin, export_root,
                  fetch_usd_rates, notable_registry, charts_root, sources_root, fetch_source, search_sources, chat_agent=None,
-                 fetch_items=None, read_fund_snip=None, read_mmf_page=None):
+                 fetch_items=None, read_fund_snip=None, read_mmf_page=None, send_email=None):
         self.db_path = db_path
         self.draft_stale_after = draft_stale_after
         self.clock = clock
@@ -155,6 +157,7 @@ class Deps:
         self.charts_root = charts_root
         self.fetch_source = fetch_source
         self.search_sources = search_sources
+        self.send_email = send_email
         self.write_lock = threading.Lock()
         self.draft_slot = DraftSlot(capacity=draft_concurrency(), stale_after=draft_stale_after, clock=clock)
         self.run_store = RunStore(db_path)
@@ -298,9 +301,151 @@ class Deps:
             log.warning("run %s (%s) stopped unexpectedly: %s", run.run_id, spec.slug, safe_describe(exc))
             if run.status in ACTIVE:
                 run.fail("The draft stopped unexpectedly. See the server log.")
+                self._fail_auto_run(run)
         finally:
             if claim is not None:
                 self.free_seat(claim)   # a no-op when work_run already gave the seat back (before it saved)
+
+    def enqueue_run(
+        self,
+        body: RunRequest,
+        *,
+        is_auto: bool = False,
+        on_registered: Optional[Callable[[Run], None]] = None,
+    ) -> tuple[Run, Optional[int]]:
+        """Validate, register, and launch or queue one draft run.  Shared by POST /api/runs and the auto-draft scheduler."""
+        from api.runs import QUEUED
+
+        spec, ctx, report_type, period = self.resolve_draft(body.section, body)
+        if body.provider is not None and body.provider.strip().lower() != provider_label():
+            raise ProblemError(
+                409,
+                "The tool's drafting mode changed after this page was opened. Reload the page to see what a draft "
+                "will use, then start it again.",
+                "draft_mode_changed")
+        needs_seat = uses_provider(spec)
+        if needs_seat:
+            problem = provider_problem()
+            if problem:
+                raise ProblemError(409, problem, "drafting_off")
+        try:   # the sources this draft reads, so a change to another section's sources is not held up by it
+            piece_keys = frozenset((source_store.subject_key(p.subject), latest_friday(p.end).isoformat()) for p in
+                                   (pieces_for(report_type, period, spec.slug, sections=ctx.sections, today=date.today()) or [])) \
+                if needs_seat else frozenset()
+        except Exception:  # noqa: BLE001 - a piece list that cannot be built only means no source is held back
+            piece_keys = frozenset()
+        with self.seats:
+            try:
+                run = self.runs.start(report_type, period, spec.slug, spec.title, TYPES[report_type].title, self.clock(),
+                                      status=QUEUED if needs_seat else RUNNING)
+            except RunAlreadyRunning:
+                raise ProblemError(
+                    409,
+                    f"{spec.title}{f' for {period}' if period else ''} is already being drafted or is queued. It is saved when "
+                    "it finishes, and the overview shows it until then. Wait for it, then open it from the overview.",
+                    "draft_already_running")
+            run.is_auto = is_auto
+            run.piece_keys = piece_keys
+            claim: Optional[Claim] = None
+            if needs_seat:
+                if not self.waiting:   # nobody is ahead of this run
+                    try:
+                        claim = self.take_seat(spec.slug, report_type, period)
+                    except DraftBusy:
+                        pass
+                if claim is None:
+                    if len(self.waiting) >= self.queue_max:
+                        self.runs.discard(run)
+                        raise HTTPException(429, f"The draft queue is full ({self.queue_max} waiting). Try again when one of the "
+                                                 "drafts has finished.")
+                    self.waiting.append((run, spec, ctx))
+                else:
+                    run.begin(self.clock())
+            position = next((i + 1 for i, (r, _, _) in enumerate(self.waiting) if r is run), None)
+        if on_registered is not None:
+            on_registered(run)
+        if claim is not None or not needs_seat:
+            self.launch(run, spec, ctx, claim)
+        return run, position
+
+    def _finish_auto_run(self, run: Run, review: CoordinatorReview, is_dev: bool) -> None:
+        """If ``run`` belongs to an auto-draft, record completion and notify the assigned analyst once."""
+        if not run.is_auto:
+            return
+        try:
+            row = auto_store.get_auto_run_by_run_id(run.run_id, self.db_path)
+            if row is None:
+                return
+            if auto_store.claim_notification(row["report_type"], row["period"], row["section"], run.run_id, self.db_path):
+                notify_section_finished(
+                    self.db_path,
+                    section_slug=run.section,
+                    section_title=run.section_title,
+                    period=run.period,
+                    review=review,
+                    is_dev=is_dev,
+                    send_email=self.send_email,
+                )
+            auto_store.upsert_auto_run(
+                row["report_type"],
+                row["period"],
+                row["section"],
+                status="finished",
+                run_id=run.run_id,
+                review_id=review.run_id,
+                last_error=None,
+                next_retry_at=None,
+                db_path=self.db_path,
+            )
+        except Exception as exc:  # noqa: BLE001 - notification failure never breaks a finished draft
+            log.warning("auto-draft finish hook failed for %s: %s", run.run_id, type(exc).__name__)
+
+    def _fail_auto_run(self, run: Run) -> None:
+        """If ``run`` belongs to an auto-draft, schedule a retry or notify on final failure."""
+        if not run.is_auto:
+            return
+        try:
+            row = auto_store.get_auto_run_by_run_id(run.run_id, self.db_path)
+            if row is None:
+                return
+            try:
+                max_retries = max(1, min(10, int(os.environ.get("CYTONN_AUTO_MAX_RETRIES") or 3)))
+            except ValueError:
+                max_retries = 3
+            try:
+                retry_mins = max(1, min(180, int(os.environ.get("CYTONN_AUTO_RETRY_MINUTES") or 15)))
+            except ValueError:
+                retry_mins = 15
+            error_text = (run.events[-1].detail if run.events else None) or "Draft failed"
+            attempts = int(row["attempts"])
+            next_retry = None
+            if attempts < max_retries:
+                now_utc = datetime.fromtimestamp(self.clock(), tz=timezone.utc)
+                next_retry = (now_utc + timedelta(minutes=retry_mins)).isoformat(timespec="seconds")
+            if attempts >= max_retries and auto_store.claim_notification(
+                row["report_type"], row["period"], row["section"], run.run_id, self.db_path
+            ):
+                notify_section_failed(
+                    self.db_path,
+                    section_slug=run.section,
+                    section_title=run.section_title,
+                    period=run.period,
+                    error_message=error_text,
+                    attempts=attempts,
+                    send_email=self.send_email,
+                )
+            auto_store.upsert_auto_run(
+                row["report_type"],
+                row["period"],
+                row["section"],
+                status="failed",
+                run_id=run.run_id,
+                last_error=error_text,
+                next_retry_at=next_retry,
+                db_path=self.db_path,
+            )
+        except Exception as exc:  # noqa: BLE001 - never crash worker thread
+            log.warning("auto-draft failure hook failed for %s: %s", run.run_id, type(exc).__name__)
 
     def queue_position(self, run: Run) -> Optional[int]:
         """1 for the run next in line, or None when it is not waiting."""
@@ -368,12 +513,14 @@ class Deps:
             if isinstance(exc, Exception):   # logged first: once the run says "failed" a reader may look for the line at once
                 log.warning("run %s (%s) failed: %s; %s", run.run_id, spec.slug, safe_describe(exc), frames(exc))
             run.fail(failure_message(exc))
+            self._fail_auto_run(run)
             if not isinstance(exc, Exception):
                 raise
             return
         if claim is not None and not self.free_seat(claim):   # the seat goes back before the save, so the next run starts at once
             log.warning("draft of %s finished after it was replaced as stuck; its result was discarded", spec.slug)
             run.fail(DISCARDED_AS_STUCK)
+            self._fail_auto_run(run)
             return
         try:
             with self.write_lock:
@@ -384,11 +531,13 @@ class Deps:
             dev = is_dev_draft(review)
             self.chat.run_finished(run.key, review.run_id, dev)   # before the run ends, so whoever sees it finished sees the card
             run.finish(review.run_id, review_counts(review), dev, DEV_MODE_LABEL if dev else None)
+            self._finish_auto_run(run, review, dev)
         except Exception as exc:  # noqa: BLE001 - the run must end, and say why
             # no traceback for a database error: its message can name the host and the user
             log.warning("run %s (%s) could not save its review: %s", run.run_id, spec.slug, safe_describe(exc),
                         exc_info=not database.is_postgres_error(exc))
             run.fail(failure_message(exc))
+            self._fail_auto_run(run)
 
     def refuse_while_drafting(self, subject: str, friday: str) -> None:
         """A draft reads the saved sources of its own pieces as it goes, so none of those may change under it.  Refuses only

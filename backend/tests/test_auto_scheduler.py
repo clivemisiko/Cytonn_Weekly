@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api import auth
+from api.main import create_app
+from api.scheduler import NAIROBI_TZ
+from cytonn_weekly import auto_store, db as database
+from cytonn_weekly.digital_payments import review_run as dp_run
+from cytonn_weekly.equities import weekly as eq_weekly
+from cytonn_weekly.fixed_income import weekly as fi_weekly
+from cytonn_weekly.real_estate import review_run as re_run
+from cytonn_weekly.report_sections import SECTIONS, latest_runs
+from cytonn_weekly.report_types import WEEKLY
+from tests.review_helpers import ROWS, TODAY, FakeProvider, LocalFakeProvider, make_review
+
+PW = "correct-horse-1"
+REAL_DP = dp_run.build_digital_payments_review
+
+
+def _seed_users(db_path: Path) -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    conn = database.open_db(db_path)
+    try:
+        with conn.transaction():
+            for email, name, role in (
+                ("admin@cytonn.com", "Ada Admin", "admin"),
+                ("fi@cytonn.com", "Fiona Fixed", "analyst"),
+                ("eq@cytonn.com", "Eli Equities", "analyst"),
+                ("dp@cytonn.com", "Dana Digital", "analyst"),
+            ):
+                conn.insert(
+                    "INSERT INTO users (email, name, role, password_hash, password_set_at, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (email, name, role, auth._hash_password(PW), now, now),
+                    "user_id",
+                )
+    finally:
+        conn.close()
+
+
+def _wait_until_settled(app, period: str, sections: tuple[str, ...], timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        records = auto_store.list_auto_runs(WEEKLY, period, app.state.auto_scheduler._deps.db_path)
+        if all(records.get(s, {}).get("status") in ("finished", "failed", "skipped") for s in sections):
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"timed out waiting for {sections}; current={auto_store.list_auto_runs(WEEKLY, period, app.state.auto_scheduler._deps.db_path)}")
+
+
+def _patch_builders(monkeypatch, *, fail_sections: set[str] | None = None, local_dp: bool = False) -> None:
+    fail_sections = fail_sections or set()
+
+    def fake_review(slug: str, on_event=None):
+        if slug in fail_sections:
+            raise ValueError(f"synthetic failure for {slug}")
+        if slug == "digital_payments":
+            provider = LocalFakeProvider() if local_dp else FakeProvider()
+            return REAL_DP(provider=provider, today=TODAY, fetch_table=lambda today: ROWS, on_event=on_event)
+        review = make_review(tamper=False)
+        review.section["section"] = slug
+        return review
+
+    monkeypatch.setattr(dp_run, "build_digital_payments_review", lambda on_event=None, **_: fake_review("digital_payments", on_event))
+    monkeypatch.setattr(fi_weekly, "build_fixed_income_review", lambda on_event=None, **_: fake_review("fixed_income", on_event))
+    monkeypatch.setattr(eq_weekly, "build_equities_weekly_review", lambda on_event=None, **_: fake_review("equities", on_event))
+    monkeypatch.setattr(re_run, "build_real_estate_review", lambda on_event=None, **_: fake_review("real_estate", on_event))
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-" + "x" * 32)
+    monkeypatch.setenv("CYTONN_APP_BASE_URL", "https://weekly.example.test")
+    monkeypatch.delenv("CYTONN_REQUIRE_AUTH", raising=False)
+    monkeypatch.setattr(auth, "_send_email", lambda *a, **k: None)
+    auth._active.clear()
+
+    db_path = tmp_path / "app.db"
+    _seed_users(db_path)
+
+    sent: list[tuple[list[str], str, str]] = []
+
+    def capture_email(to_addrs: list[str], subject: str, body: str) -> bool:
+        sent.append((to_addrs, subject, body))
+        return True
+
+    def missing_bulletin(_day):
+        raise FileNotFoundError("not published yet")
+
+    clock_box = {"t": datetime(2026, 12, 5, 1, 0, tzinfo=NAIROBI_TZ).timestamp()}
+
+    app = create_app(
+        db_path=db_path,
+        load_dotenv=False,
+        clock=lambda: clock_box["t"],
+        inputs_root=tmp_path / "inputs" / "weekly",
+        charts_root=tmp_path / "charts",
+        sources_root=tmp_path / "inputs" / "sources",
+        export_root=tmp_path / "exports",
+        fetch_bulletin=missing_bulletin,
+        fetch_usd_rates=lambda: {},
+        fetch_items=lambda *a, **k: ([], ""),
+        send_email=capture_email,
+    )
+    return TestClient(app), app, db_path, sent, clock_box
+
+
+def _admin_headers(client: TestClient) -> dict[str, str]:
+    res = client.post("/api/auth/login", json={"email": "admin@cytonn.com", "password": PW})
+    assert res.status_code == 200, res.text
+    return {"Authorization": f"Bearer {res.json()['token']}"}
+
+
+def test_assignments_and_recipient_fallback(env):
+    _, _, db_path, _, _ = env
+    auto_store.set_assignments({"digital_payments": "dp@cytonn.com"}, db_path)
+
+    assigned = auto_store.section_recipients("digital_payments", db_path)
+    assert [u["email"] for u in assigned] == ["dp@cytonn.com"]
+
+    fallback = auto_store.section_recipients("real_estate", db_path)
+    assert [u["email"] for u in fallback] == ["fi@cytonn.com", "eq@cytonn.com", "dp@cytonn.com"]
+
+    with pytest.raises(ValueError, match="Unknown user"):
+        auto_store.set_assignments({"equities": "nobody@cytonn.com"}, db_path)
+
+
+def test_scheduler_probes_window_skips_focus_and_notifies_each_assigned_analyst(env, monkeypatch):
+    _, app, db_path, sent, _ = env
+    _patch_builders(monkeypatch)
+    auto_store.set_assignments({
+        "fixed_income": "fi@cytonn.com",
+        "equities": "eq@cytonn.com",
+        "digital_payments": "dp@cytonn.com",
+    }, db_path)
+
+    scheduler = app.state.auto_scheduler
+    period = "Week ending 2026-12-04"
+
+    # Thursday afternoon: outside Friday 20:00 -> Saturday 19:30 window -> no-op
+    thu = datetime(2026, 12, 3, 15, 0, tzinfo=NAIROBI_TZ)
+    assert scheduler.tick(now=thu) == []
+    assert sent == []
+
+    # Friday 20:30 EAT: bulletin not live yet, no uploads, DP waits for 00:15 Sat, Focus skips
+    fri_night = datetime(2026, 12, 4, 20, 30, tzinfo=NAIROBI_TZ)
+    rows = {r["section"]: r for r in scheduler.tick(now=fri_night)}
+    assert rows["focus"]["status"] == "skipped"
+    assert rows["digital_payments"]["status"] == "pending"
+    assert rows["fixed_income"]["status"] == "pending"
+    assert rows["equities"]["status"] == "pending"
+    assert rows["real_estate"]["status"] == "pending"
+    assert sent == []
+
+    # Saturday 00:30 EAT: Digital Payments is ready (post-US close) and notifies only dp@cytonn.com
+    sat_night = datetime(2026, 12, 5, 0, 30, tzinfo=NAIROBI_TZ)
+    scheduler.tick(now=sat_night)
+    _wait_until_settled(app, period, ("digital_payments",))
+    assert len(sent) == 1
+    assert sent[0][0] == ["dp@cytonn.com"]
+    assert "Digital Payments ready for review" in sent[0][1]
+    assert "https://weekly.example.test/reviews/" in sent[0][2]
+
+    # Saturday 08:15 EAT cutoff: Fixed Income, Equities, Real Estate force-start and notify assigned analysts
+    sat_cutoff = datetime(2026, 12, 5, 8, 15, tzinfo=NAIROBI_TZ)
+    scheduler.tick(now=sat_cutoff)
+    _wait_until_settled(app, period, ("fixed_income", "equities", "real_estate"))
+
+    by_section = auto_store.list_auto_runs(WEEKLY, period, db_path)
+    assert by_section["focus"]["status"] == "skipped"
+    for slug in ("fixed_income", "equities", "real_estate", "digital_payments"):
+        assert by_section[slug]["status"] == "finished"
+        assert by_section[slug]["review_id"] is not None
+        assert by_section[slug]["notified_at"] is not None
+
+    # Every non-Focus section notified once; Real Estate fell back to all 3 analysts
+    assert len(sent) == 4
+    recipients_seen = [tuple(item[0]) for item in sent]
+    assert ("dp@cytonn.com",) in recipients_seen
+    assert ("fi@cytonn.com",) in recipients_seen
+    assert ("eq@cytonn.com",) in recipients_seen
+    assert ("fi@cytonn.com", "eq@cytonn.com", "dp@cytonn.com") in recipients_seen
+
+    # Never auto-approved: every saved review still waits for human decision
+    saved = latest_runs(db_path, WEEKLY, period)
+    assert set(saved.keys()) == {"fixed_income", "equities", "real_estate", "digital_payments"}
+    for info in saved.values():
+        assert info["decision"] is None
+
+    # Re-running tick() is idempotent: no new drafts and no duplicate emails
+    scheduler.tick(now=sat_cutoff + timedelta(minutes=30))
+    assert len(sent) == 4
+
+
+def test_scheduler_marks_dev_mode_and_retries_failed_runs(env, monkeypatch):
+    _, app, db_path, sent, clock_box = env
+    monkeypatch.setenv("CYTONN_AUTO_MAX_RETRIES", "2")
+    monkeypatch.setenv("CYTONN_AUTO_RETRY_MINUTES", "10")
+    auto_store.set_assignments({"digital_payments": "dp@cytonn.com"}, db_path)
+
+    _patch_builders(monkeypatch, fail_sections={"digital_payments"}, local_dp=True)
+    scheduler = app.state.auto_scheduler
+    period = "Week ending 2026-12-04"
+    sat = datetime(2026, 12, 5, 1, 0, tzinfo=NAIROBI_TZ)
+
+    # Attempt 1 fails -> schedules retry, does not notify yet
+    scheduler.tick(now=sat)
+    _wait_until_settled(app, period, ("digital_payments",))
+    row = auto_store.list_auto_runs(WEEKLY, period, db_path)["digital_payments"]
+    assert row["status"] == "failed"
+    assert row["attempts"] == 1
+    assert row["next_retry_at"] is not None
+    assert sent == []
+
+    # Before retry window elapses -> does not retry yet
+    clock_box["t"] = (sat + timedelta(minutes=5)).timestamp()
+    scheduler.tick(now=sat + timedelta(minutes=5))
+    assert auto_store.list_auto_runs(WEEKLY, period, db_path)["digital_payments"]["attempts"] == 1
+
+    # Attempt 2 succeeds (still local dev provider) -> notifies with [DEV MODE]
+    _patch_builders(monkeypatch, fail_sections=set(), local_dp=True)
+    clock_box["t"] = (sat + timedelta(minutes=11)).timestamp()
+    scheduler.tick(now=sat + timedelta(minutes=11))
+    _wait_until_settled(app, period, ("digital_payments",))
+    row = auto_store.list_auto_runs(WEEKLY, period, db_path)["digital_payments"]
+    assert row["status"] == "finished"
+    assert row["attempts"] == 2
+    assert len(sent) == 1
+    assert sent[0][1].startswith("[DEV MODE] ")
+    assert "DEV MODE" in sent[0][2]
+
+
+def test_scheduler_notifies_on_final_failure(env, monkeypatch):
+    _, app, db_path, sent, _ = env
+    monkeypatch.setenv("CYTONN_AUTO_MAX_RETRIES", "1")
+    auto_store.set_assignments({"equities": "eq@cytonn.com"}, db_path)
+    _patch_builders(monkeypatch, fail_sections={"equities"})
+
+    scheduler = app.state.auto_scheduler
+    period = "Week ending 2026-12-04"
+    sat_cutoff = datetime(2026, 12, 5, 9, 0, tzinfo=NAIROBI_TZ)
+    scheduler.tick(now=sat_cutoff)
+    _wait_until_settled(app, period, ("equities", "fixed_income", "real_estate", "digital_payments"))
+
+    eq_row = auto_store.list_auto_runs(WEEKLY, period, db_path)["equities"]
+    assert eq_row["status"] == "failed"
+    assert eq_row["attempts"] == 1
+    assert eq_row["notified_at"] is not None
+    failures = [item for item in sent if "auto-draft failed" in item[1]]
+    assert len(failures) == 1
+    assert failures[0][0] == ["eq@cytonn.com"]
+    assert "synthetic failure for equities" in failures[0][2]
+
+
+def test_admin_schedule_routes_require_admin_and_trigger_run_now(env, monkeypatch):
+    client, app, _, sent, _ = env
+    _patch_builders(monkeypatch)
+
+    # Unauthenticated and analyst calls are refused
+    assert client.get("/api/admin/schedule").status_code == 401
+    analyst_login = client.post("/api/auth/login", json={"email": "fi@cytonn.com", "password": PW}).json()["token"]
+    assert client.get("/api/admin/schedule", headers={"Authorization": f"Bearer {analyst_login}"}).status_code == 403
+
+    headers = _admin_headers(client)
+    res = client.get("/api/admin/schedule", headers=headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data["assignments"]) == len(SECTIONS)
+    assert data["schedule"]["timezone"] == "Africa/Nairobi"
+
+    put_res = client.put(
+        "/api/admin/sections/assignments",
+        headers=headers,
+        json={"assignments": {"fixed_income": "fi@cytonn.com", "equities": "eq@cytonn.com"}},
+    )
+    assert put_res.status_code == 200
+    by_slug = {a["slug"]: a["current_analyst"] for a in put_res.json()["assignments"]}
+    assert by_slug["fixed_income"] == "fi@cytonn.com"
+    assert by_slug["equities"] == "eq@cytonn.com"
+
+    bad_res = client.put(
+        "/api/admin/sections/assignments",
+        headers=headers,
+        json={"assignments": {"fixed_income": "unknown@cytonn.com"}},
+    )
+    assert bad_res.status_code == 422
+
+    run_res = client.post("/api/admin/schedule/run-now", headers=headers)
+    assert run_res.status_code == 200
+    period = run_res.json()["period"]
+    _wait_until_settled(app, period, ("fixed_income", "equities", "real_estate", "digital_payments", "focus"))
+    assert len(sent) == 4

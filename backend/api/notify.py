@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import logging
+import os
+import smtplib
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Callable, Optional, Union
+from urllib.parse import quote
+
+from cytonn_weekly import auto_store
+from cytonn_weekly.common.run_events import review_counts
+from cytonn_weekly.digital_payments.delivery import DEFAULT_SMTP_PORT, SMTP_TIMEOUT_SECONDS
+from cytonn_weekly.review.model import CoordinatorReview
+
+log = logging.getLogger(__name__)
+
+APP_BASE_URL_ENV = "CYTONN_APP_BASE_URL"
+DEFAULT_APP_BASE_URL = "http://127.0.0.1:5173"
+
+SendEmailFn = Callable[[list[str], str, str], bool]
+
+
+def app_base_url() -> str:
+    """Base URL of the web app for review links inside notification emails."""
+    raw = (os.environ.get(APP_BASE_URL_ENV) or "").strip().rstrip("/")
+    return raw or DEFAULT_APP_BASE_URL
+
+
+def _smtp_config() -> Optional[dict[str, object]]:
+    """Resolve SMTP settings from CYTONN_SMTP_HOST (STARTTLS) or CYTONN_SMTP_EMAIL (Gmail SSL)."""
+    host = (os.environ.get("CYTONN_SMTP_HOST") or "").strip()
+    if host:
+        raw_port = (os.environ.get("CYTONN_SMTP_PORT") or "").strip()
+        try:
+            port = int(raw_port) if raw_port else DEFAULT_SMTP_PORT
+        except ValueError:
+            log.warning("invalid CYTONN_SMTP_PORT %r; skipping notification email", raw_port)
+            return None
+        user = (os.environ.get("CYTONN_SMTP_USER") or "").strip() or None
+        password = os.environ.get("CYTONN_SMTP_PASSWORD") or None
+        sender = (os.environ.get("CYTONN_SMTP_FROM") or "").strip() or user
+        if not sender:
+            log.warning("SMTP sender not configured; skipping notification email")
+            return None
+        if user and not password:
+            log.warning("CYTONN_SMTP_USER is set without CYTONN_SMTP_PASSWORD; skipping notification email")
+            return None
+        return {"mode": "starttls", "host": host, "port": port, "user": user, "password": password, "sender": sender}
+
+    gmail_sender = (os.environ.get("CYTONN_SMTP_EMAIL") or "").strip()
+    gmail_password = (os.environ.get("CYTONN_SMTP_PASSWORD") or "").strip()
+    if gmail_sender and gmail_password:
+        return {"mode": "ssl", "host": "smtp.gmail.com", "port": 465, "user": gmail_sender, "password": gmail_password,
+                "sender": gmail_sender}
+    return None
+
+
+def send_plain_email(to_addrs: list[str], subject: str, body: str) -> bool:
+    """Send a plain-text notification email; logs and returns False on missing config or failure."""
+    recipients = [a.strip() for a in to_addrs if a and a.strip()]
+    if not recipients:
+        log.warning("no recipients for notification: %s", subject)
+        return False
+    cfg = _smtp_config()
+    if cfg is None:
+        log.warning("SMTP not configured; skipping notification email: %s", subject)
+        return False
+
+    msg = EmailMessage()
+    msg["From"] = str(cfg["sender"])
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = subject
+    msg.set_content(body)
+
+    try:
+        if cfg["mode"] == "ssl":
+            with smtplib.SMTP_SSL(str(cfg["host"]), int(cfg["port"]), timeout=SMTP_TIMEOUT_SECONDS) as smtp:
+                smtp.login(str(cfg["user"]), str(cfg["password"]))
+                smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=recipients)
+        else:
+            with smtplib.SMTP(str(cfg["host"]), int(cfg["port"]), timeout=SMTP_TIMEOUT_SECONDS) as smtp:
+                smtp.starttls()
+                if cfg["user"]:
+                    smtp.login(str(cfg["user"]), str(cfg["password"]))
+                smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=recipients)
+        log.info("notification email sent to %s: %s", ", ".join(recipients), subject)
+        return True
+    except Exception:
+        log.exception("failed to send notification email to %s: %s", ", ".join(recipients), subject)
+        return False
+
+
+def _greeting(recipients: list[dict[str, str]]) -> str:
+    if len(recipients) == 1:
+        return f"Hi {recipients[0]['name']},"
+    return "Hi team,"
+
+
+def notify_section_finished(
+    db_path: Optional[Union[Path, str]],
+    *,
+    section_slug: str,
+    section_title: str,
+    period: str,
+    review: CoordinatorReview,
+    is_dev: bool,
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Email the section's assigned analyst that the draft is ready for review and approval."""
+    recipients = auto_store.section_recipients(section_slug, db_path)
+    if not recipients:
+        log.warning("no users configured to notify for %s", section_slug)
+        return False
+
+    counts = review_counts(review)
+    period_label = period or "Weekly"
+    prefix = "[DEV MODE] " if is_dev else ""
+    subject = f"{prefix}[Cytonn Weekly] {section_title} ready for review ({period_label})"
+    review_url = f"{app_base_url()}/reviews/{review.run_id}"
+
+    lines = [
+        _greeting(recipients),
+        "",
+        f"The automated draft for {section_title} ({period_label}) has finished and is ready for your review and approval.",
+        "",
+    ]
+    if is_dev:
+        lines.append("NOTE: This draft was generated in DEV MODE (local model) and must not be circulated.")
+        lines.append("")
+    lines.extend([
+        f"Check summary: {counts['clean']} clean, {counts['flagged']} flagged, "
+        f"{counts['not_auto_verified']} not auto-verified.",
+        "",
+        f"Review and approve here:\n{review_url}",
+        "",
+        "-- Cytonn Weekly",
+    ])
+    sender = send_email or send_plain_email
+    return bool(sender([r["email"] for r in recipients], subject, "\n".join(lines)))
+
+
+def notify_section_failed(
+    db_path: Optional[Union[Path, str]],
+    *,
+    section_slug: str,
+    section_title: str,
+    period: str,
+    error_message: str,
+    attempts: int,
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Email the section's assigned analyst when auto-drafting fails after all retries."""
+    recipients = auto_store.section_recipients(section_slug, db_path)
+    if not recipients:
+        log.warning("no users configured to notify for failed %s", section_slug)
+        return False
+
+    period_label = period or "Weekly"
+    subject = f"[Cytonn Weekly] {section_title} auto-draft failed ({period_label})"
+    overview_url = f"{app_base_url()}/overview?report=weekly&period={quote(period)}" if period else f"{app_base_url()}/overview"
+
+    body = "\n".join([
+        _greeting(recipients),
+        "",
+        f"The automated draft for {section_title} ({period_label}) failed after {attempts} attempt(s).",
+        "",
+        f"Reason: {error_message}",
+        "",
+        f"Open the report overview to check inputs or start the draft manually:\n{overview_url}",
+        "",
+        "-- Cytonn Weekly",
+    ])
+    sender = send_email or send_plain_email
+    return bool(sender([r["email"] for r in recipients], subject, body))

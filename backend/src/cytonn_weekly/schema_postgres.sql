@@ -242,6 +242,25 @@ ALTER TABLE series_points
     ADD COLUMN IF NOT EXISTS retired_reason TEXT;
 
 -- ---------------------------------------------------------------------------
+-- auto_runs (auto_store.py): scheduled and manual weekly auto-draft tracking,
+-- retry state and per-section analyst notification guard.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS auto_runs (
+    report_type    TEXT    NOT NULL,
+    period         TEXT    NOT NULL DEFAULT '',
+    section        TEXT    NOT NULL,
+    status         TEXT    NOT NULL CHECK (status IN ('pending', 'queued', 'running', 'finished', 'failed', 'skipped')),
+    run_id         TEXT,
+    review_id      BIGINT,
+    attempts       INTEGER NOT NULL DEFAULT 0,
+    last_error     TEXT,
+    next_retry_at  TEXT,
+    notified_at    TEXT,
+    updated_at     TEXT    NOT NULL,
+    PRIMARY KEY (report_type, period, section)
+);
+
+-- ---------------------------------------------------------------------------
 -- Row level security on, with no policies: Supabase's web API roles (anon, authenticated) see and change nothing here.
 -- The app connects as the tables' owner, which row level security does not apply to (so no FORCE).
 -- ---------------------------------------------------------------------------
@@ -255,4 +274,5 @@ ALTER TABLE report_jobs          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE job_messages         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE series               ENABLE ROW LEVEL SECURITY;
 ALTER TABLE series_points        ENABLE ROW LEVEL SECURITY;
-ALTER TABLE users               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users                ENABLE ROW LEVEL SECURITY;
+ALTER TABLE auto_runs            ENABLE ROW LEVEL SECURITY;

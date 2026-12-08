@@ -1,19 +1,13 @@
-from datetime import date
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from cytonn_weekly.common import sources as source_store
-from cytonn_weekly.digital_payments import review_run
 from cytonn_weekly.review.model import CoordinatorReview
 from cytonn_weekly.drafting import bedrock as bedrock_provider
 from cytonn_weekly.periodic.executive_summary import SectionsNotApproved
-from cytonn_weekly.source_pieces import pieces_for
-from cytonn_weekly.report_types import TYPES
-from cytonn_weekly.weekly.week import latest_friday
+from cytonn_weekly.digital_payments import review_run
 from api.problems import ProblemError
-from api.draft_slot import Claim, DraftBusy
-from api.runs import QUEUED, RUNNING, RunAlreadyRunning
-from api.deps import Deps, failure_message, provider_label, provider_problem, uses_provider
+from api.runs import QUEUED, RUNNING
+from api.deps import Deps, failure_message, uses_provider
 from api.schemas import DraftRequest, RunRequest
 
 
@@ -77,53 +71,7 @@ def make_router(d: Deps) -> APIRouter:
         way (sections not yet approved for an Executive Summary, a source that is down) is
         the run's ``run_failed`` event, not an HTTP error.
         """
-        spec, ctx, report_type, period = d.resolve_draft(body.section, body)
-        if body.provider is not None and body.provider.strip().lower() != provider_label():
-            raise ProblemError(
-                409,
-                "The tool's drafting mode changed after this page was opened. Reload the page to see what a draft "
-                "will use, then start it again.",
-                "draft_mode_changed")
-        needs_seat = uses_provider(spec)
-        if needs_seat:
-            problem = provider_problem()
-            if problem:
-                raise ProblemError(409, problem, "drafting_off")
-        try:   # the sources this draft reads, so a change to another section's sources is not held up by it
-            piece_keys = frozenset((source_store.subject_key(p.subject), latest_friday(p.end).isoformat()) for p in
-                                   (pieces_for(report_type, period, spec.slug, sections=ctx.sections, today=date.today()) or [])) \
-                if needs_seat else frozenset()
-        except Exception:  # noqa: BLE001 - a piece list that cannot be built only means no source is held back
-            piece_keys = frozenset()
-        with d.seats:
-            try:
-                run = d.runs.start(report_type, period, spec.slug, spec.title, TYPES[report_type].title, d.clock(),
-                                 status=QUEUED if needs_seat else RUNNING)
-            except RunAlreadyRunning:
-                raise ProblemError(
-                    409,
-                    f"{spec.title}{f' for {period}' if period else ''} is already being drafted or is queued. It is saved when "
-                    "it finishes, and the overview shows it until then. Wait for it, then open it from the overview.",
-                    "draft_already_running")
-            run.piece_keys = piece_keys
-            claim: Optional[Claim] = None
-            if needs_seat:
-                if not d.waiting:   # nobody is ahead of this run
-                    try:
-                        claim = d.take_seat(spec.slug, report_type, period)
-                    except DraftBusy:
-                        pass
-                if claim is None:
-                    if len(d.waiting) >= d.queue_max:
-                        d.runs.discard(run)
-                        raise HTTPException(429, f"The draft queue is full ({d.queue_max} waiting). Try again when one of the "
-                                                 "drafts has finished.")
-                    d.waiting.append((run, spec, ctx))
-                else:
-                    run.begin(d.clock())
-            position = next((i + 1 for i, (r, _, _) in enumerate(d.waiting) if r is run), None)
-        if claim is not None or not needs_seat:
-            d.launch(run, spec, ctx, claim)
+        run, position = d.enqueue_run(body)
         return {"run_id": run.run_id, "state": run.status, "position": position}
 
     @router.post("/api/runs/{run_id}/cancel")

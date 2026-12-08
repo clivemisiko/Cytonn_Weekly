@@ -63,6 +63,7 @@ class Run:
         self.review_id: Optional[int] = None
         self.is_dev_draft: Optional[bool] = None    # known only once the review exists
         self.dev_mode_label: Optional[str] = None
+        self.is_auto: bool = False
         self._log = EventLog()
         self._changed = threading.Condition()
 
