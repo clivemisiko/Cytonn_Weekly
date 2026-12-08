@@ -207,10 +207,10 @@ def test_an_average_that_lands_exactly_on_a_half_rounds_up():
     assert round_half_up(Decimal(0.0615) * 100, 1) == Decimal("6.1")
 
 
-def test_the_average_covers_every_point_since_2009_and_not_only_the_window():
+def test_the_average_covers_every_point_from_the_oldest_workbook_date_and_not_only_the_window():
     s = read(weeks=931)
     used = [n for n in range(931) if day(n) >= AVERAGE_FROM]
-    assert 0 < len(used) < 931                      # the series reaches back before 2009; those points are not averaged
+    assert 0 < len(used) < 931                      # the series reaches back before Dec 2008; those points are not averaged
     exact = sum(Decimal(repr(pe(n))) for n in used) / len(used)
     a = average(s)
     assert s.drawn and a.count == len(used) and a.first >= AVERAGE_FROM and a.last == FRIDAY
