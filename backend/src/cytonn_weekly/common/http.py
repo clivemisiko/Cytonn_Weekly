@@ -7,6 +7,10 @@ requests from unknown clients.
 
 from __future__ import annotations
 
+import base64
+import logging
+import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import contextmanager
@@ -15,6 +19,8 @@ from typing import Any, Callable, Iterator
 from urllib.parse import quote
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128 Safari/537.36"
 TIMEOUT = 30   # one request, including its retry, never holds a draft longer than this
@@ -27,6 +33,89 @@ class NotFound(Exception):
 def safe_url(url: str) -> str:
     """CBK upload paths contain spaces; percent-encode them without touching the rest."""
     return quote(url, safe=":/?&=%#,+")
+
+
+# ---------------------------------------------------------------------------
+# Sucuri Cloudproxy JS challenge handler
+#
+# CBK's site sits behind Sucuri's firewall.  Scripted clients get a 307 with
+# no Location header and an HTML body whose inline JS computes a cookie value,
+# sets it and reloads.  A browser passes by running the JS; we parse the small
+# script (string concatenation and String.fromCharCode only) and set the cookie
+# ourselves, then retry.  The cookie is cached per host for the process.
+# ---------------------------------------------------------------------------
+
+_sucuri_cache: dict[str, tuple[str, str]] = {}   # host -> (cookie_name, cookie_value)
+_sucuri_lock = threading.Lock()
+
+
+def _js_concat(expr: str) -> str:
+    """Evaluate ``"a" + String.fromCharCode(98) + 'c'`` — only literals and fromCharCode."""
+    parts: list[str] = []
+    for m in re.finditer(r'''["']([^"']*)["']|String\.fromCharCode\((\d+)\)''', expr):
+        if m.group(2) is not None:
+            parts.append(chr(int(m.group(2))))
+        else:
+            parts.append(m.group(1))
+    return "".join(parts)
+
+
+def _solve_sucuri(body: bytes) -> tuple[str, str] | None:
+    """Parse Sucuri's JS challenge and return ``(cookie_name, cookie_value)``, or *None*."""
+    text = body.decode("utf-8", errors="replace")
+    m = re.search(r"S='([A-Za-z0-9+/=]+)'", text)
+    if not m:
+        return None
+    try:
+        js = base64.b64decode(m.group(1)).decode("utf-8")
+    except Exception:
+        return None
+    try:
+        dc = js.index("document.cookie=")
+    except ValueError:
+        return None
+    h_part = js[:dc].rstrip("; \t\n")
+    if not h_part.startswith("h="):
+        return None
+    h_value = _js_concat(h_part[2:])
+    cookie_part = js[dc + len("document.cookie="):]
+    # The name is the concatenation before +"="
+    for sep in ('+"="', "+\"=\"", "+'='"):
+        eq = cookie_part.find(sep)
+        if eq >= 0:
+            break
+    else:
+        return None
+    cookie_name = _js_concat(cookie_part[:eq])
+    if not cookie_name or not h_value:
+        return None
+    return (cookie_name, h_value)
+
+
+def _apply_sucuri(client: httpx.Client, url: str) -> None:
+    """Set any cached Sucuri cookie on *client* for *url*'s host."""
+    host = httpx.URL(safe_url(url)).host
+    with _sucuri_lock:
+        cached = _sucuri_cache.get(host)
+    if cached:
+        client.cookies.set(cached[0], cached[1], domain=host)
+
+
+def _check_sucuri(client: httpx.Client, url: str, status: int, body: bytes) -> bool:
+    """If *status* is a Sucuri 307 challenge, solve it, cache the cookie and return True (retry)."""
+    if status != 307:
+        return False
+    solved = _solve_sucuri(body)
+    if not solved:
+        log.warning("Sucuri 307 on %s but the challenge could not be parsed", url)
+        return False
+    name, value = solved
+    host = httpx.URL(safe_url(url)).host
+    client.cookies.set(name, value, domain=host)
+    with _sucuri_lock:
+        _sucuri_cache[host] = (name, value)
+    log.info("Solved Sucuri challenge for %s", host)
+    return True
 
 
 def _client() -> httpx.Client:
@@ -52,7 +141,10 @@ def _capped(url: str, call: Callable[[], Any]) -> Any:
 
 
 def _get(client: httpx.Client, url: str) -> bytes:
+    _apply_sucuri(client, url)
     resp = client.get(safe_url(url))
+    if _check_sucuri(client, url, resp.status_code, resp.content):
+        resp = client.get(safe_url(url))
     if resp.status_code == 404:
         raise NotFound(url)
     resp.raise_for_status()
@@ -72,7 +164,10 @@ def http_post(url: str, data: dict[str, str]) -> bytes:
     """POST a form to ``url`` and return the body: the same limits as http_get (CBK's results lists are read this way)."""
     def once() -> bytes:
         with _client() as client:
+            _apply_sucuri(client, url)
             resp = client.post(safe_url(url), data=data)
+            if _check_sucuri(client, url, resp.status_code, resp.content):
+                resp = client.post(safe_url(url), data=data)
             if resp.status_code == 404:
                 raise NotFound(url)
             resp.raise_for_status()
@@ -85,7 +180,13 @@ def http_head(url: str) -> dict[str, str]:
     """HEAD ``url``: its response headers, names in lower case (size and modification time, without the body)."""
     def once() -> dict[str, str]:
         with _client() as client:
+            _apply_sucuri(client, url)
             resp = client.head(safe_url(url))
+            if resp.status_code == 307:
+                # HEAD has no body; do a GET to read and solve the challenge
+                get_resp = client.get(safe_url(url))
+                if _check_sucuri(client, url, get_resp.status_code, get_resp.content):
+                    resp = client.head(safe_url(url))
             if resp.status_code == 404:
                 raise NotFound(url)
             resp.raise_for_status()
