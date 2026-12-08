@@ -368,7 +368,7 @@ def test_cbk_rates_are_read_from_the_tables_answer():
     posted = []
     rates = cbk_rates.fetch_usd_rates(lambda url, form: posted.append((url, form)) or payload)
     assert rates == {date(2026, 10, 2): 129.76, date(2026, 1, 2): 129.05}
-    assert posted[0][0] == cbk_rates.URL and posted[0][1]["columns[1][search][value]"] == "US DOLLAR"
+    assert posted[0][0] == cbk_rates.AJAX_URL and posted[0][1]["currency_filter"] == "USD"
     with pytest.raises(ValueError, match="'EURO' where 'US DOLLAR' was asked for"):
         cbk_rates.parse_rates(json.dumps({"data": [["02/10/2026", "EURO", "145.0"]]}).encode())
     with pytest.raises(ValueError, match="no US dollar rows"):
