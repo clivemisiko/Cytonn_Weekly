@@ -308,7 +308,11 @@ def test_the_whole_set_of_result_files_reads_as_the_captured_values(tmp_path):
         return files[("tbill" if "treasury_bill" in url else cbk.link_kind(url), cbk.link_value_date(url).isoformat())].read_bytes()
 
     out = nb.fetch_releases(FY, date(2026, 10, 9), tmp_path, get=get, probe=None, sleep=lambda s: None)
-    assert out["releases"] == RELEASES and len(out["releases"]) == 24 and out["warnings"] == []
+
+    def bare(releases):   # the value file was captured when CBK served from www.; the host is all the move changed
+        return [{**r, "url": r["url"].replace("https://www.centralbank.go.ke", cbk.CBK)} for r in releases]
+
+    assert bare(out["releases"]) == bare(RELEASES) and len(out["releases"]) == 24 and out["warnings"] == []
 
 
 # ---------------------------------------------------------------------------
