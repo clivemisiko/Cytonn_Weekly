@@ -73,12 +73,18 @@ async function save() {
           class="mt-2 w-full rounded-md border border-border bg-background px-2.5 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-cw-accent"
         >
           <option value="">Nobody yet</option>
+          <option v-if="item.current_analyst && !data.analysts.some((u) => u.email === item.current_analyst)" :value="item.current_analyst">
+            {{ item.current_analyst }}
+          </option>
           <option v-for="u in data.analysts" :key="u.email" :value="u.email">{{ u.name }} ({{ u.email }})</option>
         </select>
         <p v-if="data.required[item.slug]?.length" class="mt-2 text-xs text-muted-foreground">
           Needs: {{ data.required[item.slug].join("; ") }}
         </p>
-        <p v-else class="mt-2 text-xs text-muted-foreground">The analyst writes this section; the tool only gathers research notes.</p>
+        <p v-else-if="data.writes_own.includes(item.slug)" class="mt-2 text-xs text-muted-foreground">
+          The analyst writes this section; the tool only gathers research notes.
+        </p>
+        <p v-else class="mt-2 text-xs text-muted-foreground">No files needed: the tool fetches its sources and drafts it.</p>
       </div>
       <Button type="submit" :disabled="saving">{{ saving ? "Saving..." : "Save assignments" }}</Button>
     </form>

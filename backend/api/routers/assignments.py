@@ -33,6 +33,7 @@ def make_router(d: Deps) -> APIRouter:
             "assignments": auto_store.list_assignments(d.db_path),
             "analysts": analysts,
             "required": {spec.slug: required_files(spec.slug) for spec in SECTIONS},
+            "writes_own": [spec.slug for spec in SECTIONS if spec.needs_topic],
         }
 
     @router.put("/api/assignments")
@@ -46,12 +47,13 @@ def make_router(d: Deps) -> APIRouter:
         period = f"Week ending {friday.isoformat()}"
         users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(d.db_path)}
         sent: list[str] = []
+        own = {spec.slug for spec in SECTIONS if spec.needs_topic}
         for row in updated:
             email = (row["current_analyst"] or "").lower()
             if not email or email == before.get(row["slug"]) or email not in users:
                 continue
             ok = notify_section_assigned(
-                analyst=users[email], section_title=row["title"], required=required_files(row["slug"]), period=period,
+                analyst=users[email], section_title=row["title"], required=required_files(row["slug"]), writes_own=row["slug"] in own, period=period,
                 intake_address=inbox_ingest.intake_address(), assigned_by=(users.get((user.get("email") or "").lower()) or {}).get("name") or "A reviewer",
                 send_email=d.send_email,
             )

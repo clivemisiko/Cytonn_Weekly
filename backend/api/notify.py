@@ -316,6 +316,7 @@ def notify_section_assigned(
     analyst: dict[str, str],
     section_title: str,
     required: list[str],
+    writes_own: bool = False,
     period: str,
     intake_address: str,
     assigned_by: str,
@@ -332,8 +333,10 @@ def notify_section_assigned(
             lines.append(f"Email them, attachments included, to {intake_address}. The draft starts as soon as they arrive.")
         else:
             lines.append("Upload them in the app. The draft starts as soon as they arrive.")
+    elif writes_own:
+        lines.append("You write this section yourself; the tool only gathers research notes for you. Open the app to see them.")
     else:
-        lines.append("The tool writes no draft for this section. Open the app to see the research notes it gathers for you.")
+        lines.append("You need not send any files: the tool fetches this section's sources and drafts it. You will be emailed when the draft is ready to review.")
     lines.extend(["", f"Open the app: {app_base_url()}/overview", "", "-- Cytonn Weekly"])
     sender = send_email or send_plain_email
     return bool(sender([analyst["email"]], subject, "\n".join(lines)))

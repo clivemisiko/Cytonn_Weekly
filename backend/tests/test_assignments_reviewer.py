@@ -106,3 +106,17 @@ def test_reviewer_is_refused_on_every_other_api_area(env, monkeypatch, require_a
     assert client.get("/api/assignments", headers=reviewer).status_code == 200
     assert client.get("/api/config", headers=_headers(client, "fi@cytonn.com")).status_code == 200
     assert client.get("/api/config", headers=_admin_headers(client)).status_code == 200
+
+
+def test_a_section_with_no_files_is_not_described_as_analyst_written_unless_it_is(env):
+    client, app, db_path, _, _ = env
+    sent: list[tuple[list[str], str, str]] = []
+    app.state.auto_scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
+    _add_reviewer(db_path)
+    headers = _headers(client, "rev@cytonn.com")
+    got = client.get("/api/assignments", headers=headers).json()
+    assert got["writes_own"] == ["focus"] and got["required"]["digital_payments"] == []
+    client.put("/api/assignments", headers=headers, json={"assignments": {"digital_payments": "dp@cytonn.com", "focus": "eq@cytonn.com"}})
+    bodies = {m[0][0]: m[2] for m in sent}
+    assert "need not send any files" in bodies["dp@cytonn.com"]
+    assert "write this section yourself" in bodies["eq@cytonn.com"]

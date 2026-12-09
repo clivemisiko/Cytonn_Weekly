@@ -663,6 +663,7 @@ export interface AssignmentsResponse {
   assignments: SectionAssignment[];
   analysts: { email: string; name: string; role: string }[];
   required: Record<string, string[]>;
+  writes_own: string[];
 }
 
 export const getAssignments = () => request<AssignmentsResponse>("/api/assignments");
