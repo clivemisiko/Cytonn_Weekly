@@ -34,8 +34,8 @@ export const router = createRouter({
     },
     { path: "/previous", component: () => import("./pages/PreviousReportsPage.vue") },
     { path: "/chat", component: () => import("./pages/ChatPage.vue") },
-    { path: "/assignments", component: () => import("./pages/AssignmentsPage.vue") },
-    { path: "/admin", component: () => import("./pages/AdminPage.vue") },
+    { path: "/assignments", component: () => import("./pages/AssignmentsPage.vue"), meta: { roles: ["admin", "reviewer"] } },
+    { path: "/admin", component: () => import("./pages/AdminPage.vue"), meta: { roles: ["admin"] } },
     {
       path: "/sections/:slug",
       redirect: (to) => ({ path: "/overview", query: { ...to.query, section: to.params.slug } }),
@@ -56,5 +56,7 @@ router.beforeEach((to) => {
   if (to.meta.public) return true;
   if (!auth.ready) return true; // still loading: let it through, the page will handle it
   if (!auth.user) return { path: "/", replace: true };
+  const roles = to.meta.roles as string[] | undefined;
+  if (roles && !roles.includes(auth.user.role)) return { path: "/overview", replace: true };
   return true;
 });
