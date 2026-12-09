@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 from fastapi import HTTPException
-from cytonn_weekly import auto_store
+from cytonn_weekly import auto_store, run_cost
 from cytonn_weekly.charts import store as chart_store
 from cytonn_weekly.common import gather as source_gather
 from cytonn_weekly.common import sources as source_store
@@ -32,7 +32,7 @@ from cytonn_weekly.weekly.week import NotAFriday, Week, latest_friday
 from api.problems import ProblemError
 from api.chat import Chat
 from api.draft_slot import Claim, DraftBusy, DraftSlot, busy_message, draft_concurrency, draft_queue_max
-from api.notify import notify_section_failed, notify_section_finished
+from api.notify import notify_cost_alert, notify_section_failed, notify_section_finished
 from api.runs import ACTIVE, RUNNING, Run, RunAlreadyRunning, RunRegistry
 from cytonn_weekly.run_store import RunStore
 from api.serialize import DEV_MODE_LABEL, is_dev_draft, serialize_review
@@ -368,6 +368,15 @@ class Deps:
             self.launch(run, spec, ctx, claim)
         return run, position
 
+    def _cost_alert(self, run: Run) -> None:
+        """Email the admins when this run cost more than the alert multiple times the first runs' average."""
+        try:
+            alert = run_cost.alert_for(self.db_path, run.run_id)
+            if alert is not None:
+                notify_cost_alert(self.db_path, alert=alert, section_title=run.section_title, send_email=self.send_email)
+        except Exception as exc:  # noqa: BLE001 - a cost alert never breaks a finished draft
+            log.warning("cost alert failed for %s: %s", run.run_id, type(exc).__name__)
+
     def _finish_auto_run(self, run: Run, review: CoordinatorReview, is_dev: bool) -> None:
         """If ``run`` belongs to an auto-draft, record completion and notify the assigned analyst once."""
         if not run.is_auto:
@@ -528,6 +537,7 @@ class Deps:
                 chart_store.persist(review, self.charts_root)
             if review.section.get("usage"):
                 run.record_usage(review.section["usage"])
+                self._cost_alert(run)
             dev = is_dev_draft(review)
             self.chat.run_finished(run.key, review.run_id, dev)   # before the run ends, so whoever sees it finished sees the card
             run.finish(review.run_id, review_counts(review), dev, DEV_MODE_LABEL if dev else None)

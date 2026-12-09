@@ -264,3 +264,31 @@ def notify_drafts_late(
     ])
     sender = send_email or send_plain_email
     return bool(sender([u["email"] for u in recipients.values()], subject, "\n".join(lines)))
+  
+def notify_cost_alert(
+    db_path: Optional[Union[Path, str]],
+    *,
+    alert: dict[str, object],
+    section_title: str,
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Email the admins that one draft cost more than the alert multiple times the first runs' average."""
+    admins = [u["email"] for u in auto_store.list_users_for_notification(db_path) if u["role"] == "admin"]
+    if not admins:
+        log.warning("no admins to notify about a run cost alert")
+        return False
+    period = str(alert.get("period") or "") or "Weekly"
+    subject = f"[Cytonn Weekly] Run cost alert: {section_title} ({period})"
+    body = "\n".join([
+        "Hi,",
+        "",
+        f"The draft of {section_title} ({period}) cost USD {float(alert['cost_usd']):.4f}.",  # type: ignore[arg-type]
+        f"That is over {float(alert['multiple']):g} times the average of the first {alert['baseline_runs']} runs "
+        f"(USD {float(alert['baseline_average_usd']):.4f}; limit USD {float(alert['limit_usd']):.4f}).",  # type: ignore[arg-type]
+        "",
+        f"Open the report overview:\n{app_base_url()}/overview",
+        "",
+        "-- Cytonn Weekly",
+    ])
+    sender = send_email or send_plain_email
+    return bool(sender(admins, subject, body))
