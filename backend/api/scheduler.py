@@ -19,7 +19,7 @@ from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week, latest_friday
 
 from api import inbox_ingest
-from api.notify import notify_source_gaps
+from api.notify import notify_drafts_late, notify_source_gaps
 from api.deps import Deps, provider_problem
 from api.runs import ACTIVE
 from api.schemas import RunRequest
@@ -37,6 +37,7 @@ DP_TIME_SAT_ENV = "CYTONN_AUTO_DP_TIME_SAT"
 CUTOFF_HOUR_SAT_ENV = "CYTONN_AUTO_CUTOFF_HOUR_SAT"
 END_TIME_SAT_ENV = "CYTONN_AUTO_END_TIME_SAT"
 GAP_ALERT_TIME_SAT_ENV = "CYTONN_AUTO_GAP_ALERT_SAT"
+DRAFT_READY_TIME_SAT_ENV = "CYTONN_AUTO_DRAFT_READY_SAT"
 
 DEFAULT_POLL_MINUTES = 30
 DEFAULT_MAX_RETRIES = 3
@@ -46,6 +47,7 @@ DEFAULT_DP_TIME_SAT = (0, 15)
 DEFAULT_CUTOFF_HOUR_SAT = 8
 DEFAULT_END_TIME_SAT = (19, 30)
 DEFAULT_GAP_ALERT_TIME_SAT = (18, 0)
+DEFAULT_DRAFT_READY_TIME_SAT = (12, 0)
 
 
 def _int_env(name: str, default: int, low: int, high: int) -> int:
@@ -114,6 +116,7 @@ def schedule_settings() -> dict[str, Any]:
         "cutoff_sat": f"{cutoff_hour:02d}:00",
         "end_sat": f"{end_hour:02d}:{end_min:02d}",
         "gap_alert_sat": "%02d:%02d" % _hhmm_env(GAP_ALERT_TIME_SAT_ENV, DEFAULT_GAP_ALERT_TIME_SAT),
+        "draft_ready_sat": "%02d:%02d" % _hhmm_env(DRAFT_READY_TIME_SAT_ENV, DEFAULT_DRAFT_READY_TIME_SAT),
     }
 
 
@@ -249,6 +252,35 @@ class AutoScheduler:
         else:
             log.warning("source-gap alert for %s could not be sent; will retry", period)
 
+    def _late_alert(self, week: Week, period: str, local_now: datetime) -> None:
+        """At the Saturday draft-ready time, email once per week which section drafts are still not finished."""
+        ready_h, ready_m = (int(x) for x in str(schedule_settings()["draft_ready_sat"]).split(":"))
+        saturday = week.ending + timedelta(days=1)
+        if local_now < datetime(saturday.year, saturday.month, saturday.day, ready_h, ready_m, tzinfo=NAIROBI_TZ):
+            return
+        marker = weekly_inputs.week_dir(week, self._deps.root) / "draft_late_alert.json"
+        if marker.is_file():
+            return
+        reviews = latest_runs(self._deps.db_path, WEEKLY, period)
+        records = auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path)
+        late: dict[str, dict[str, Any]] = {}
+        for spec in SECTIONS:
+            if spec.needs_topic or spec.slug in reviews:
+                continue
+            record = records.get(spec.slug)
+            late[spec.slug] = {
+                "title": spec.title,
+                "status": record["status"] if record else "not started",
+                "detail": record.get("last_error") if record else None,
+            }
+        if not late:
+            return
+        sent = notify_drafts_late(self._deps.db_path, period=period, late=late, send_email=self._deps.send_email)
+        if sent:  # an unsent alert is tried again on the next tick
+            atomic.write_atomic(marker, json.dumps({"sent_at": local_now.isoformat(timespec="seconds"), "late": late}, indent=1))
+        else:
+            log.warning("late-draft alert for %s could not be sent; will retry", period)
+
     def _section_ready(
         self,
         slug: str,
@@ -293,6 +325,10 @@ class AutoScheduler:
                     self._gap_alert(week, period, local_now)
                 except Exception as exc:  # noqa: BLE001 - an alert glitch never stops drafting
                     log.warning("source-gap alert error for %s: %s", period, type(exc).__name__)
+                try:
+                    self._late_alert(week, period, local_now)
+                except Exception as exc:  # noqa: BLE001 - an alert glitch never stops drafting
+                    log.warning("late-draft alert error for %s: %s", period, type(exc).__name__)
 
             problem = provider_problem()
             if problem:
