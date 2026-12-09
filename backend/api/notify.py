@@ -56,12 +56,23 @@ def _smtp_config() -> Optional[dict[str, object]]:
     return None
 
 
-def send_plain_email(to_addrs: list[str], subject: str, body: str) -> bool:
-    """Send a plain-text notification email; logs and returns False on missing config or failure."""
+def send_plain_email(
+    to_addrs: list[str],
+    subject: str,
+    body: str,
+    *,
+    cc: Optional[list[str]] = None,
+    in_reply_to: Optional[str] = None,
+) -> bool:
+    """Send a plain-text notification email; logs and returns False on missing config or failure.
+
+    With ``in_reply_to`` (a Message-ID) the mail joins that thread and is marked as automatic, so a mail robot never answers it.
+    """
     recipients = [a.strip() for a in to_addrs if a and a.strip()]
     if not recipients:
         log.warning("no recipients for notification: %s", subject)
         return False
+    cc_list = [a.strip() for a in (cc or []) if a and a.strip() and a.strip().lower() not in {r.lower() for r in recipients}]
     cfg = _smtp_config()
     if cfg is None:
         log.warning("SMTP not configured; skipping notification email: %s", subject)
@@ -70,24 +81,31 @@ def send_plain_email(to_addrs: list[str], subject: str, body: str) -> bool:
     msg = EmailMessage()
     msg["From"] = str(cfg["sender"])
     msg["To"] = ", ".join(recipients)
+    if cc_list:
+        msg["Cc"] = ", ".join(cc_list)
     msg["Subject"] = subject
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = in_reply_to
+        msg["Auto-Submitted"] = "auto-replied"
     msg.set_content(body)
+    everyone = recipients + cc_list
 
     try:
         if cfg["mode"] == "ssl":
             with smtplib.SMTP_SSL(str(cfg["host"]), int(cfg["port"]), timeout=SMTP_TIMEOUT_SECONDS) as smtp:
                 smtp.login(str(cfg["user"]), str(cfg["password"]))
-                smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=recipients)
+                smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=everyone)
         else:
             with smtplib.SMTP(str(cfg["host"]), int(cfg["port"]), timeout=SMTP_TIMEOUT_SECONDS) as smtp:
                 smtp.starttls()
                 if cfg["user"]:
                     smtp.login(str(cfg["user"]), str(cfg["password"]))
-                smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=recipients)
-        log.info("notification email sent to %s: %s", ", ".join(recipients), subject)
+                smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=everyone)
+        log.info("notification email sent to %s: %s", ", ".join(everyone), subject)
         return True
     except Exception:
-        log.exception("failed to send notification email to %s: %s", ", ".join(recipients), subject)
+        log.exception("failed to send notification email to %s: %s", ", ".join(everyone), subject)
         return False
 
 

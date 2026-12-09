@@ -7,13 +7,14 @@ import json
 import logging
 import os
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.message import Message
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from cytonn_weekly import auto_store
 from cytonn_weekly.common import atomic
 from cytonn_weekly.real_estate import snips as snip_store
 from cytonn_weekly.weekly import inputs as weekly_inputs
@@ -27,6 +28,9 @@ INGEST_EMAIL_ENV = "CYTONN_INGEST_EMAIL"
 INGEST_PASSWORD_ENV = "CYTONN_INGEST_PASSWORD"
 INGEST_MAILBOX_ENV = "CYTONN_INGEST_MAILBOX"
 ALLOWED_SENDERS_ENV = "CYTONN_INGEST_ALLOWED_SENDERS"
+REPLY_ENV = "CYTONN_INGEST_REPLY"
+REPLY_MAX_AGE_HOURS_ENV = "CYTONN_INGEST_REPLY_MAX_AGE_HOURS"
+DEFAULT_REPLY_MAX_AGE_HOURS = 48
 
 DEFAULT_IMAP_HOST = "imap.gmail.com"
 DEFAULT_IMAP_PORT = 993
@@ -59,6 +63,80 @@ def snip_sector(*texts: str) -> Optional[str]:
         if len(found) > 1:
             return None
     return None
+
+
+def reply_enabled() -> bool:
+    return (os.environ.get(REPLY_ENV) or "").strip() == "1"
+
+
+def _too_old_to_answer(msg: Message, now: Optional[datetime] = None) -> bool:
+    """True when the message's Date is older than the reply window: a mailbox that already holds weeks of mail is never answered back."""
+    raw = (msg.get("Date") or "").strip()
+    if not raw:
+        return False
+    try:
+        sent = parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return True
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=timezone.utc)
+    try:
+        hours = float((os.environ.get(REPLY_MAX_AGE_HOURS_ENV) or "").strip() or DEFAULT_REPLY_MAX_AGE_HOURS)
+    except ValueError:
+        hours = DEFAULT_REPLY_MAX_AGE_HOURS
+    return (now or datetime.now(timezone.utc)) - sent > timedelta(hours=hours)
+
+
+def _sections_for(entry: dict[str, Any]) -> tuple[str, ...]:
+    if entry["slot"] == "snip":
+        return ("real_estate",)
+    return weekly_inputs.BY_SLUG[entry["slot"]].sections
+
+
+def _receipt(week: Week, subject: str, filed: list[dict[str, Any]], unplaced: list[str], unused: list[str]) -> str:
+    lines = ["Hi,", "", f"Your email \"{subject}\" reached the weekly report intake for the week ending {week.ending.isoformat()}.", ""]
+    if filed:
+        lines.append("Filed:")
+        for entry in filed:
+            title = weekly_inputs.BY_SLUG[entry["slot"]].title if entry["slot"] != "snip" else f"Real Estate snip ({snip_store.LABELS[entry['sector']]})"
+            lines.append(f"  - {title}: {entry['stored_name']}")
+        lines.append("")
+    if unplaced:
+        lines.append("Not filed, no Real Estate sector named in the file name or the subject:")
+        lines.extend(f"  - {name}" for name in unplaced)
+        lines.append("  Send it again with one of these in the file name or subject: "
+                     + ", ".join(label for _, label in snip_store.SECTORS) + ".")
+        lines.append("")
+    if unused:
+        lines.append("Not used, because it is not this week's file or it was already received:")
+        lines.extend(f"  - {name}" for name in unused)
+        lines.append("")
+    lines.extend(["-- Cytonn Weekly (automatic reply)"])
+    return "\n".join(lines)
+
+
+def _reply_to_sender(
+    week: Week,
+    msg: Message,
+    subject: str,
+    filed: list[dict[str, Any]],
+    unplaced: list[str],
+    unused: list[str],
+    *,
+    db_path: Optional[Path],
+    send_reply: Callable[..., bool],
+) -> None:
+    _, sender = parseaddr(msg.get("From", ""))
+    if not sender or not (filed or unplaced or unused) or _too_old_to_answer(msg):
+        return
+    if any(token in (msg.get("Auto-Submitted") or "").lower() for token in ("auto-replied", "auto-generated")) \
+            or (msg.get("Precedence") or "").lower() in ("bulk", "list", "junk"):
+        return
+    slugs = {slug for entry in filed for slug in _sections_for(entry)}
+    assigned = {row["slug"]: row["current_analyst"] for row in auto_store.list_assignments(db_path)}
+    cc = sorted({assigned[slug] for slug in slugs if assigned.get(slug)} - {sender.lower()})
+    send_reply([sender], f"Re: {subject}" if subject else "Re: weekly inputs", _receipt(week, subject, filed, unplaced, unused),
+               cc=cc, in_reply_to=" ".join((msg.get("Message-ID") or "").split()) or None)
 
 
 def ingest_configured() -> bool:
@@ -121,7 +199,7 @@ def _decode_header_text(raw: str) -> str:
             chunks.append(text.decode(charset or "utf-8", errors="replace"))
         else:
             chunks.append(text)
-    return "".join(chunks).strip()
+    return " ".join("".join(chunks).split())
 
 
 def _decode_filename(part: Message) -> str:
@@ -236,6 +314,7 @@ def ingest_week(
     db_path: Optional[Path] = None,
     imap_factory: Optional[Callable[[str, int], Any]] = None,
     snips_root: Optional[Path] = None,
+    send_reply: Optional[Callable[..., bool]] = None,
 ) -> dict[str, Any]:
     """Poll the configured Google Workspace/IMAP mailbox for KCB PDFs and workbooks matching ``week``."""
     cfg = _ingest_settings()
@@ -247,6 +326,13 @@ def ingest_week(
     stored: list[dict[str, Any]] = []
     unplaced: list[str] = []
     checked = 0
+
+    if send_reply is None and reply_enabled() and cfg["allowed"]:
+        from api import notify
+
+        send_reply = notify.send_plain_email
+    if not cfg["allowed"]:
+        send_reply = None   # with no sender list, anyone could make the intake send mail
 
     client_factory = imap_factory or _default_imap
     client = None
@@ -295,6 +381,9 @@ def ingest_week(
 
             subject = _decode_header_text(msg.get("Subject", ""))
             saved_names: list[str] = []
+            msg_filed: list[dict[str, Any]] = []
+            msg_unplaced: list[str] = []
+            msg_unused: list[str] = []
             for part in msg.walk():
                 if part.is_multipart():
                     continue
@@ -303,12 +392,23 @@ def ingest_week(
                     continue
                 filename = _decode_filename(part)
                 entry = _store_attachment(week, payload, filename, root=inputs_root, db_path=db_path, subject=subject,
-                                          snips_root=snips_root, unplaced=unplaced)
+                                          snips_root=snips_root, unplaced=msg_unplaced)
                 if entry is not None:
                     saved_names.append(entry["stored_name"])
-                    stored.append({"slot": entry["slot"], "stored_name": entry["stored_name"], "read_date": entry["read_date"],
-                                   **({"sector": entry["sector"]} if "sector" in entry else {})})
+                    filed = {"slot": entry["slot"], "stored_name": entry["stored_name"], "read_date": entry["read_date"],
+                             **({"sector": entry["sector"]} if "sector" in entry else {})}
+                    stored.append(filed)
+                    msg_filed.append(filed)
+                elif filename and filename not in msg_unplaced:
+                    msg_unused.append(filename)
+            unplaced.extend(msg_unplaced)
             state[msg_key] = saved_names
+            if send_reply is not None:
+                try:
+                    _reply_to_sender(week, msg, subject, msg_filed, msg_unplaced, [n for n in msg_unused if n not in msg_unplaced],
+                                     db_path=db_path, send_reply=send_reply)
+                except Exception as exc:  # noqa: BLE001 - a receipt that cannot be sent never stops the intake
+                    log.warning("intake receipt failed for %s: %s", week.ending.isoformat(), type(exc).__name__)
 
         _save_ingested(week, inputs_root, state)
     except Exception as exc:  # noqa: BLE001 - inbox glitches must never block scheduled drafting
