@@ -32,6 +32,7 @@ an ``unavailable`` block that names what is missing; no number is ever filled in
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -1545,7 +1546,12 @@ def _cbk_borrowing(inputs: WeeklyInputs, data: dict[str, Any], log: net_borrowin
 
 
 def _nse_outstanding(maturity: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The NSE Bond Prices reading for a maturity, or None when NSE's file cannot be fetched or read."""
+    """The NSE Bond Prices reading for a maturity, or None when NSE's file cannot be fetched or read, or the reading is off.
+
+    Off unless CYTONN_NSE_BOND_OCR=1: it OCRs a full page at two resolutions, which needs memory a small server may not have,
+    and the two readings often differ, so the amount is typed as before."""
+    if os.environ.get("CYTONN_NSE_BOND_OCR", "").strip() != "1":
+        return None
     from cytonn_weekly import paths
     from cytonn_weekly.fixed_income import nse_bond_prices
 
