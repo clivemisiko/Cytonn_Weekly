@@ -275,17 +275,18 @@ def test_admin_schedule_routes_require_admin_and_trigger_run_now(env, monkeypatc
     assert data["schedule"]["timezone"] == "Africa/Nairobi"
 
     put_res = client.put(
-        "/api/admin/sections/assignments",
+        "/api/assignments",
         headers=headers,
         json={"assignments": {"fixed_income": "fi@cytonn.com", "equities": "eq@cytonn.com"}},
     )
     assert put_res.status_code == 200
+    sent.clear()   # the two "you are assigned" emails are not the drafts' emails counted below
     by_slug = {a["slug"]: a["current_analyst"] for a in put_res.json()["assignments"]}
     assert by_slug["fixed_income"] == "fi@cytonn.com"
     assert by_slug["equities"] == "eq@cytonn.com"
 
     bad_res = client.put(
-        "/api/admin/sections/assignments",
+        "/api/assignments",
         headers=headers,
         json={"assignments": {"fixed_income": "unknown@cytonn.com"}},
     )

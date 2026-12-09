@@ -72,7 +72,7 @@ from cytonn_weekly.weekly import inputs as weekly_inputs
 from api.deps import Deps, configured_provider
 from api.draft_slot import DRAFT_STALE_AFTER_SECONDS
 from api.problems import ProblemError, problem_handler
-from api.routers import admin as admin_routes, drafts, export, inputs, jobs, mmf_daily as mmf_daily_routes, notable, overview, reviews, sources, snips
+from api.routers import admin as admin_routes, assignments as assignment_routes, drafts, export, inputs, jobs, mmf_daily as mmf_daily_routes, notable, overview, reviews, sources, snips
 from api import auth
 from api.runs import SSE_KEEPALIVE_SECONDS
 from api.scheduler import AutoScheduler
@@ -166,6 +166,7 @@ def create_app(
     for area in (overview, reviews, inputs, export, notable, sources, snips, drafts, jobs, mmf_daily_routes):
         app.include_router(area.make_router(deps), dependencies=[gate])
     app.include_router(admin_routes.make_router(deps, scheduler))
+    app.include_router(assignment_routes.make_router(deps))
     app.include_router(auth.make_router(deps.db_path))
 
     def interrupt_leftover_runs() -> None:

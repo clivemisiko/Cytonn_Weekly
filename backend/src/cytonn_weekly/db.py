@@ -423,6 +423,7 @@ def _apply_postgres_schema(conn: Db) -> None:
             conn.execute(f"SELECT pg_advisory_xact_lock({_SCHEMA_LOCK})")
             conn.run_script(_POSTGRES_SCHEMA_SQL.read_text(encoding="utf-8").replace("{schema}", f'"{conn.schema}"'))
             _allow_monthly_postgres(conn)
+            _allow_reviewer_postgres(conn)
         _schema_applied.add(key)
 
 
@@ -492,6 +493,7 @@ def _migrate(conn: Db) -> None:
             if name not in have:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {clause}")
     _allow_monthly_sqlite(conn)
+    _allow_reviewer_sqlite(conn)
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_coordinator_reviews_report "
         "ON coordinator_reviews (report_type, period, section, run_id)"
@@ -559,3 +561,52 @@ def _allow_monthly_sqlite(conn: Db) -> None:
     if seq:
         conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('coordinator_reviews', ?)", (seq,))
     conn.execute("RELEASE allow_monthly")
+
+
+_USER_ROLE_LIST = re.compile(r"role\s+IN\s*\([^)]*\)", re.I)
+_USERS_TABLE_NAME = re.compile(r'^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?users"?', re.I)
+USER_ROLES_SQL = "('admin', 'analyst', 'reviewer')"
+
+
+def _allow_reviewer_sqlite(conn: Db) -> None:
+    """users.role gained 'reviewer' on 2026-12-09.  Rebuilt from its own stored SQL like the monthly migration: every column and row kept."""
+    table = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()
+    if table is None or "'reviewer'" in table["sql"]:
+        return
+    sql, found = _USER_ROLE_LIST.subn(f"role IN {USER_ROLES_SQL}", table["sql"], count=1)
+    sql, named = _USERS_TABLE_NAME.subn("CREATE TABLE users_rebuild", sql, count=1)
+    if found != 1 or named != 1:
+        raise RuntimeError("users: its role CHECK could not be found to widen; widen it by hand")
+    indexes = [r["sql"] for r in conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users' AND sql IS NOT NULL")]
+    columns = ", ".join(f'"{r["name"]}"' for r in conn.execute("PRAGMA table_info(users)"))
+    seq = conn.execute("SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'users'), 0), "
+                       "COALESCE((SELECT MAX(user_id) FROM users), 0)) AS seq").fetchone()["seq"]
+    conn.execute("SAVEPOINT allow_reviewer")
+    conn.execute(sql)
+    conn.execute(f"INSERT INTO users_rebuild ({columns}) SELECT {columns} FROM users")
+    conn.execute("DROP TABLE users")
+    conn.execute("ALTER TABLE users_rebuild RENAME TO users")
+    for index in indexes:
+        conn.execute(index)
+    conn.execute("DELETE FROM sqlite_sequence WHERE name = 'users'")
+    if seq:
+        conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('users', ?)", (seq,))
+    conn.execute("RELEASE allow_reviewer")
+
+
+def _allow_reviewer_postgres(conn: Db) -> None:
+    rows = conn.execute(
+        "SELECT c.conname, pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c "
+        "JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid = t.relnamespace "
+        "WHERE n.nspname = ? AND t.relname = 'users' AND c.contype = 'c' AND pg_get_constraintdef(c.oid) LIKE '%role%'",
+        (conn.schema,)).fetchall()
+    if not rows:
+        return
+    if len(rows) > 1:
+        raise RuntimeError(f"users has {len(rows)} CHECK constraints on role, expected one; widen it by hand")
+    if "'reviewer'" in rows[0]["definition"]:
+        return
+    name = rows[0]["conname"].replace('"', '""')
+    conn.execute(f'ALTER TABLE users DROP CONSTRAINT IF EXISTS "{name}", '
+                 f"ADD CONSTRAINT users_role_check CHECK (role IN {USER_ROLES_SQL})")

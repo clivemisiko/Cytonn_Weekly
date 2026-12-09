@@ -4,7 +4,6 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
 
 from cytonn_weekly import auto_store, run_cost
 from cytonn_weekly.report_sections import SECTIONS
@@ -13,10 +12,6 @@ from cytonn_weekly.report_types import WEEKLY
 from api import auth, inbox_ingest
 from api.deps import Deps
 from api.scheduler import AutoScheduler, schedule_settings, target_period
-
-
-class SectionAssignmentsBody(BaseModel):
-    assignments: dict[str, Optional[str]] = Field(default_factory=dict)
 
 
 def _format_runs(period: str, db_path) -> list[dict]:
@@ -66,14 +61,6 @@ def make_router(d: Deps, scheduler: AutoScheduler) -> APIRouter:
         if month is not None and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
             raise HTTPException(422, "month must look like 2026-12")
         return run_cost.summary(d.db_path, month)
-
-    @router.put("/api/admin/sections/assignments")
-    def update_assignments(body: SectionAssignmentsBody) -> dict:
-        try:
-            updated = auto_store.set_assignments(body.assignments, d.db_path)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc))
-        return {"assignments": updated}
 
     @router.post("/api/admin/schedule/run-now")
     def run_now() -> dict:

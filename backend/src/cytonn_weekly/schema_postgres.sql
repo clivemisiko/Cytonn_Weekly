@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
     user_id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     email            TEXT    NOT NULL UNIQUE,
     name             TEXT    NOT NULL,
-    role             TEXT    NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst')),
+    role             TEXT    NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst', 'reviewer')),
     password_hash    TEXT,
     invite_token     TEXT,
     invite_sent_at   TEXT,
