@@ -16,6 +16,7 @@ from cytonn_weekly.weekly import sentence_edit
 from cytonn_weekly.weekly.week import Week
 from api.problems import ProblemError
 from api.serialize import serialize_review
+from api.approved_mail import email_approved_section_later
 from api.deps import Deps, failure_message
 from api.schemas import ItemResolution, Decision, SentenceChange, TeamChartBody
 
@@ -249,6 +250,8 @@ def make_router(d: Deps) -> APIRouter:
             except ValueError as exc:
                 raise ProblemError(409, str(exc), "review_not_decidable")
             d.save(review)
-            return serialize_review(review)
+        if review.decision == "approved":
+            email_approved_section_later(d, review)
+        return serialize_review(review)
 
     return router

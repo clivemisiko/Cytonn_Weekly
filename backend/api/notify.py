@@ -63,6 +63,7 @@ def send_plain_email(
     *,
     cc: Optional[list[str]] = None,
     in_reply_to: Optional[str] = None,
+    attachments: Optional[list[Path]] = None,
 ) -> bool:
     """Send a plain-text notification email; logs and returns False on missing config or failure.
 
@@ -89,6 +90,9 @@ def send_plain_email(
         msg["References"] = in_reply_to
         msg["Auto-Submitted"] = "auto-replied"
     msg.set_content(body)
+    for path in attachments or []:
+        msg.add_attachment(Path(path).read_bytes(), maintype="application",
+                           subtype="vnd.openxmlformats-officedocument.wordprocessingml.document", filename=Path(path).name)
     everyone = recipients + cc_list
 
     try:
@@ -384,3 +388,22 @@ def notify_unassigned_sections(
     lines.extend(["", f"Please assign them: {app_base_url()}/assignments", "", "-- Cytonn Weekly"])
     sender = send_email or send_plain_email
     return bool(sender(to, f"[Cytonn Weekly] Please assign sections ({label})", "\n".join(lines)))
+
+
+def notify_section_approved(
+    *,
+    analyst: dict[str, str],
+    section_title: str,
+    period: str,
+    path: Path,
+    send_email: Optional[Callable[..., bool]] = None,
+) -> bool:
+    """Send the analyst their approved section as a Word file."""
+    label = period or "this week"
+    body = "\n".join([
+        f"Hi {analyst['name']},", "",
+        f"{section_title} for {label} is approved. The section is attached as a Word file.", "",
+        "-- Cytonn Weekly",
+    ])
+    sender = send_email or send_plain_email
+    return bool(sender([analyst["email"]], f"[Cytonn Weekly] {section_title} approved ({label})", body, attachments=[path]))

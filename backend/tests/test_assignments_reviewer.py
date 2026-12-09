@@ -120,3 +120,54 @@ def test_a_section_with_no_files_is_not_described_as_analyst_written_unless_it_i
     bodies = {m[0][0]: m[2] for m in sent}
     assert "need not send any files" in bodies["dp@cytonn.com"]
     assert "write this section yourself" in bodies["eq@cytonn.com"]
+
+
+def _saved_dp_review(db_path, provider=None):
+    from cytonn_weekly.review import store as review_store
+    from tests.review_helpers import make_review
+    review = make_review(provider=provider)
+    review.report_type, review.period = "weekly", "Week ending 2026-12-04"
+    review_store.save_review(review, db_path=db_path)
+    return review
+
+
+def test_approving_a_section_emails_its_word_file_to_the_assigned_analyst(env):
+    import time
+    from cytonn_weekly import auto_store
+    client, app, db_path, _, _ = env
+    sent: list = []
+    app.state.auto_scheduler._deps.send_email = lambda to, subject, body, **kw: sent.append((to, subject, body, kw)) or True
+    auto_store.set_assignments({"digital_payments": "dp@cytonn.com"}, db_path)
+    review = _saved_dp_review(db_path)
+
+    res = client.post(f"/api/reviews/{review.run_id}/decide",
+                      json={"decision": "approved", "acknowledged_flagged": review.flagged_count})
+    assert res.status_code == 200, res.text
+    deadline = time.monotonic() + 20
+    while not sent and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert len(sent) == 1
+    to, subject, _, kw = sent[0]
+    assert to == ["dp@cytonn.com"] and "Digital Payments approved" in subject
+    (path,) = kw["attachments"]
+    assert path.suffix == ".docx" and path.is_file()
+
+
+def test_no_email_for_a_dev_draft_or_an_unassigned_section(env):
+    from api.approved_mail import email_approved_section
+    from cytonn_weekly import auto_store
+    from tests.review_helpers import LocalFakeProvider
+    _, app, db_path, _, _ = env
+    deps = app.state.auto_scheduler._deps
+    sent: list = []
+    deps.send_email = lambda *a, **kw: sent.append(a) or True
+
+    review = _saved_dp_review(db_path)
+    review.decide("approved", review.flagged_count)
+    assert email_approved_section(deps, review) is False          # nobody assigned
+
+    auto_store.set_assignments({"digital_payments": "dp@cytonn.com"}, db_path)
+    dev = _saved_dp_review(db_path, provider=LocalFakeProvider())
+    dev.decide("approved", dev.flagged_count)
+    assert email_approved_section(deps, dev) is False             # a dev-mode draft never leaves
+    assert sent == []
