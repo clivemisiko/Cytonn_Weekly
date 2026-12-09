@@ -312,7 +312,7 @@ class AutoScheduler:
             friday, period = target_period(local_now.date())
             week = Week(friday)
             try:
-                self._ingest_fn(week, inputs_root=self._deps.root, db_path=self._deps.db_path)
+                self._ingest_fn(week, inputs_root=self._deps.root, db_path=self._deps.db_path, snips_root=self._deps.snips_dir)
             except Exception as exc:  # noqa: BLE001 - ingestion glitches never stop drafting
                 log.warning("inbox ingestion error for %s: %s", period, type(exc).__name__)
 

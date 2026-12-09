@@ -6,6 +6,7 @@ import imaplib
 import json
 import logging
 import os
+import re
 from datetime import timedelta
 from email.header import decode_header
 from email.message import Message
@@ -14,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from cytonn_weekly.common import atomic
+from cytonn_weekly.real_estate import snips as snip_store
 from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week
 
@@ -33,6 +35,30 @@ IMAP_TIMEOUT_SECONDS = 30
 
 _XLSX_SLOTS = (weekly_inputs.EQUITIES_WORKBOOK, weekly_inputs.FI_WORKBOOK, weekly_inputs.DP_WORKBOOK)
 _PDF_SLOTS = (weekly_inputs.KCB_DAILY, weekly_inputs.CBK_BULLETIN, weekly_inputs.NSE_YIELD_CURVE)
+
+
+_SECTOR_WORDS = (
+    ("hospitality", re.compile(r"hospitality|tourism", re.I)),
+    ("residential", re.compile(r"residential|housing", re.I)),
+    ("land", re.compile(r"\bland\b", re.I)),
+    ("industry", re.compile(r"industry", re.I)),
+    ("mixed_use", re.compile(r"mixed[\s_-]*use", re.I)),
+    ("infrastructure", re.compile(r"infrastructure", re.I)),
+)
+
+
+def snip_sector(*texts: str) -> Optional[str]:
+    """The one Real Estate sector named in the first of ``texts`` that names any (the file name, then the subject).
+
+    Two different sectors in one text name none, so a snip is never filed on a guess.
+    """
+    for text in texts:
+        found = {slug for slug, pattern in _SECTOR_WORDS if pattern.search(text or "")}
+        if len(found) == 1:
+            return found.pop()
+        if len(found) > 1:
+            return None
+    return None
 
 
 def ingest_configured() -> bool:
@@ -86,6 +112,18 @@ def _sender_allowed(sender_header: str, allowed: list[str]) -> bool:
     return False
 
 
+def _decode_header_text(raw: str) -> str:
+    if not raw:
+        return ""
+    chunks = []
+    for text, charset in decode_header(raw):
+        if isinstance(text, bytes):
+            chunks.append(text.decode(charset or "utf-8", errors="replace"))
+        else:
+            chunks.append(text)
+    return "".join(chunks).strip()
+
+
 def _decode_filename(part: Message) -> str:
     raw = part.get_filename() or ""
     if not raw:
@@ -120,6 +158,27 @@ def _save_ingested(week: Week, root: Optional[Path], state: dict[str, list[str]]
     atomic.write_atomic(_ingested_path(week, root), json.dumps(state, indent=1, sort_keys=True))
 
 
+def _store_snip(
+    week: Week,
+    data: bytes,
+    filename: str,
+    subject: str,
+    *,
+    snips_root: Optional[Path],
+    unplaced: list[str],
+) -> Optional[dict[str, Any]]:
+    sector = snip_sector(filename, subject)
+    if sector is None:
+        unplaced.append(filename or "image")
+        return None
+    try:
+        entry = snip_store.add(week.ending, sector, filename, data, snips_root)
+    except snip_store.SnipError as exc:
+        log.info("emailed snip %s not stored: %s", filename or "image", exc)
+        return None
+    return {"slot": "snip", "stored_name": f"{entry['hash'][:8]}.{entry['ext']}", "read_date": "", "sector": sector}
+
+
 def _store_attachment(
     week: Week,
     data: bytes,
@@ -127,9 +186,17 @@ def _store_attachment(
     *,
     root: Optional[Path],
     db_path: Optional[Path],
+    subject: str = "",
+    snips_root: Optional[Path] = None,
+    unplaced: Optional[list[str]] = None,
 ) -> Optional[dict[str, Any]]:
-    """Identify an email attachment by its bytes and store it if it matches a slot for ``week``."""
-    if not data or len(data) > weekly_inputs.MAX_BYTES:
+    """Identify an email attachment by its bytes and store it if it matches a slot for ``week``, or as a Real Estate snip."""
+    if not data:
+        return None
+    if snip_store.image_type(data) is not None:
+        return _store_snip(week, data, filename, subject, snips_root=snips_root,
+                           unplaced=unplaced if unplaced is not None else [])
+    if len(data) > weekly_inputs.MAX_BYTES:
         return None
     if data.startswith(weekly_inputs.XLSX_MAGIC):
         candidates = _XLSX_SLOTS
@@ -168,6 +235,7 @@ def ingest_week(
     inputs_root: Optional[Path] = None,
     db_path: Optional[Path] = None,
     imap_factory: Optional[Callable[[str, int], Any]] = None,
+    snips_root: Optional[Path] = None,
 ) -> dict[str, Any]:
     """Poll the configured Google Workspace/IMAP mailbox for KCB PDFs and workbooks matching ``week``."""
     cfg = _ingest_settings()
@@ -177,6 +245,7 @@ def ingest_week(
     since_date = (week.monday - timedelta(days=1)).strftime("%d-%b-%Y")
     state = _load_ingested(week, inputs_root)
     stored: list[dict[str, Any]] = []
+    unplaced: list[str] = []
     checked = 0
 
     client_factory = imap_factory or _default_imap
@@ -187,11 +256,11 @@ def ingest_week(
         status, _ = client.select(cfg["mailbox"], readonly=True)
         if status != "OK":
             log.warning("inbox select %s failed: %s", cfg["mailbox"], status)
-            return {"enabled": True, "checked_messages": 0, "stored": []}
+            return {"enabled": True, "checked_messages": 0, "stored": [], "unplaced": []}
 
         status, msg_nums = client.search(None, "SINCE", since_date)
         if status != "OK" or not msg_nums or not msg_nums[0]:
-            return {"enabled": True, "checked_messages": 0, "stored": []}
+            return {"enabled": True, "checked_messages": 0, "stored": [], "unplaced": []}
 
         for num in msg_nums[0].split():
             checked += 1
@@ -224,6 +293,7 @@ def ingest_week(
                 state[msg_key] = []
                 continue
 
+            subject = _decode_header_text(msg.get("Subject", ""))
             saved_names: list[str] = []
             for part in msg.walk():
                 if part.is_multipart():
@@ -232,10 +302,12 @@ def ingest_week(
                 if not payload:
                     continue
                 filename = _decode_filename(part)
-                entry = _store_attachment(week, payload, filename, root=inputs_root, db_path=db_path)
+                entry = _store_attachment(week, payload, filename, root=inputs_root, db_path=db_path, subject=subject,
+                                          snips_root=snips_root, unplaced=unplaced)
                 if entry is not None:
                     saved_names.append(entry["stored_name"])
-                    stored.append({"slot": entry["slot"], "stored_name": entry["stored_name"], "read_date": entry["read_date"]})
+                    stored.append({"slot": entry["slot"], "stored_name": entry["stored_name"], "read_date": entry["read_date"],
+                                   **({"sector": entry["sector"]} if "sector" in entry else {})})
             state[msg_key] = saved_names
 
         _save_ingested(week, inputs_root, state)
@@ -248,4 +320,4 @@ def ingest_week(
             except Exception:  # noqa: BLE001
                 pass
 
-    return {"enabled": True, "checked_messages": checked, "stored": stored}
+    return {"enabled": True, "checked_messages": checked, "stored": stored, "unplaced": unplaced}
