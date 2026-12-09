@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RouterView } from "vue-router";
+import { auth } from "@/lib/auth";
 import AttentionDialog from "@/components/AttentionDialog.vue";
 import HelpPanel from "@/components/help/HelpPanel.vue";
 import TourGuide from "@/components/help/TourGuide.vue";
@@ -20,7 +21,7 @@ const STANDALONE = new Set(["/", "/set-password"]);
   <!-- Keyed on the path: another run is a fresh run view, while the overview's query can change under one page.
        The start page and set-password page stand alone; every other screen sits in the shell (the dev ribbon and the rail). -->
   <RouterView v-slot="{ Component, route }">
-    <AppShell v-if="!STANDALONE.has(route.path)">
+    <AppShell v-if="!STANDALONE.has(route.path) && auth.user?.role !== 'reviewer'">
       <component :is="Component" :key="route.path" />
     </AppShell>
     <template v-else>

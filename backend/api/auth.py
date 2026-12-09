@@ -176,8 +176,17 @@ def make_gate(db_path):
     that still exists.  Unset (tests, local dev) it lets everything through."""
     def gate(request: Request) -> None:
         if os.environ.get(REQUIRE_AUTH_ENV, "").strip() != "1" or request.url.path in OPEN_PATHS:
+            if request.url.path not in OPEN_PATHS and auth_token(request):
+                try:
+                    held = _get_current_user(request)
+                except HTTPException:
+                    return   # no valid login: with login required that is refused below, without it the route is open as before
+                if held.get("role") == "reviewer":
+                    raise HTTPException(403, "Reviewers may only use the Assignments page")
             return
         user = _get_current_user(request)
+        if user.get("role") == "reviewer":
+            raise HTTPException(403, "Reviewers may only use the Assignments page")
         uid = user.get("sub")
         if time.monotonic() - _active.get(uid, -1e9) < ACTIVE_CACHE_SECONDS:
             return
