@@ -101,10 +101,14 @@ BY_SLUG = {s.slug: s for s in SLOTS}   # every slot, hidden ones too: an upload 
 # Off: the slot is hidden everywhere and never required; a weekly report already stored is still read exactly as before.
 SHOW_KCB_WEEKLY = False
 
+# Off: the NSE yield curve slot is hidden everywhere, since the fixed income workbook's 'NSE Yield Curve' sheet supplies the
+# curve; a PDF already stored, or sent to the upload route, is still read and still wins over the workbook.
+SHOW_NSE_YIELD_CURVE = False
+
 
 def visible_slots() -> tuple[Slot, ...]:
-    """The slots offered to analysts: every slot but KCB IB's weekly report while SHOW_KCB_WEEKLY is off."""
-    return tuple(s for s in SLOTS if SHOW_KCB_WEEKLY or s.slug != KCB_WEEKLY)
+    """The slots offered to analysts: every slot but KCB IB's weekly report and the NSE yield curve while their switches are off."""
+    return tuple(s for s in SLOTS if (SHOW_KCB_WEEKLY or s.slug != KCB_WEEKLY) and (SHOW_NSE_YIELD_CURVE or s.slug != NSE_YIELD_CURVE))
 
 # Set by tests (conftest redirects it), so nothing is ever written under the real data directory.
 _DEFAULT_ROOT: Optional[Path] = None
