@@ -89,7 +89,8 @@ SLOTS: tuple[Slot, ...] = (
     Slot(CBK_BULLETIN, "CBK Weekly Bulletin", "pdf", False, False, True,
          "The Friday's bulletin. It can be fetched from centralbank.go.ke, or uploaded.", sections=("fixed_income", "equities")),
     Slot(NSE_YIELD_CURVE, "NSE yield curve", "pdf", True, False, False,
-         "Optional. Shown beside the T-bond bidding range as context only.", sections=("fixed_income",)),
+         "Optional. Shown beside the T-bond bidding range as context only. Without it the fixed income workbook's "
+         "'NSE Yield Curve' sheet supplies the week's curve.", sections=("fixed_income",)),
     Slot(DP_WORKBOOK, "Digital Payments workbook", "xlsx", True, False, False,
          "Optional. Its P/Es are checked by company name and its Year Open against the first trading day's close; "
          "differences show as warnings on the Digital Payments review.", sections=("digital_payments",)),
@@ -501,7 +502,19 @@ class WeeklyInputs:
 
     @property
     def yield_curve(self) -> Optional[nse_yield_curve.YieldCurve]:
-        return self._parsed("curve", "nse_yield_curve.pdf", nse_yield_curve.parse_yield_curve)
+        """The uploaded NSE yield curve PDF, else the week's column of the fixed income workbook's 'NSE Yield Curve' sheet."""
+        curve = self._parsed("curve", "nse_yield_curve.pdf", nse_yield_curve.parse_yield_curve)
+        if curve is not None:
+            return curve
+
+        def from_workbook() -> Optional[nse_yield_curve.YieldCurve]:
+            book = self.fi_book
+            try:
+                return fi_workbook.read_yield_curve(book, self.week) if book is not None else None
+            except WorkbookError:
+                return None
+
+        return self._once("curve_wb", from_workbook)
 
     @property
     def notes(self) -> dict[str, str]:
