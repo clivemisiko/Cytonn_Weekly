@@ -34,6 +34,7 @@ export const router = createRouter({
     },
     { path: "/previous", component: () => import("./pages/PreviousReportsPage.vue") },
     { path: "/chat", component: () => import("./pages/ChatPage.vue") },
+    { path: "/assignments", component: () => import("./pages/AssignmentsPage.vue") },
     { path: "/admin", component: () => import("./pages/AdminPage.vue") },
     {
       path: "/sections/:slug",

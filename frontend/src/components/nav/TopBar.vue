@@ -26,6 +26,7 @@ function goBack() {
   else void router.push(target.kind === "href" ? target.href : HOME);
 }
 const isAdmin = computed(() => auth.user?.role === "admin");
+const canAssign = computed(() => auth.user?.role === "admin" || auth.user?.role === "reviewer");
 const isLoggedIn = computed(() => !!auth.user);
 
 function logout() {
@@ -83,6 +84,9 @@ function logout() {
         <HelpControls />
         <ThemeToggle />
         <template v-if="isLoggedIn">
+          <RouterLink v-if="canAssign" to="/assignments" :class="CONTROL" title="Assign sections to analysts">
+            <span class="max-sm:sr-only">Assignments</span>
+          </RouterLink>
           <RouterLink v-if="isAdmin" to="/admin" :class="CONTROL" title="Manage users">
             <span class="max-sm:sr-only">Users</span>
           </RouterLink>

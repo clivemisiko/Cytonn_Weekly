@@ -658,8 +658,17 @@ export interface AdminScheduleResponse {
 
 export const getAdminSchedule = () => request<AdminScheduleResponse>("/api/admin/schedule");
 
+export interface AssignmentsResponse {
+  period: string;
+  assignments: SectionAssignment[];
+  analysts: { email: string; name: string; role: string }[];
+  required: Record<string, string[]>;
+}
+
+export const getAssignments = () => request<AssignmentsResponse>("/api/assignments");
+
 export const saveSectionAssignments = (assignments: Record<string, string | null>) =>
-  request<{ assignments: SectionAssignment[] }>("/api/admin/sections/assignments", {
+  request<{ assignments: SectionAssignment[]; emailed: string[] }>("/api/assignments", {
     method: "PUT",
     body: JSON.stringify({ assignments }),
   });
