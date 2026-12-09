@@ -16,6 +16,7 @@ from cytonn_weekly.report_types import WEEKLY
 from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week, latest_friday
 
+from api import inbox_ingest
 from api.deps import Deps, provider_problem
 from api.runs import ACTIVE
 from api.schemas import RunRequest
@@ -124,9 +125,11 @@ class AutoScheduler:
         deps: Deps,
         *,
         now_fn: Optional[Callable[[], datetime]] = None,
+        ingest_fn: Optional[Callable[..., dict[str, Any]]] = None,
     ) -> None:
         self._deps = deps
         self._now_fn = now_fn or (lambda: datetime.now(NAIROBI_TZ))
+        self._ingest_fn = ingest_fn or inbox_ingest.ingest_week
         self._lock = threading.Lock()
         self._scheduler: Optional[BackgroundScheduler] = None
 
@@ -218,16 +221,22 @@ class AutoScheduler:
             return inputs.bulletin is not None or self._probe_bulletin(week)
         if slug == "equities":
             inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
-            return inputs.equities_book is not None or bool(inputs.kcb_daily)
+            return inputs.equities_book is not None and week.as_at in inputs.kcb_daily
         if slug == "real_estate":
             return bool(snip_store.list_snips(week.ending, self._deps.snips_dir))
         return False
 
     def tick(self, *, now: Optional[datetime] = None, force: bool = False) -> list[dict[str, Any]]:
-        """Evaluate all weekly sections for the current week and enqueue any ready drafts."""
+        """Poll inbox inputs for the current week, then enqueue any ready weekly sections."""
         with self._lock:
             local_now = (now or self._now_fn()).astimezone(NAIROBI_TZ)
             friday, period = target_period(local_now.date())
+            week = Week(friday)
+            try:
+                self._ingest_fn(week, inputs_root=self._deps.root, db_path=self._deps.db_path)
+            except Exception as exc:  # noqa: BLE001 - ingestion glitches never stop drafting
+                log.warning("inbox ingestion error for %s: %s", period, type(exc).__name__)
+
             window_start, dp_ready_at, cutoff_at, window_end = self._window_bounds(friday)
             if not force and not (window_start <= local_now <= window_end):
                 return list(auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path).values())
@@ -237,7 +246,6 @@ class AutoScheduler:
                 log.warning("auto-draft skipped for %s: %s", period, problem)
                 return list(auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path).values())
 
-            week = Week(friday)
             existing_reviews = latest_runs(self._deps.db_path, WEEKLY, period)
             records = auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path)
             retries_cap = max_retries()

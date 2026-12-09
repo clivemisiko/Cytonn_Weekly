@@ -319,6 +319,10 @@ function statusClass(u: AdminUser): string {
               <span :class="schedule.enabled ? 'text-green-600 dark:text-green-400' : 'text-amber-600 dark:text-amber-400'">
                 {{ schedule.enabled ? "Enabled" : "Disabled (CYTONN_AUTO_DRAFT_ENABLED != 1)" }}
               </span>
+              · Email intake:
+              <span :class="schedule.ingest_enabled ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'">
+                {{ schedule.ingest_enabled ? "Configured" : "Off" }}
+              </span>
             </span>
             <span class="text-xs text-muted-foreground">
               Window ({{ schedule.timezone }}): Fri {{ schedule.start_fri }} → Sat {{ schedule.cutoff_sat }} cutoff (DP ≥ {{ schedule.dp_ready_sat }}), polls every {{ schedule.poll_minutes }} min
