@@ -173,3 +173,48 @@ def notify_section_failed(
     ])
     sender = send_email or send_plain_email
     return bool(sender([r["email"] for r in recipients], subject, body))
+
+
+def notify_source_gaps(
+    db_path: Optional[Union[Path, str]],
+    *,
+    period: str,
+    gaps: dict[str, dict[str, object]],
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Email the affected analysts and the admins which sources are still missing for the week.
+
+    ``gaps`` maps a section slug to ``{"title": str, "missing": [str, ...]}``.
+    """
+    recipients: dict[str, dict[str, str]] = {}
+    for slug in gaps:
+        for user in auto_store.section_recipients(slug, db_path):
+            recipients[user["email"].lower()] = user
+    for user in auto_store.list_users_for_notification(db_path):
+        if user["role"] == "admin":
+            recipients[user["email"].lower()] = user
+    if not recipients:
+        log.warning("no users configured to notify about source gaps for %s", period)
+        return False
+
+    period_label = period or "Weekly"
+    subject = f"[Cytonn Weekly] Sources still missing ({period_label})"
+    overview_url = f"{app_base_url()}/overview?report=weekly&period={quote(period)}" if period else f"{app_base_url()}/overview"
+    lines = [
+        "Hi team,",
+        "",
+        f"These sources for {period_label} had still not arrived at the Saturday 18:00 check:",
+        "",
+    ]
+    for info in gaps.values():
+        lines.append(f"{info['title']}:")
+        lines.extend(f"  - {item}" for item in info["missing"])  # type: ignore[union-attr]
+    lines.extend([
+        "",
+        "Please send or upload them so the draft can finish before the Sunday 10:00 approval.",
+        f"Open the report overview:\n{overview_url}",
+        "",
+        "-- Cytonn Weekly",
+    ])
+    sender = send_email or send_plain_email
+    return bool(sender([u["email"] for u in recipients.values()], subject, "\n".join(lines)))

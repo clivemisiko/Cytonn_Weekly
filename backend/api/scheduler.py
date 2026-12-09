@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 
 from cytonn_weekly import auto_store
+from cytonn_weekly.common import atomic
 from cytonn_weekly.real_estate import snips as snip_store
 from cytonn_weekly.report_sections import SECTIONS, latest_runs
 from cytonn_weekly.report_types import WEEKLY
@@ -17,6 +19,7 @@ from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week, latest_friday
 
 from api import inbox_ingest
+from api.notify import notify_source_gaps
 from api.deps import Deps, provider_problem
 from api.runs import ACTIVE
 from api.schemas import RunRequest
@@ -33,6 +36,7 @@ START_HOUR_FRI_ENV = "CYTONN_AUTO_START_HOUR_FRI"
 DP_TIME_SAT_ENV = "CYTONN_AUTO_DP_TIME_SAT"
 CUTOFF_HOUR_SAT_ENV = "CYTONN_AUTO_CUTOFF_HOUR_SAT"
 END_TIME_SAT_ENV = "CYTONN_AUTO_END_TIME_SAT"
+GAP_ALERT_TIME_SAT_ENV = "CYTONN_AUTO_GAP_ALERT_SAT"
 
 DEFAULT_POLL_MINUTES = 30
 DEFAULT_MAX_RETRIES = 3
@@ -41,6 +45,7 @@ DEFAULT_START_HOUR_FRI = 20
 DEFAULT_DP_TIME_SAT = (0, 15)
 DEFAULT_CUTOFF_HOUR_SAT = 8
 DEFAULT_END_TIME_SAT = (19, 30)
+DEFAULT_GAP_ALERT_TIME_SAT = (18, 0)
 
 
 def _int_env(name: str, default: int, low: int, high: int) -> int:
@@ -108,6 +113,7 @@ def schedule_settings() -> dict[str, Any]:
         "dp_ready_sat": f"{dp_hour:02d}:{dp_min:02d}",
         "cutoff_sat": f"{cutoff_hour:02d}:00",
         "end_sat": f"{end_hour:02d}:{end_min:02d}",
+        "gap_alert_sat": "%02d:%02d" % _hhmm_env(GAP_ALERT_TIME_SAT_ENV, DEFAULT_GAP_ALERT_TIME_SAT),
     }
 
 
@@ -202,6 +208,47 @@ class AutoScheduler:
             return False
         return True
 
+    def _missing_sources(self, slug: str, week: Week) -> list[str]:
+        """Plain names of the required sources a section still lacks for ``week`` (files are checked by name, never parsed)."""
+        folder = weekly_inputs.week_dir(week, self._deps.root)
+        missing: list[str] = []
+        if slug in ("fixed_income", "equities") and not (folder / "cbk_bulletin.pdf").is_file():
+            missing.append(weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN].title)
+        if slug == "equities":
+            if not (folder / "equities_workbook.xlsx").is_file():
+                missing.append(weekly_inputs.BY_SLUG[weekly_inputs.EQUITIES_WORKBOOK].title)
+            days = [d for d in week.trading_days if not (folder / f"kcb_daily_{d.isoformat()}.pdf").is_file()]
+            if days:
+                missing.append("KCB IB daily trading report for " + ", ".join(f"{d:%a %d %b}" for d in days))
+        if slug == "real_estate" and not snip_store.list_snips(week.ending, self._deps.snips_dir):
+            missing.append("Real Estate snips")
+        return missing
+
+    def _gap_alert(self, week: Week, period: str, local_now: datetime) -> None:
+        """At the Saturday check time, email once per week which sources are still missing for unfinished sections."""
+        alert_h, alert_m = (int(x) for x in str(schedule_settings()["gap_alert_sat"]).split(":"))
+        saturday = week.ending + timedelta(days=1)
+        if local_now < datetime(saturday.year, saturday.month, saturday.day, alert_h, alert_m, tzinfo=NAIROBI_TZ):
+            return
+        marker = weekly_inputs.week_dir(week, self._deps.root) / "gap_alert.json"
+        if marker.is_file():
+            return
+        reviews = latest_runs(self._deps.db_path, WEEKLY, period)
+        gaps: dict[str, dict[str, Any]] = {}
+        for spec in SECTIONS:
+            if spec.needs_topic or spec.slug in reviews:
+                continue
+            missing = self._missing_sources(spec.slug, week)
+            if missing:
+                gaps[spec.slug] = {"title": spec.title, "missing": missing}
+        if not gaps:
+            return
+        sent = notify_source_gaps(self._deps.db_path, period=period, gaps=gaps, send_email=self._deps.send_email)
+        if sent:  # an unsent alert is tried again on the next tick
+            atomic.write_atomic(marker, json.dumps({"sent_at": local_now.isoformat(timespec="seconds"), "gaps": gaps}, indent=1))
+        else:
+            log.warning("source-gap alert for %s could not be sent; will retry", period)
+
     def _section_ready(
         self,
         slug: str,
@@ -240,6 +287,12 @@ class AutoScheduler:
             window_start, dp_ready_at, cutoff_at, window_end = self._window_bounds(friday)
             if not force and not (window_start <= local_now <= window_end):
                 return list(auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path).values())
+
+            if not force:
+                try:
+                    self._gap_alert(week, period, local_now)
+                except Exception as exc:  # noqa: BLE001 - an alert glitch never stops drafting
+                    log.warning("source-gap alert error for %s: %s", period, type(exc).__name__)
 
             problem = provider_problem()
             if problem:
