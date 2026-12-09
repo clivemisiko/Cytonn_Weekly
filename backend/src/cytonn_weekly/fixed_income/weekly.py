@@ -1542,6 +1542,17 @@ def _cbk_borrowing(inputs: WeeklyInputs, data: dict[str, Any], log: net_borrowin
     return out + ([stock] if stock is not None else [])
 
 
+
+def _nse_outstanding(maturity: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The NSE Bond Prices reading for a maturity, or None when NSE's file cannot be fetched or read."""
+    from cytonn_weekly import paths
+    from cytonn_weekly.fixed_income import nse_bond_prices
+
+    try:
+        return nse_bond_prices.outstanding_at(date.fromisoformat(maturity["date"]), maturity["bond"], paths.DATA_DIR / "inputs" / "nse_bond_prices")
+    except Exception:   # a failed fetch or OCR leaves the question to be asked, as before
+        return None
+
 def _typed_borrowing(inputs: WeeklyInputs, week: Week, data: dict[str, Any],
                      cbk: Optional[net_borrowing.Log]) -> dict[str, Any]:
     """The sentence from the analysts' own log: typed on the form, else the uploaded workbook's (analyst input)."""
@@ -1609,7 +1620,8 @@ def borrowing_blocks(inputs: WeeklyInputs, week: Week, fetched: Optional[dict[st
                   for s in stored if (s["date"], s["bond"]) not in typed_here]
         log = net_borrowing.build_log(fetched["releases"], data["fy_start"].day, window[1],
                                       workbook_log=wb["log"] if wb else None, cell_source=lambda cell: typed_source(cell, WB),
-                                      typed_redemptions=other, maturities=fetched.get("maturities"))
+                                      typed_redemptions=other, maturities=fetched.get("maturities"),
+                                      outstanding=_nse_outstanding)
         if store_err:
             log.flags.append(store_err)
         warnings.extend(fetched.get("warnings") or [])
