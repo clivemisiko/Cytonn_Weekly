@@ -17,16 +17,20 @@ or date, since rows are added daily:
 * 'Exchange rates': the daily CBK US dollar rate, newest first (date, rate).
 * 'Import Cover': weekly reserves (USD bn) and months of import cover.
 * 'Diaspora Remittances': monthly, by region.
+* 'NSE Yield Curve': one column per week (the date in row 1, newest to the right), the 91 and 182 day yields and then
+  "1Y", "2Y" ... down column A, as the NSE yield curve PDF prints them.
 * 'Government Borrowing': the fiscal year's auction log (Date, Offer, Accepted,
   Redemptions) and the "Budget Borrowing target (Kshs bn)" under it.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
+from cytonn_weekly.weekly.nse_yield_curve import YieldCurve
 from cytonn_weekly.weekly.week import Week, saturday_issue
 from cytonn_weekly.weekly.workbook import Cell, Sheet, Workbook, WorkbookError, norm, read_title_date
 
@@ -40,6 +44,7 @@ RATES_SHEET = "Exchange rates"
 RESERVES_SHEET = "Import Cover"
 DIASPORA_SHEET = "Diaspora Remittances"
 BORROWING_SHEET = "Government Borrowing"
+YIELD_CURVE_SHEET = "NSE Yield Curve"
 
 TENORS = ("91-day", "182-day", "364-day")
 
@@ -285,6 +290,36 @@ def read_eurobonds(book: Workbook) -> list[EurobondSeries]:
 # ---------------------------------------------------------------------------
 # Shilling, reserves, remittances
 # ---------------------------------------------------------------------------
+
+_YEAR_LABEL = re.compile(r"^(\d{1,2})\s*y$", re.I)
+
+
+def read_yield_curve(book: Workbook, week: Week) -> Optional[YieldCurve]:
+    """The NSE curve of the week's Friday from the workbook's 'NSE Yield Curve' sheet, or None when the sheet or that
+    week's column is not there.  A tenor with no figure ends the yearly run, as the PDF reader refuses a curve that skips one."""
+    if YIELD_CURVE_SHEET not in book.sheet_names:
+        return None
+    sheet = book.sheet(YIELD_CURVE_SHEET)
+    col = next((c for c in range(2, 1000) if isinstance(sheet.value(1, c), datetime) and sheet.value(1, c).date() == week.ending), None)
+    if col is None:
+        return None
+    curve = YieldCurve(week.ending)
+    for r in range(2, sheet.max_row + 1):
+        label, cell = sheet.value(r, 1), sheet.cell(r, col)
+        if cell.number is None:
+            continue
+        if label in (91, 182):
+            curve.days[int(label)] = float(cell.number)
+        elif isinstance(label, str) and (m := _YEAR_LABEL.match(label.strip())):
+            curve.years[int(m.group(1))] = float(cell.number)
+    run: dict[int, float] = {}
+    for n in range(1, max(curve.years, default=0) + 1):
+        if n not in curve.years:
+            break
+        run[n] = curve.years[n]
+    curve.years = run
+    return curve if curve.years else None
+
 
 def read_exchange_rates(book: Workbook) -> dict[date, Cell]:
     sheet = book.sheet(RATES_SHEET)
