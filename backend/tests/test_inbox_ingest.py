@@ -201,3 +201,130 @@ def test_an_emailed_duplicate_snip_is_not_filed_twice(monkeypatch, tmp_path):
     res = inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake, snips_root=snips_root)
     assert len(res["stored"]) == 1
     assert res["unplaced"] == []
+
+
+def _seed_user(db_path, email: str, role: str = "analyst") -> None:
+    from api import auth
+    from cytonn_weekly import db as database
+
+    now = datetime.now().isoformat(timespec="seconds")
+    conn = database.open_db(db_path)
+    try:
+        with conn.transaction():
+            conn.insert(
+                "INSERT INTO users (email, name, role, password_hash, password_set_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (email, email.split("@")[0], role, auth._hash_password("correct-horse-1"), now, now), "user_id")
+    finally:
+        conn.close()
+
+
+def _intake_env(monkeypatch, allowed: str = "@cytonn.com") -> None:
+    monkeypatch.setenv("CYTONN_INGEST_EMAIL", "weekly-inputs@cytonn.com")
+    monkeypatch.setenv("CYTONN_INGEST_PASSWORD", "app-password")
+    if allowed:
+        monkeypatch.setenv("CYTONN_INGEST_ALLOWED_SENDERS", allowed)
+
+
+def test_receipt_goes_to_the_sender_on_the_thread_and_copies_the_assigned_analyst(monkeypatch, tmp_path, text_pdfs):
+    from cytonn_weekly import auto_store
+
+    _intake_env(monkeypatch)
+    db_path = tmp_path / "app.db"
+    _seed_user(db_path, "eq@cytonn.com")
+    auto_store.set_assignments({"equities": "eq@cytonn.com"}, db_path)
+
+    msg = EmailMessage()
+    msg["From"] = "Analyst <ana@cytonn.com>"
+    msg["To"] = "weekly-inputs@cytonn.com"
+    msg["Subject"] = "Friday files"
+    msg["Message-ID"] = "<r1@cytonn>"
+    msg.set_content("Attached.")
+    msg.add_attachment(equities_workbook_bytes(WEEK, updated=True), maintype="application",
+                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename="eq.xlsx")
+    msg.add_attachment(PNG, maintype="image", subtype="png", filename="IMG_0003.png")
+    msg.add_attachment(equities_workbook_bytes(WEEK, updated=False), maintype="application",
+                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename="old.xlsx")
+    fake = _FakeImap({b"1": msg.as_bytes()})
+
+    sent: list[dict] = []
+
+    def capture(to, subject, body, *, cc=None, in_reply_to=None):
+        sent.append({"to": to, "subject": subject, "body": body, "cc": cc, "in_reply_to": in_reply_to})
+        return True
+
+    inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", db_path=db_path, imap_factory=lambda *_: fake,
+                             snips_root=tmp_path / "snips", send_reply=capture)
+    assert len(sent) == 1
+    mail = sent[0]
+    assert mail["to"] == ["ana@cytonn.com"]
+    assert mail["subject"] == "Re: Friday files"
+    assert mail["in_reply_to"] == "<r1@cytonn>"
+    assert mail["cc"] == ["eq@cytonn.com"]
+    assert "Equities workbook: equities_workbook.xlsx" in mail["body"]
+    assert "IMG_0003.png" in mail["body"] and "no Real Estate sector named" in mail["body"]
+    assert "old.xlsx" in mail["body"] and "Not used" in mail["body"]
+
+    sent.clear()
+    inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", db_path=db_path, imap_factory=lambda *_: fake,
+                             snips_root=tmp_path / "snips", send_reply=capture)
+    assert sent == []
+
+
+def test_no_receipt_without_a_sender_list_or_to_an_automatic_message(monkeypatch, tmp_path):
+    sent: list[tuple] = []
+
+    def capture(to, subject, body, **kw):
+        sent.append((to, subject))
+        return True
+
+    _intake_env(monkeypatch, allowed="")
+    fake = _FakeImap({b"1": _image_email("<n1@x>", "Land", "a.png", sender="Anyone <anyone@other.test>")})
+    inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake,
+                             snips_root=tmp_path / "snips", send_reply=capture)
+    assert sent == []
+
+    _intake_env(monkeypatch)
+    auto = EmailMessage()
+    auto["From"] = "Robot <robot@cytonn.com>"
+    auto["To"] = "weekly-inputs@cytonn.com"
+    auto["Subject"] = "Land"
+    auto["Message-ID"] = "<n2@cytonn>"
+    auto["Auto-Submitted"] = "auto-replied"
+    auto.set_content("x")
+    auto.add_attachment(PNG + b"\x07", maintype="image", subtype="png", filename="b.png")
+    fake = _FakeImap({b"1": auto.as_bytes()})
+    inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake,
+                             snips_root=tmp_path / "snips", send_reply=capture)
+    assert sent == []
+
+
+def test_a_reply_mail_carries_the_thread_headers_cc_and_the_automatic_mark(monkeypatch):
+    from api import notify
+
+    monkeypatch.setenv("CYTONN_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("CYTONN_SMTP_FROM", "weekly-inputs@cytonn.com")
+    captured = {}
+
+    class FakeSmtp:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self):
+            pass
+
+        def send_message(self, msg, from_addr=None, to_addrs=None):
+            captured.update(msg=msg, to_addrs=to_addrs)
+
+    monkeypatch.setattr(notify.smtplib, "SMTP", FakeSmtp)
+    assert notify.send_plain_email(["ana@cytonn.com"], "Re: x", "body", cc=["eq@cytonn.com", "ana@cytonn.com"], in_reply_to="<r1@cytonn>")
+    msg = captured["msg"]
+    assert msg["In-Reply-To"] == "<r1@cytonn>" and msg["References"] == "<r1@cytonn>"
+    assert msg["Auto-Submitted"] == "auto-replied"
+    assert msg["Cc"] == "eq@cytonn.com"
+    assert captured["to_addrs"] == ["ana@cytonn.com", "eq@cytonn.com"]
