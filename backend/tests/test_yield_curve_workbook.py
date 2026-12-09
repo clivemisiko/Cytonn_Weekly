@@ -53,3 +53,12 @@ def test_the_inputs_use_the_workbook_curve_unless_a_pdf_is_uploaded(tmp_path):
     inputs.store(WEEK, "fi_workbook", book_with_curve({WEEK.ending: [8.75, 8.85, 9.1, 10.2, 11.4]}), "FI.xlsx", root)
     curve = inputs.WeeklyInputs(WEEK, root).yield_curve
     assert curve is not None and curve.years[2] == 10.2
+
+
+def test_the_curve_slot_is_hidden_but_a_stored_pdf_is_still_read(tmp_path, monkeypatch):
+    from cytonn_weekly.agent import read_tools
+    assert inputs.SHOW_NSE_YIELD_CURVE is False
+    assert "nse_yield_curve" not in [s["slug"] for s in inputs.status(WEEK, tmp_path)["slots"]]
+    assert "nse_yield_curve" not in read_tools.SLOT_SLUGS and "nse_yield_curve" in inputs.BY_SLUG
+    monkeypatch.setattr(inputs, "SHOW_NSE_YIELD_CURVE", True)
+    assert "nse_yield_curve" in [s["slug"] for s in inputs.status(WEEK, tmp_path)["slots"]]
