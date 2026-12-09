@@ -119,6 +119,7 @@ def test_a_section_with_no_files_is_not_described_as_analyst_written_unless_it_i
     client.put("/api/assignments", headers=headers, json={"assignments": {"digital_payments": "dp@cytonn.com", "focus": "eq@cytonn.com"}})
     bodies = {m[0][0]: m[2] for m in sent}
     assert "need not send any files" in bodies["dp@cytonn.com"]
+    assert "Open the app" not in bodies["dp@cytonn.com"]
     assert "write this section yourself" in bodies["eq@cytonn.com"]
 
 
@@ -171,3 +172,17 @@ def test_no_email_for_a_dev_draft_or_an_unassigned_section(env):
     dev.decide("approved", dev.flagged_count)
     assert email_approved_section(deps, dev) is False             # a dev-mode draft never leaves
     assert sent == []
+
+
+def test_fixed_income_asks_for_no_files_because_the_bulletin_is_fetched(env):
+    client, app, db_path, _, _ = env
+    sent: list = []
+    app.state.auto_scheduler._deps.send_email = lambda to, subject, body, **kw: sent.append((to, subject, body)) or True
+    _add_reviewer(db_path)
+    headers = _headers(client, "rev@cytonn.com")
+    assert client.get("/api/assignments", headers=headers).json()["required"]["fixed_income"] == []
+    client.put("/api/assignments", headers=headers, json={"assignments": {"fixed_income": "fi@cytonn.com", "equities": "eq@cytonn.com"}})
+    bodies = {m[0][0]: m[2] for m in sent}
+    assert "Bulletin" not in bodies["fi@cytonn.com"] and "need not send any files" in bodies["fi@cytonn.com"]
+    assert "Bulletin" not in bodies["eq@cytonn.com"] and "workbook" in bodies["eq@cytonn.com"].lower()
+    assert all("nestaai" not in body and "/overview" not in body for body in bodies.values())

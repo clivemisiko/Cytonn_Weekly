@@ -271,11 +271,12 @@ class AutoScheduler:
             return False
         return True
 
-    def _missing_sources(self, slug: str, week: Week) -> list[str]:
-        """Plain names of the required sources a section still lacks for ``week`` (files are checked by name, never parsed)."""
+    def _missing_sources(self, slug: str, week: Week, *, analyst_only: bool = False) -> list[str]:
+        """Plain names of the required sources a section still lacks for ``week`` (files are checked by name, never parsed).
+        ``analyst_only`` leaves out what the tool fetches itself (the CBK Weekly Bulletin), which nobody is asked to send."""
         folder = weekly_inputs.week_dir(week, self._deps.root)
         missing: list[str] = []
-        if slug in ("fixed_income", "equities") and not (folder / "cbk_bulletin.pdf").is_file():
+        if not analyst_only and slug in ("fixed_income", "equities") and not (folder / "cbk_bulletin.pdf").is_file():
             missing.append(weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN].title)
         if slug == "equities":
             if not (folder / "equities_workbook.xlsx").is_file():
@@ -306,13 +307,15 @@ class AutoScheduler:
         unassigned: list[str] = []
         changed = False
         for spec in SECTIONS:
-            if spec.slug in reviews or not required_files(spec.slug):
+            if spec.slug in reviews or spec.needs_topic:
                 continue
             user = users.get(assigned.get(spec.slug, ""))
             if user is None:
                 unassigned.append(spec.title)
                 continue
-            missing = self._missing_sources(spec.slug, week)
+            if not required_files(spec.slug):
+                continue
+            missing = self._missing_sources(spec.slug, week, analyst_only=True)
             if not missing:
                 continue
             first = spec.slug not in state["requested"]
