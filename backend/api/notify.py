@@ -338,10 +338,10 @@ def notify_section_assigned(
         else:
             lines.append("Upload them in the app. The draft starts as soon as they arrive.")
     elif writes_own:
-        lines.append("You write this section yourself; the tool only gathers research notes for you. Open the app to see them.")
+        lines.append(f"You write this section yourself; the tool only gathers research notes for you. Open the app to see them: {app_base_url()}/overview")
     else:
         lines.append("You need not send any files: the tool fetches this section's sources and drafts it. You will be emailed when the draft is ready to review.")
-    lines.extend(["", f"Open the app: {app_base_url()}/overview", "", "-- Cytonn Weekly"])
+    lines.extend(["", "-- Cytonn Weekly"])
     sender = send_email or send_plain_email
     return bool(sender([analyst["email"]], subject, "\n".join(lines)))
 
@@ -364,7 +364,7 @@ def notify_section_request(
     lines.extend(f"  - {item}" for item in missing)
     lines.append("")
     lines.append(f"Email them, attachments included, to {intake_address}." if intake_address else "Upload them in the app.")
-    lines.extend(["The draft starts as soon as they all arrive.", "", f"Open the app: {app_base_url()}/overview", "", "-- Cytonn Weekly"])
+    lines.extend(["The draft starts as soon as they all arrive.", "", "-- Cytonn Weekly"])
     sender = send_email or send_plain_email
     return bool(sender([analyst["email"]], subject, "\n".join(lines)))
 

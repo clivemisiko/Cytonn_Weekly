@@ -408,7 +408,7 @@ def test_friday_request_saturday_reminders_and_unassigned_ask(env, monkeypatch):
     to_eq = [m for m in sent if m[0] == ["eq@cytonn.com"]]
     assert len(to_eq) == 1 and "files needed for Equities" in to_eq[0][1] and "Reminder" not in to_eq[0][1]
     asked = [m for m in sent if "Please assign sections" in m[1]]
-    assert len(asked) == 1 and "Fixed Income" in asked[0][2] and "Equities" not in asked[0][2]
+    assert len(asked) == 1 and "Fixed Income" in asked[0][2] and "Equities" not in asked[0][2] and "Focus" not in asked[0][2]
 
     scheduler._request_emails(week, "Week ending 2026-12-11", at(11, 18, 30))
     assert len(sent) == 2                                                # a second tick repeats nothing
