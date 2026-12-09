@@ -337,3 +337,47 @@ def notify_section_assigned(
     lines.extend(["", f"Open the app: {app_base_url()}/overview", "", "-- Cytonn Weekly"])
     sender = send_email or send_plain_email
     return bool(sender([analyst["email"]], subject, "\n".join(lines)))
+
+
+def notify_section_request(
+    *,
+    analyst: dict[str, str],
+    section_title: str,
+    missing: list[str],
+    period: str,
+    intake_address: str,
+    reminder: bool,
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """The Friday request, or a Saturday reminder, to an analyst whose section still lacks files."""
+    label = period or "this week"
+    subject = f"[Cytonn Weekly] {'Reminder: ' if reminder else ''}files needed for {section_title} ({label})"
+    lines = [f"Hi {analyst['name']},", "", f"{section_title} for {label} is still waiting for:" if reminder
+             else f"Please send the files for {section_title} for {label}:", ""]
+    lines.extend(f"  - {item}" for item in missing)
+    lines.append("")
+    lines.append(f"Email them, attachments included, to {intake_address}." if intake_address else "Upload them in the app.")
+    lines.extend(["The draft starts as soon as they all arrive.", "", f"Open the app: {app_base_url()}/overview", "", "-- Cytonn Weekly"])
+    sender = send_email or send_plain_email
+    return bool(sender([analyst["email"]], subject, "\n".join(lines)))
+
+
+def notify_unassigned_sections(
+    db_path: Optional[Union[Path, str]],
+    *,
+    period: str,
+    titles: list[str],
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Ask the reviewers (the admins when there are none) to assign the sections nobody has."""
+    users = auto_store.list_users_for_notification(db_path)
+    to = [u["email"] for u in users if u["role"] == "reviewer"] or [u["email"] for u in users if u["role"] == "admin"]
+    if not to:
+        log.warning("no reviewer or admin to ask to assign sections for %s", period)
+        return False
+    label = period or "this week"
+    lines = ["Hi,", "", f"These sections have no analyst assigned for {label}:", ""]
+    lines.extend(f"  - {t}" for t in titles)
+    lines.extend(["", f"Please assign them: {app_base_url()}/assignments", "", "-- Cytonn Weekly"])
+    sender = send_email or send_plain_email
+    return bool(sender(to, f"[Cytonn Weekly] Please assign sections ({label})", "\n".join(lines)))

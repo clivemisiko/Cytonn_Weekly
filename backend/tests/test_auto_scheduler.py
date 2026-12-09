@@ -21,6 +21,7 @@ from tests.review_helpers import ROWS, TODAY, FakeProvider, LocalFakeProvider, m
 
 PW = "correct-horse-1"
 REAL_DP = dp_run.build_digital_payments_review
+ASSIGNMENT_MAIL = ("You are assigned", "files needed for", "Please assign sections")
 
 
 def _seed_users(db_path: Path) -> None:
@@ -87,7 +88,8 @@ def env(monkeypatch, tmp_path):
     sent: list[tuple[list[str], str, str]] = []
 
     def capture_email(to_addrs: list[str], subject: str, body: str) -> bool:
-        sent.append((to_addrs, subject, body))
+        if not any(word in subject for word in ASSIGNMENT_MAIL):   # these tests count draft mail; the assignment mail has its own test
+            sent.append((to_addrs, subject, body))
         return True
 
     def missing_bulletin(_day):
@@ -280,7 +282,6 @@ def test_admin_schedule_routes_require_admin_and_trigger_run_now(env, monkeypatc
         json={"assignments": {"fixed_income": "fi@cytonn.com", "equities": "eq@cytonn.com"}},
     )
     assert put_res.status_code == 200
-    sent.clear()   # the two "you are assigned" emails are not the drafts' emails counted below
     by_slug = {a["slug"]: a["current_analyst"] for a in put_res.json()["assignments"]}
     assert by_slug["fixed_income"] == "fi@cytonn.com"
     assert by_slug["equities"] == "eq@cytonn.com"
@@ -380,3 +381,43 @@ def test_late_draft_alert_is_retried_when_the_email_fails(env):
     scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
     scheduler._late_alert(week, "Week ending 2026-12-04", datetime(2026, 12, 5, 12, 35, tzinfo=NAIROBI_TZ))
     assert len(sent) == 1
+
+
+def test_friday_request_saturday_reminders_and_unassigned_ask(env, monkeypatch):
+    from api.scheduler import assignment_friday, load_assign_state
+    from cytonn_weekly.weekly.week import Week
+    from datetime import date
+
+    assert assignment_friday(date(2026, 12, 9)) == date(2026, 12, 11)    # Wednesday: the coming Friday
+    assert assignment_friday(date(2026, 12, 11)) == date(2026, 12, 11)   # Friday itself
+    assert assignment_friday(date(2026, 12, 12)) == date(2026, 12, 11)   # Saturday: the week still running
+    assert assignment_friday(date(2026, 12, 13)) == date(2026, 12, 18)   # Sunday: the next one
+
+    _, app, db_path, _, _ = env
+    sent: list[tuple[list[str], str, str]] = []
+    scheduler = app.state.auto_scheduler
+    scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
+    auto_store.set_assignments({"equities": "eq@cytonn.com"}, db_path)
+    week = Week(date(2026, 12, 11))
+    at = lambda day, h, m: datetime(2026, 12, day, h, m, tzinfo=NAIROBI_TZ)
+
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(11, 17, 59))
+    assert sent == []                                                    # before 18:00 nothing goes
+
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(11, 18, 0))
+    to_eq = [m for m in sent if m[0] == ["eq@cytonn.com"]]
+    assert len(to_eq) == 1 and "files needed for Equities" in to_eq[0][1] and "Reminder" not in to_eq[0][1]
+    asked = [m for m in sent if "Please assign sections" in m[1]]
+    assert len(asked) == 1 and "Fixed Income" in asked[0][2] and "Equities" not in asked[0][2]
+
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(11, 18, 30))
+    assert len(sent) == 2                                                # a second tick repeats nothing
+
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(12, 9, 5))
+    reminders = [m for m in sent if "Reminder" in m[1]]
+    assert len(reminders) == 1 and reminders[0][0] == ["eq@cytonn.com"]
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(12, 9, 40))
+    assert len([m for m in sent if "Reminder" in m[1]]) == 1             # once per reminder time
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(12, 15, 5))
+    assert len([m for m in sent if "Reminder" in m[1]]) == 2
+    assert set(load_assign_state(scheduler._deps.root, week)["reminded"]) == {"09:00", "15:00"}

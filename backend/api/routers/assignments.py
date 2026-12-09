@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,11 +8,12 @@ from pydantic import BaseModel, Field
 
 from cytonn_weekly import auto_store
 from cytonn_weekly.report_sections import SECTIONS
+from cytonn_weekly.weekly.week import Week
 
 from api import auth, inbox_ingest
 from api.deps import Deps
 from api.notify import notify_section_assigned
-from api.scheduler import target_period
+from api.scheduler import NAIROBI_TZ, assignment_friday, mark_requested
 from api.section_requirements import required_files
 
 
@@ -24,7 +26,7 @@ def make_router(d: Deps) -> APIRouter:
 
     @router.get("/api/assignments")
     def get_assignments(user: dict = Depends(auth.require_reviewer)) -> dict:
-        _, period = target_period()
+        period = f"Week ending {assignment_friday().isoformat()}"
         analysts = [u for u in auto_store.list_users_for_notification(d.db_path) if u["role"] == "analyst"]
         return {
             "period": period,
@@ -40,7 +42,8 @@ def make_router(d: Deps) -> APIRouter:
             updated = auto_store.set_assignments(body.assignments, d.db_path)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
-        _, period = target_period()
+        friday = assignment_friday()
+        period = f"Week ending {friday.isoformat()}"
         users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(d.db_path)}
         sent: list[str] = []
         for row in updated:
@@ -54,6 +57,7 @@ def make_router(d: Deps) -> APIRouter:
             )
             if ok:
                 sent.append(row["slug"])
+                mark_requested(d.root, Week(friday), row["slug"], datetime.now(NAIROBI_TZ))
         return {"assignments": updated, "emailed": sent}
 
     return router
