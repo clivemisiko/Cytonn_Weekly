@@ -48,3 +48,12 @@ def test_agreed_reading_becomes_a_counted_redemption_and_a_disagreement_stays_a_
     assert row["redemptions_kes_m"] == 16631.48 and row["counted"] == "Yes" and "NSE" in row["kind"]
     log = _log({"kes_m": None, "day": "2026-10-12", "readings": [16531.48, 16631.48]})
     assert log.unaccounted and "16,531.48" in log.unaccounted[0]
+
+
+def test_a_read_table_is_cached_and_read_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(n, "read_pdf", lambda pdf, engine=None: {"IFB1/2014/12": [16631.48, 16631.48]})
+    got = n.outstanding_at(date(2026, 10, 12), "IFB1/2014/12", tmp_path, get=lambda url: b"%PDF-x")
+    assert got["kes_m"] == 16631.48
+    assert (tmp_path / "nse_bond_prices_2026-10-12.json").exists()
+    again = n.outstanding_at(date(2026, 10, 12), "IFB1/2014/12", tmp_path, get=lambda url: (_ for _ in ()).throw(AssertionError))
+    assert again["kes_m"] == 16631.48
