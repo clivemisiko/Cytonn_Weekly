@@ -89,6 +89,8 @@ TYPED_LABEL = "typed, not on a release"
 NSE_SHEET = "the NSE Implied Yields sheet"
 TYPED_KIND = f"Bond redemption ({TYPED_LABEL})"
 # A redemption typed in an earlier week and kept in the history store (history/weekly.py stored_redemptions).
+NSE_LABEL = "read from NSE Bond Prices"
+NSE_PRICES_NAME = "NSE daily Bond Prices (OCR)"
 STORED_LABEL = "from the history store"
 STORED_KIND = f"Bond redemption ({STORED_LABEL})"
 MATURITY_KIND = "Bond maturity (no redemption found)"
@@ -433,7 +435,8 @@ def build_log(releases: list[dict[str, Any]], fy_start: date, limit: date,
               workbook_log: Optional[list[dict[str, Any]]] = None,
               cell_source: Callable[[Any], str] = lambda cell: getattr(cell, "source", None) or str(cell.ref),
               typed_redemptions: Optional[list[dict[str, Any]]] = None,
-              maturities: Optional[list[dict[str, Any]]] = None) -> Log:
+              maturities: Optional[list[dict[str, Any]]] = None,
+              outstanding: Optional[Callable[[dict[str, Any]], Optional[dict[str, Any]]]] = None) -> Log:
     """The log from ``fy_start`` to ``limit``: one row per release, the running net, and the net figure's inputs.
 
     A switch auction is listed and never counted.  ``workbook_log`` is the uploaded workbook's log
@@ -476,7 +479,16 @@ def build_log(releases: list[dict[str, Any]], fy_start: date, limit: date,
     days_redeemed = {r["value_date"] for r in kept if r["kind"] in (PRIMARY, TAP) and (r.get("redemptions_kes_m") or 0) > 0}
     for m in maturities or []:
         if fy_start.isoformat() <= m["date"] <= limit.isoformat() and m["date"] not in days_redeemed | days_typed:
-            extra.append({"value_date": m["date"], "kind": MATURITY, "bond": m["bond"], "face_kes_m": m["face_kes_m"]})
+            found = outstanding(m) if outstanding else None
+            if found and found.get("kes_m") is not None:
+                extra.append({"value_date": m["date"], "kind": TYPED, "bond": m["bond"], "kes_m": found["kes_m"], "stored": False,
+                              "label": NSE_LABEL, "source": f"{NSE_PRICES_NAME}, {found['day']} file, read at {len(found['readings'])} "
+                                                            "resolutions that agree; check the figure on the page"})
+                continue
+            row = {"value_date": m["date"], "kind": MATURITY, "bond": m["bond"], "face_kes_m": m["face_kes_m"]}
+            if found:
+                row["nse_readings"] = found["readings"]
+            extra.append(row)
     kept = sorted(kept + extra, key=release_key)
 
     in_window = [w for w in (workbook_log or []) if fy_start <= w["date"] <= limit]
@@ -492,6 +504,9 @@ def build_log(releases: list[dict[str, Any]], fy_start: date, limit: date,
     for n, r in enumerate(kept):
         if r["kind"] == MATURITY:
             message = maturity_message(r["value_date"], r["bond"], r["face_kes_m"])
+            if r.get("nse_readings"):
+                message += (f". NSE Bond Prices was read at several resolutions and the readings differ "
+                            f"({', '.join(f'{v:,.2f}' for v in r['nse_readings'])}), so none is used; read the amount off the page")
             log.rows.append({"key": row_key(r), "value_date": r["value_date"], "kind": MATURITY_KIND, "accepted_kes_m": None,
                              "redemptions_kes_m": None, "net_kes_m": None, "counted": "No", "running_bn": float(running / 1000),
                              "file": None, "sha256": None, "error": None, "_derived": {},
@@ -502,12 +517,12 @@ def build_log(releases: list[dict[str, Any]], fy_start: date, limit: date,
             log.unaccounted.append(message)
             continue
         if r["kind"] == TYPED:
-            label = STORED_LABEL if r["stored"] else TYPED_LABEL
+            label = r.get("label") or (STORED_LABEL if r["stored"] else TYPED_LABEL)
             name, amount = f"redemptions {r['value_date']} {r['bond']} ({label})", _d(r["kes_m"])
             log.inputs[name] = {**an_input(r["kes_m"], ANALYST, r["source"]), "check_against": NSE_SHEET}
             log.redeemed.append(name)
             before, running = running, running - amount
-            log.rows.append({"key": row_key(r), "value_date": r["value_date"], "kind": STORED_KIND if r["stored"] else TYPED_KIND,
+            log.rows.append({"key": row_key(r), "value_date": r["value_date"], "kind": f"Bond redemption ({label})" if r.get("label") else (STORED_KIND if r["stored"] else TYPED_KIND),
                              "accepted_kes_m": None,
                              "redemptions_kes_m": r["kes_m"], "net_kes_m": float(-amount), "counted": "Yes",
                              "running_bn": float(running / 1000), "file": None, "sha256": None, "error": None,
