@@ -174,15 +174,34 @@ def test_no_email_for_a_dev_draft_or_an_unassigned_section(env):
     assert sent == []
 
 
-def test_fixed_income_asks_for_no_files_because_the_bulletin_is_fetched(env):
+def test_fixed_income_asks_for_its_workbook_but_never_for_the_bulletin(env):
     client, app, db_path, _, _ = env
     sent: list = []
     app.state.auto_scheduler._deps.send_email = lambda to, subject, body, **kw: sent.append((to, subject, body)) or True
     _add_reviewer(db_path)
     headers = _headers(client, "rev@cytonn.com")
-    assert client.get("/api/assignments", headers=headers).json()["required"]["fixed_income"] == []
+    assert client.get("/api/assignments", headers=headers).json()["required"]["fixed_income"] == ["Fixed income workbook"]
     client.put("/api/assignments", headers=headers, json={"assignments": {"fixed_income": "fi@cytonn.com", "equities": "eq@cytonn.com"}})
     bodies = {m[0][0]: m[2] for m in sent}
-    assert "Bulletin" not in bodies["fi@cytonn.com"] and "need not send any files" in bodies["fi@cytonn.com"]
+    assert "Fixed income workbook" in bodies["fi@cytonn.com"] and "Bulletin" not in bodies["fi@cytonn.com"]
     assert "Bulletin" not in bodies["eq@cytonn.com"] and "workbook" in bodies["eq@cytonn.com"].lower()
     assert all("nestaai" not in body and "/overview" not in body for body in bodies.values())
+
+
+def test_fixed_income_waits_for_its_workbook_until_the_cutoff(env, monkeypatch):
+    from datetime import date, datetime
+    from api.scheduler import NAIROBI_TZ
+    from cytonn_weekly.weekly import inputs as weekly_inputs
+    from cytonn_weekly.weekly.week import Week
+    from tests import weekly_helpers as wh
+    _, app, _, _, _ = env
+    scheduler = app.state.auto_scheduler
+    week = Week(date(2026, 12, 4))
+    monkeypatch.setattr(weekly_inputs.WeeklyInputs, "bulletin", property(lambda self: object()))
+    friday_night = datetime(2026, 12, 4, 22, 0, tzinfo=NAIROBI_TZ)
+    dp_at, cutoff = datetime(2026, 12, 5, 0, 15, tzinfo=NAIROBI_TZ), datetime(2026, 12, 5, 8, 0, tzinfo=NAIROBI_TZ)
+    ready = lambda now: scheduler._section_ready("fixed_income", week, now, dp_at, cutoff, force=False)
+    assert ready(friday_night) is False                                  # the bulletin is there, the workbook is not
+    assert ready(cutoff) is True                                         # the cutoff starts it anyway
+    weekly_inputs.store(week, "fi_workbook", wh.fi_workbook_bytes(week), "FI.xlsx", scheduler._deps.root)
+    assert ready(friday_night) is True

@@ -278,6 +278,8 @@ class AutoScheduler:
         missing: list[str] = []
         if not analyst_only and slug in ("fixed_income", "equities") and not (folder / "cbk_bulletin.pdf").is_file():
             missing.append(weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN].title)
+        if slug == "fixed_income" and not (folder / "fi_workbook.xlsx").is_file():
+            missing.append(weekly_inputs.BY_SLUG[weekly_inputs.FI_WORKBOOK].title)
         if slug == "equities":
             if not (folder / "equities_workbook.xlsx").is_file():
                 missing.append(weekly_inputs.BY_SLUG[weekly_inputs.EQUITIES_WORKBOOK].title)
@@ -408,7 +410,7 @@ class AutoScheduler:
             return local_now >= dp_ready_at
         if slug == "fixed_income":
             inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
-            return inputs.bulletin is not None or self._probe_bulletin(week)
+            return (inputs.bulletin is not None or self._probe_bulletin(week)) and inputs.fi_book is not None
         if slug == "equities":
             inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
             return inputs.equities_book is not None and week.as_at in inputs.kcb_daily
