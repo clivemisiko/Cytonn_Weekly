@@ -7,10 +7,10 @@ import json
 import logging
 import os
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.message import Message
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -29,6 +29,8 @@ INGEST_PASSWORD_ENV = "CYTONN_INGEST_PASSWORD"
 INGEST_MAILBOX_ENV = "CYTONN_INGEST_MAILBOX"
 ALLOWED_SENDERS_ENV = "CYTONN_INGEST_ALLOWED_SENDERS"
 REPLY_ENV = "CYTONN_INGEST_REPLY"
+REPLY_MAX_AGE_HOURS_ENV = "CYTONN_INGEST_REPLY_MAX_AGE_HOURS"
+DEFAULT_REPLY_MAX_AGE_HOURS = 48
 
 DEFAULT_IMAP_HOST = "imap.gmail.com"
 DEFAULT_IMAP_PORT = 993
@@ -65,6 +67,24 @@ def snip_sector(*texts: str) -> Optional[str]:
 
 def reply_enabled() -> bool:
     return (os.environ.get(REPLY_ENV) or "").strip() == "1"
+
+
+def _too_old_to_answer(msg: Message, now: Optional[datetime] = None) -> bool:
+    """True when the message's Date is older than the reply window: a mailbox that already holds weeks of mail is never answered back."""
+    raw = (msg.get("Date") or "").strip()
+    if not raw:
+        return False
+    try:
+        sent = parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return True
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=timezone.utc)
+    try:
+        hours = float((os.environ.get(REPLY_MAX_AGE_HOURS_ENV) or "").strip() or DEFAULT_REPLY_MAX_AGE_HOURS)
+    except ValueError:
+        hours = DEFAULT_REPLY_MAX_AGE_HOURS
+    return (now or datetime.now(timezone.utc)) - sent > timedelta(hours=hours)
 
 
 def _sections_for(entry: dict[str, Any]) -> tuple[str, ...]:
@@ -107,7 +127,7 @@ def _reply_to_sender(
     send_reply: Callable[..., bool],
 ) -> None:
     _, sender = parseaddr(msg.get("From", ""))
-    if not sender or not (filed or unplaced or unused):
+    if not sender or not (filed or unplaced or unused) or _too_old_to_answer(msg):
         return
     if any(token in (msg.get("Auto-Submitted") or "").lower() for token in ("auto-replied", "auto-generated")) \
             or (msg.get("Precedence") or "").lower() in ("bulk", "list", "junk"):
@@ -116,7 +136,7 @@ def _reply_to_sender(
     assigned = {row["slug"]: row["current_analyst"] for row in auto_store.list_assignments(db_path)}
     cc = sorted({assigned[slug] for slug in slugs if assigned.get(slug)} - {sender.lower()})
     send_reply([sender], f"Re: {subject}" if subject else "Re: weekly inputs", _receipt(week, subject, filed, unplaced, unused),
-               cc=cc, in_reply_to=(msg.get("Message-ID") or "").strip() or None)
+               cc=cc, in_reply_to=" ".join((msg.get("Message-ID") or "").split()) or None)
 
 
 def ingest_configured() -> bool:
@@ -179,7 +199,7 @@ def _decode_header_text(raw: str) -> str:
             chunks.append(text.decode(charset or "utf-8", errors="replace"))
         else:
             chunks.append(text)
-    return "".join(chunks).strip()
+    return " ".join("".join(chunks).split())
 
 
 def _decode_filename(part: Message) -> str:

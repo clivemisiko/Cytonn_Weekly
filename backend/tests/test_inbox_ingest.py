@@ -328,3 +328,71 @@ def test_a_reply_mail_carries_the_thread_headers_cc_and_the_automatic_mark(monke
     assert msg["Auto-Submitted"] == "auto-replied"
     assert msg["Cc"] == "eq@cytonn.com"
     assert captured["to_addrs"] == ["ana@cytonn.com", "eq@cytonn.com"]
+
+
+def _dated_image_email(msg_id: str, subject: str, sent: datetime, filename: str = "a.png", payload: bytes = PNG) -> bytes:
+    from email.utils import format_datetime
+
+    msg = EmailMessage()
+    msg["From"] = "Analyst <ana@cytonn.com>"
+    msg["To"] = "weekly-inputs@cytonn.com"
+    msg["Subject"] = subject
+    msg["Message-ID"] = msg_id
+    msg["Date"] = format_datetime(sent)
+    msg.set_content("Attached.")
+    msg.add_attachment(payload, maintype="image", subtype="png", filename=filename)
+    return msg.as_bytes()
+
+
+def test_a_long_folded_subject_and_message_id_still_get_a_receipt(monkeypatch, tmp_path):
+    from datetime import timezone
+
+    _intake_env(monkeypatch)
+    long_subject = "Weekly Real Estate snips for the Land sector and everything else the team collected this week " * 2
+    long_id = "<" + "x" * 90 + "@mail.example.test>"
+    fake = _FakeImap({b"1": _dated_image_email(long_id, long_subject, datetime.now(timezone.utc))})
+    sent: list[dict] = []
+
+    def capture(to, subject, body, *, cc=None, in_reply_to=None):
+        sent.append({"subject": subject, "in_reply_to": in_reply_to})
+        return True
+
+    inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake,
+                             snips_root=tmp_path / "snips", send_reply=capture)
+    assert len(sent) == 1
+    assert "\n" not in sent[0]["subject"] and "\r" not in sent[0]["subject"]
+    assert sent[0]["subject"].startswith("Re: Weekly Real Estate snips")
+    assert sent[0]["in_reply_to"] == long_id
+
+
+def test_old_mail_is_filed_but_never_answered(monkeypatch, tmp_path):
+    from datetime import timedelta, timezone
+
+    _intake_env(monkeypatch)
+    now = datetime.now(timezone.utc)
+    fake = _FakeImap({
+        b"1": _dated_image_email("<old@cytonn>", "Land", now - timedelta(days=30), "old.png"),
+        b"2": _dated_image_email("<new@cytonn>", "Land", now - timedelta(hours=1), "new.png", PNG + b"\x09"),
+    })
+    sent: list[str] = []
+
+    def capture(to, subject, body, **kw):
+        sent.append(body)
+        return True
+
+    res = inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake,
+                                   snips_root=tmp_path / "snips", send_reply=capture)
+    assert len(res["stored"]) == 2
+    assert len(sent) == 1
+
+
+def test_the_reply_window_can_be_set(monkeypatch):
+    from datetime import timedelta, timezone
+
+    msg = EmailMessage()
+    msg["Date"] = __import__("email.utils", fromlist=["format_datetime"]).format_datetime(datetime.now(timezone.utc) - timedelta(hours=5))
+    assert inbox_ingest._too_old_to_answer(msg) is False
+    monkeypatch.setenv(inbox_ingest.REPLY_MAX_AGE_HOURS_ENV, "2")
+    assert inbox_ingest._too_old_to_answer(msg) is True
+    del msg["Date"]
+    assert inbox_ingest._too_old_to_answer(msg) is False
