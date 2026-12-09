@@ -109,7 +109,7 @@ def table_for(day: date, cache_dir: Optional[Path], get: Callable[[str], bytes] 
     table = {"day": day.isoformat(), "sha256": hashlib.sha256(pdf).hexdigest(), "bonds": read_pdf(pdf, engine)}
     if cache:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        atomic.write_text(cache, json.dumps(table))
+        atomic.write_atomic(cache, json.dumps(table))
     return table
 
 

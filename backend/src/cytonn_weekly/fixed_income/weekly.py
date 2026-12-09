@@ -31,6 +31,7 @@ an ``unavailable`` block that names what is missing; no number is ever filled in
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -1551,6 +1552,7 @@ def _nse_outstanding(maturity: dict[str, Any]) -> Optional[dict[str, Any]]:
     try:
         return nse_bond_prices.outstanding_at(date.fromisoformat(maturity["date"]), maturity["bond"], paths.DATA_DIR / "inputs" / "nse_bond_prices")
     except Exception:   # a failed fetch or OCR leaves the question to be asked, as before
+        logging.getLogger(__name__).warning("NSE Bond Prices could not be read for %s %s", maturity.get("bond"), maturity.get("date"), exc_info=True)
         return None
 
 def _typed_borrowing(inputs: WeeklyInputs, week: Week, data: dict[str, Any],
