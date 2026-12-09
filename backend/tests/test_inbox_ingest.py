@@ -139,3 +139,65 @@ def test_push_weekly_input_detect_slot(tmp_path, text_pdfs):
     assert detect_slot(Path("eq.xlsx"), WEEK, equities_workbook_bytes(WEEK, updated=True)) == weekly_inputs.EQUITIES_WORKBOOK
     assert detect_slot(Path("fi.xlsx"), WEEK, fi_workbook_bytes(WEEK, updated=True)) == weekly_inputs.FI_WORKBOOK
     assert detect_slot(Path("kcb.pdf"), WEEK, fake_pdf(kcb_daily_text(WEEK.ending))) == weekly_inputs.KCB_DAILY
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def _image_email(msg_id: str, subject: str, filename: str, payload: bytes = PNG, sender: str = "Analyst <ana@cytonn.com>") -> bytes:
+    msg = EmailMessage()
+    msg["From"] = sender
+    msg["To"] = "weekly-inputs@cytonn.com"
+    msg["Subject"] = subject
+    msg["Message-ID"] = msg_id
+    msg.set_content("Attached.")
+    msg.add_attachment(payload, maintype="image", subtype="png", filename=filename)
+    return msg.as_bytes()
+
+
+def test_snip_sector_names_one_sector_or_none():
+    assert inbox_ingest.snip_sector("Hospitality snip.png", "") == "hospitality"
+    assert inbox_ingest.snip_sector("IMG_1.png", "Land and housing snips") is None
+    assert inbox_ingest.snip_sector("IMG_1.png", "Weekly real estate: Land") == "land"
+    assert inbox_ingest.snip_sector("mixed-use.png", "Infrastructure") == "mixed_use"
+    assert inbox_ingest.snip_sector("IMG_1.png", "Weekly snips") is None
+    assert inbox_ingest.snip_sector("landscape.png", "") is None
+
+
+def test_ingest_files_a_snip_by_the_sector_in_its_name_or_subject_and_reports_unplaced_ones(monkeypatch, tmp_path):
+    monkeypatch.setenv("CYTONN_INGEST_EMAIL", "weekly-inputs@cytonn.com")
+    monkeypatch.setenv("CYTONN_INGEST_PASSWORD", "app-password")
+    snips_root = tmp_path / "snips"
+    fake = _FakeImap({
+        b"1": _image_email("<s1@cytonn>", "Weekly snips: Hospitality", "IMG_0001.png"),
+        b"2": _image_email("<s2@cytonn>", "Weekly snips", "residential.png", PNG + b"\x01"),
+        b"3": _image_email("<s3@cytonn>", "Weekly snips", "IMG_0003.png", PNG + b"\x02"),
+    })
+
+    res = inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake, snips_root=snips_root)
+
+    assert sorted(item["sector"] for item in res["stored"]) == ["hospitality", "residential"]
+    assert res["unplaced"] == ["IMG_0003.png"]
+    from cytonn_weekly.real_estate import snips as snip_store
+
+    filed = snip_store.list_snips(WEEK.ending, snips_root)
+    assert sorted(e["sector"] for e in filed) == ["hospitality", "residential"]
+    assert all(e["confirmed"] is False and e["text"] is None for e in filed)
+
+    fake.rfc822_fetches.clear()
+    again = inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake, snips_root=snips_root)
+    assert again["stored"] == [] and fake.rfc822_fetches == []
+    assert len(snip_store.list_snips(WEEK.ending, snips_root)) == 2
+
+
+def test_an_emailed_duplicate_snip_is_not_filed_twice(monkeypatch, tmp_path):
+    monkeypatch.setenv("CYTONN_INGEST_EMAIL", "weekly-inputs@cytonn.com")
+    monkeypatch.setenv("CYTONN_INGEST_PASSWORD", "app-password")
+    snips_root = tmp_path / "snips"
+    fake = _FakeImap({
+        b"1": _image_email("<d1@cytonn>", "Land", "a.png"),
+        b"2": _image_email("<d2@cytonn>", "Land", "b.png"),
+    })
+    res = inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", imap_factory=lambda *_: fake, snips_root=snips_root)
+    assert len(res["stored"]) == 1
+    assert res["unplaced"] == []
