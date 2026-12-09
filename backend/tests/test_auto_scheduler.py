@@ -338,3 +338,44 @@ def test_source_gap_alert_is_retried_when_the_email_fails(env):
     scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
     scheduler._gap_alert(week, "Week ending 2026-12-04", datetime(2026, 12, 5, 18, 35, tzinfo=NAIROBI_TZ))
     assert len(sent) == 1
+
+
+def test_late_draft_alert_names_unfinished_sections_once_at_the_saturday_check(env):
+    _, app, db_path, sent, _ = env
+    auto_store.set_assignments({"fixed_income": "fi@cytonn.com"}, db_path)
+    scheduler = app.state.auto_scheduler
+    from cytonn_weekly.weekly.week import Week
+
+    week = Week(datetime(2026, 12, 4, tzinfo=NAIROBI_TZ).date())
+    period = "Week ending 2026-12-04"
+    auto_store.upsert_auto_run(WEEKLY, period, "fixed_income", status="failed", last_error="CBK unreachable", db_path=db_path)
+
+    scheduler._late_alert(week, period, datetime(2026, 12, 5, 11, 59, tzinfo=NAIROBI_TZ))
+    assert sent == []
+
+    scheduler._late_alert(week, period, datetime(2026, 12, 5, 12, 5, tzinfo=NAIROBI_TZ))
+    assert len(sent) == 1
+    to_addrs, subject, body = sent[0]
+    assert "Drafts not ready" in subject
+    assert "fi@cytonn.com" in to_addrs and "admin@cytonn.com" in to_addrs
+    assert "Fixed Income: failed (CBK unreachable)" in body
+    assert "Digital Payments: not started" in body
+    assert "Focus" not in body
+
+    scheduler._late_alert(week, period, datetime(2026, 12, 5, 12, 35, tzinfo=NAIROBI_TZ))
+    assert len(sent) == 1
+
+
+def test_late_draft_alert_is_retried_when_the_email_fails(env):
+    _, app, _, sent, _ = env
+    scheduler = app.state.auto_scheduler
+    from cytonn_weekly.weekly.week import Week
+
+    week = Week(datetime(2026, 12, 4, tzinfo=NAIROBI_TZ).date())
+    scheduler._deps.send_email = lambda *a, **k: False
+    scheduler._late_alert(week, "Week ending 2026-12-04", datetime(2026, 12, 5, 12, 5, tzinfo=NAIROBI_TZ))
+    assert sent == []
+
+    scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
+    scheduler._late_alert(week, "Week ending 2026-12-04", datetime(2026, 12, 5, 12, 35, tzinfo=NAIROBI_TZ))
+    assert len(sent) == 1

@@ -220,6 +220,51 @@ def notify_source_gaps(
     return bool(sender([u["email"] for u in recipients.values()], subject, "\n".join(lines)))
 
 
+def notify_drafts_late(
+    db_path: Optional[Union[Path, str]],
+    *,
+    period: str,
+    late: dict[str, dict[str, object]],
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Email the affected analysts and the admins which section drafts are not ready at the Saturday check.
+
+    ``late`` maps a section slug to ``{"title": str, "status": str, "detail": str | None}``.
+    """
+    recipients: dict[str, dict[str, str]] = {}
+    for slug in late:
+        for user in auto_store.section_recipients(slug, db_path):
+            recipients[user["email"].lower()] = user
+    for user in auto_store.list_users_for_notification(db_path):
+        if user["role"] == "admin":
+            recipients[user["email"].lower()] = user
+    if not recipients:
+        log.warning("no users configured to notify about late drafts for %s", period)
+        return False
+
+    period_label = period or "Weekly"
+    subject = f"[Cytonn Weekly] Drafts not ready ({period_label})"
+    overview_url = f"{app_base_url()}/overview?report=weekly&period={quote(period)}" if period else f"{app_base_url()}/overview"
+    lines = [
+        "Hi team,",
+        "",
+        f"These drafts for {period_label} were not ready at the Saturday 12:00 check:",
+        "",
+    ]
+    for info in late.values():
+        line = f"  - {info['title']}: {info['status']}"
+        if info.get("detail"):
+            line += f" ({info['detail']})"
+        lines.append(line)
+    lines.extend([
+        "",
+        f"Open the report overview to check inputs or start a draft by hand:\n{overview_url}",
+        "",
+        "-- Cytonn Weekly",
+    ])
+    sender = send_email or send_plain_email
+    return bool(sender([u["email"] for u in recipients.values()], subject, "\n".join(lines)))
+  
 def notify_cost_alert(
     db_path: Optional[Union[Path, str]],
     *,
