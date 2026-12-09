@@ -56,6 +56,7 @@ router.beforeEach((to) => {
   if (to.meta.public) return true;
   if (!auth.ready) return true; // still loading: let it through, the page will handle it
   if (!auth.user) return { path: "/", replace: true };
+  if (auth.user.role === "reviewer" && to.path !== "/assignments") return { path: "/assignments", replace: true };
   const roles = to.meta.roles as string[] | undefined;
   if (roles && !roles.includes(auth.user.role)) return { path: "/overview", replace: true };
   return true;
