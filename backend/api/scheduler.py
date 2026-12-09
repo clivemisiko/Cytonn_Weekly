@@ -19,7 +19,8 @@ from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week, latest_friday
 
 from api import inbox_ingest
-from api.notify import notify_drafts_late, notify_source_gaps
+from api.notify import notify_drafts_late, notify_section_request, notify_source_gaps, notify_unassigned_sections
+from api.section_requirements import required_files
 from api.deps import Deps, provider_problem
 from api.runs import ACTIVE
 from api.schemas import RunRequest
@@ -38,6 +39,8 @@ CUTOFF_HOUR_SAT_ENV = "CYTONN_AUTO_CUTOFF_HOUR_SAT"
 END_TIME_SAT_ENV = "CYTONN_AUTO_END_TIME_SAT"
 GAP_ALERT_TIME_SAT_ENV = "CYTONN_AUTO_GAP_ALERT_SAT"
 DRAFT_READY_TIME_SAT_ENV = "CYTONN_AUTO_DRAFT_READY_SAT"
+REQUEST_TIME_FRI_ENV = "CYTONN_AUTO_REQUEST_FRI"
+REMINDER_TIMES_SAT_ENV = "CYTONN_AUTO_REMINDERS_SAT"
 
 DEFAULT_POLL_MINUTES = 30
 DEFAULT_MAX_RETRIES = 3
@@ -48,6 +51,9 @@ DEFAULT_CUTOFF_HOUR_SAT = 8
 DEFAULT_END_TIME_SAT = (19, 30)
 DEFAULT_GAP_ALERT_TIME_SAT = (18, 0)
 DEFAULT_DRAFT_READY_TIME_SAT = (12, 0)
+DEFAULT_REQUEST_TIME_FRI = (18, 0)
+DEFAULT_REMINDER_TIMES_SAT = ((9, 0), (15, 0))
+ASSIGN_STATE_FILE = "assign_emails.json"
 
 
 def _int_env(name: str, default: int, low: int, high: int) -> int:
@@ -100,6 +106,24 @@ def retry_minutes() -> int:
     return _int_env(RETRY_MINUTES_ENV, DEFAULT_RETRY_MINUTES, 1, 180)
 
 
+def reminder_times() -> list[tuple[int, int]]:
+    raw = (os.environ.get(REMINDER_TIMES_SAT_ENV) or "").strip()
+    if not raw:
+        return list(DEFAULT_REMINDER_TIMES_SAT)
+    return sorted({_parse_hhmm(part.strip()) for part in raw.split(",")})
+
+
+def _parse_hhmm(text: str) -> tuple[int, int]:
+    try:
+        hour, minute = (int(x) for x in text.split(":"))
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            return hour, minute
+    except ValueError:
+        pass
+    log.warning("%s has %r which is not HH:MM; using %02d:%02d", REMINDER_TIMES_SAT_ENV, text, *DEFAULT_REMINDER_TIMES_SAT[0])
+    return DEFAULT_REMINDER_TIMES_SAT[0]
+
+
 def schedule_settings() -> dict[str, Any]:
     start_hour = _int_env(START_HOUR_FRI_ENV, DEFAULT_START_HOUR_FRI, 0, 23)
     dp_hour, dp_min = _hhmm_env(DP_TIME_SAT_ENV, DEFAULT_DP_TIME_SAT)
@@ -117,6 +141,8 @@ def schedule_settings() -> dict[str, Any]:
         "end_sat": f"{end_hour:02d}:{end_min:02d}",
         "gap_alert_sat": "%02d:%02d" % _hhmm_env(GAP_ALERT_TIME_SAT_ENV, DEFAULT_GAP_ALERT_TIME_SAT),
         "draft_ready_sat": "%02d:%02d" % _hhmm_env(DRAFT_READY_TIME_SAT_ENV, DEFAULT_DRAFT_READY_TIME_SAT),
+        "request_fri": "%02d:%02d" % _hhmm_env(REQUEST_TIME_FRI_ENV, DEFAULT_REQUEST_TIME_FRI),
+        "reminders_sat": ["%02d:%02d" % t for t in reminder_times()],
     }
 
 
@@ -124,6 +150,40 @@ def target_period(today: Optional[date] = None) -> tuple[date, str]:
     """Return ``(week_ending_friday, normalized_period)`` for the current weekly report."""
     friday = latest_friday(today or datetime.now(NAIROBI_TZ).date())
     return friday, f"Week ending {friday.isoformat()}"
+
+
+def assignment_friday(today: Optional[date] = None) -> date:
+    """The Friday a section assigned today is for: this week's while it is still running (Saturday counts), else the coming one."""
+    today = today or datetime.now(NAIROBI_TZ).date()
+    if today.weekday() == 5:
+        return today - timedelta(days=1)
+    return today + timedelta(days=(4 - today.weekday()) % 7)
+
+
+def assign_state_path(root, week: Week):
+    return weekly_inputs.week_dir(week, root) / ASSIGN_STATE_FILE
+
+
+def load_assign_state(root, week: Week) -> dict[str, Any]:
+    path = assign_state_path(root, week)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault("requested", {})
+    data.setdefault("reminded", {})
+    return data
+
+
+def save_assign_state(root, week: Week, state: dict[str, Any]) -> None:
+    atomic.write_atomic(assign_state_path(root, week), json.dumps(state, indent=1))
+
+
+def mark_requested(root, week: Week, slug: str, when: datetime) -> None:
+    """Record that a section's analyst has been told what to send, so the Friday request does not repeat the assigned email."""
+    state = load_assign_state(root, week)
+    state["requested"].setdefault(slug, when.isoformat(timespec="seconds"))
+    save_assign_state(root, week, state)
 
 
 class AutoScheduler:
@@ -227,6 +287,54 @@ class AutoScheduler:
             missing.append("Real Estate snips")
         return missing
 
+    def _request_emails(self, week: Week, period: str, local_now: datetime) -> None:
+        """From the Friday request time to the end of the window: ask each assigned analyst for the files, remind them on
+        Saturday while any are missing, and ask the reviewers to assign every section nobody has."""
+        req_h, req_m = (int(x) for x in str(schedule_settings()["request_fri"]).split(":"))
+        start = datetime(week.ending.year, week.ending.month, week.ending.day, req_h, req_m, tzinfo=NAIROBI_TZ)
+        if local_now < start or local_now > self._window_bounds(week.ending)[3]:
+            return
+        root = self._deps.root
+        state = load_assign_state(root, week)
+        reviews = latest_runs(self._deps.db_path, WEEKLY, period)
+        assigned = {a["slug"]: (a["current_analyst"] or "").lower() for a in auto_store.list_assignments(self._deps.db_path)}
+        users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(self._deps.db_path)}
+        saturday = week.ending + timedelta(days=1)
+        due = [f"{h:02d}:{m:02d}" for h, m in reminder_times()
+               if local_now >= datetime(saturday.year, saturday.month, saturday.day, h, m, tzinfo=NAIROBI_TZ)]
+        due = [key for key in due if key not in state["reminded"]]
+        unassigned: list[str] = []
+        changed = False
+        for spec in SECTIONS:
+            if spec.slug in reviews or not required_files(spec.slug):
+                continue
+            user = users.get(assigned.get(spec.slug, ""))
+            if user is None:
+                unassigned.append(spec.title)
+                continue
+            missing = self._missing_sources(spec.slug, week)
+            if not missing:
+                continue
+            first = spec.slug not in state["requested"]
+            if not first and not due:
+                continue
+            sent = notify_section_request(
+                analyst=user, section_title=spec.title, missing=missing, period=period,
+                intake_address=inbox_ingest.intake_address(), reminder=not first, send_email=self._deps.send_email,
+            )
+            if sent and first:
+                state["requested"][spec.slug] = local_now.isoformat(timespec="seconds")
+                changed = True
+        for key in due:
+            state["reminded"][key] = local_now.isoformat(timespec="seconds")
+            changed = True
+        if unassigned and "reviewers_asked" not in state:
+            if notify_unassigned_sections(self._deps.db_path, period=period, titles=unassigned, send_email=self._deps.send_email):
+                state["reviewers_asked"] = local_now.isoformat(timespec="seconds")
+                changed = True
+        if changed:
+            save_assign_state(root, week, state)
+
     def _gap_alert(self, week: Week, period: str, local_now: datetime) -> None:
         """At the Saturday check time, email once per week which sources are still missing for unfinished sections."""
         alert_h, alert_m = (int(x) for x in str(schedule_settings()["gap_alert_sat"]).split(":"))
@@ -315,6 +423,12 @@ class AutoScheduler:
                 self._ingest_fn(week, inputs_root=self._deps.root, db_path=self._deps.db_path, snips_root=self._deps.snips_dir)
             except Exception as exc:  # noqa: BLE001 - ingestion glitches never stop drafting
                 log.warning("inbox ingestion error for %s: %s", period, type(exc).__name__)
+
+            if not force:
+                try:
+                    self._request_emails(week, period, local_now)
+                except Exception as exc:  # noqa: BLE001 - a request-email glitch never stops drafting
+                    log.warning("assignment request email error for %s: %s", period, type(exc).__name__)
 
             window_start, dp_ready_at, cutoff_at, window_end = self._window_bounds(friday)
             if not force and not (window_start <= local_now <= window_end):

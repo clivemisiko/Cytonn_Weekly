@@ -30,7 +30,9 @@ def _headers(client, email):
 
 
 def test_reviewer_assigns_and_the_analyst_is_emailed_at_once(env):
-    client, _, db_path, sent, _ = env
+    client, app, db_path, _, _ = env
+    sent: list[tuple[list[str], str, str]] = []
+    app.state.auto_scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
     _add_reviewer(db_path)
     headers = _headers(client, "rev@cytonn.com")
 
