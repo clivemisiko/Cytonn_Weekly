@@ -153,6 +153,16 @@ _POST_ID = re.compile(r"\bpost_id\s*=\s*(\d+)|\bpostid-(\d+)")
 _ROW_PDF = re.compile(r"""href=\\?["']([^"'\\]+\.pdf)""", re.I)
 
 
+# Value dates CBK prints in a list row's first cell ("07/09/2026"), by the file's URL.  The T-bill list renamed its files
+# before 14 September 2026 to "0001_2698.pdf" with no date in the name, so for those the row's own date is the value date.
+ROW_DATES: dict[str, date] = {}
+_ROW_DATE = re.compile(r"^\s*(\d{1,2})/(\d{1,2})/(\d{4})\s*$")
+
+
+def value_date_of(url: str, dotted: bool = False) -> Optional[date]:
+    return link_value_date(url, dotted) or ROW_DATES.get(url)
+
+
 def results_links(listing_url: str, results_page: str, folder: str, get: Getter = http_get, post: Poster = http_post,
                   since: Optional[date] = None) -> list[str]:
     """Absolute URLs of the results PDFs, newest first.
@@ -185,8 +195,14 @@ def results_links(listing_url: str, results_page: str, folder: str, get: Getter 
         if not isinstance(rows, list):
             raise LookupError(f"CBK's results list at {results_page} refused the request: {reply!r:.200}")
         links = [urljoin(CBK + "/", h) for row in rows for cell in row for h in _ROW_PDF.findall(str(cell))]
+        for row in rows:
+            first = _ROW_DATE.match(str(row[0])) if row else None
+            if first:
+                for cell in row:
+                    for h in _ROW_PDF.findall(str(cell)):
+                        ROW_DATES[urljoin(CBK + "/", h)] = date(int(first.group(3)), int(first.group(2)), int(first.group(1)))
         out += [u for u in links if u not in out]
-        dated = [d for d in (link_value_date(u, dotted=True) for u in links) if d]
+        dated = [d for d in (value_date_of(u, dotted=True) for u in links) if d]
         if len(rows) < _ROWS_PER_CALL or call * _ROWS_PER_CALL + len(rows) >= int(reply.get("recordsTotal") or 0):
             break
         if since is not None and dated and min(dated) < since:   # newest first: the rest of the list is older still
@@ -438,7 +454,7 @@ def fetch_period_tbills(start: date, end: date, get: Getter = http_get, dotted: 
     links = results_links(TBILL_LISTING, TBILL_RESULTS_PAGE, "91_day_historical_treasury_bill_results", get, post, since=start)
     auctions: list[dict[str, Any]] = []
     for url in links:
-        when = link_value_date(url, dotted)
+        when = value_date_of(url, dotted)
         if when is None or not start <= when <= end:
             continue
         auction: dict[str, Any] = {"url": url, "kind": "tbill", "value_date": when.isoformat()}

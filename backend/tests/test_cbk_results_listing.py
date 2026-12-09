@@ -145,3 +145,13 @@ def test_the_latest_tbond_result_is_the_newest_primary_one():
     base = get
     latest = cbk.fetch_latest_tbond_results(lambda url: TBOND_PDF if url.endswith(".pdf") else base(url), post)
     assert latest["source_url"].endswith("DATED-23-11-2026.pdf") and len(posted) == 1
+
+
+def test_a_tbill_file_renamed_without_a_date_takes_its_value_date_from_its_row():
+    media = "https://centralbank.go.ke/wp-content/uploads/media/"
+    rows = [["14/09/2026", '<a href="https://centralbank.go.ke/wp-content/uploads/statistics/1_RESULTS-2699-091-2673-182-2628-364-DATED-14-09-2026.pdf">Download</a>'],
+            ["07/09/2026", f'<a href="{media}0001_2698.pdf">Download</a>'],
+            ["31/08/2026", f'<a href="{media}0002_2697.pdf">Download</a>']]
+    get, post, _, _ = site(rows)
+    got = cbk.fetch_period_tbills(date(2026, 8, 1), date(2026, 9, 30), get, post=post)
+    assert [a["value_date"] for a in got["auctions"]] == ["2026-09-14", "2026-09-07", "2026-08-31"]
