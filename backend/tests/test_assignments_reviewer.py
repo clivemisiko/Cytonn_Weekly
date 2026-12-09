@@ -94,3 +94,15 @@ def test_old_users_table_is_widened_with_every_row_kept(tmp_path):
     finally:
         c.close()
     database.init_db(path)   # a second run changes nothing
+
+
+@pytest.mark.parametrize("require_auth", ["", "1"])
+def test_reviewer_is_refused_on_every_other_api_area(env, monkeypatch, require_auth):
+    monkeypatch.setenv("CYTONN_REQUIRE_AUTH", require_auth)
+    client, _, db_path, _, _ = env
+    _add_reviewer(db_path)
+    reviewer = _headers(client, "rev@cytonn.com")
+    assert client.get("/api/config", headers=reviewer).status_code == 403
+    assert client.get("/api/assignments", headers=reviewer).status_code == 200
+    assert client.get("/api/config", headers=_headers(client, "fi@cytonn.com")).status_code == 200
+    assert client.get("/api/config", headers=_admin_headers(client)).status_code == 200
