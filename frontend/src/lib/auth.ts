@@ -12,7 +12,7 @@ export interface AuthUser {
   user_id: number;
   email: string;
   name: string;
-  role: "admin" | "analyst";
+  role: "admin" | "analyst" | "reviewer";
 }
 
 interface AuthState {

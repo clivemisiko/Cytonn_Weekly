@@ -310,3 +310,30 @@ def notify_cost_alert(
     ])
     sender = send_email or send_plain_email
     return bool(sender(admins, subject, body))
+
+def notify_section_assigned(
+    *,
+    analyst: dict[str, str],
+    section_title: str,
+    required: list[str],
+    period: str,
+    intake_address: str,
+    assigned_by: str,
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Tell an analyst, as soon as a reviewer assigns them, which section is theirs and which files it needs."""
+    subject = f"[Cytonn Weekly] You are assigned {section_title} ({period or 'Weekly'})"
+    lines = [f"Hi {analyst['name']},", "", f"{assigned_by} has assigned you the {section_title} section for {period or 'this week'}.", ""]
+    if required:
+        lines.append("Please send these files:")
+        lines.extend(f"  - {item}" for item in required)
+        lines.append("")
+        if intake_address:
+            lines.append(f"Email them, attachments included, to {intake_address}. The draft starts as soon as they arrive.")
+        else:
+            lines.append("Upload them in the app. The draft starts as soon as they arrive.")
+    else:
+        lines.append("The tool writes no draft for this section. Open the app to see the research notes it gathers for you.")
+    lines.extend(["", f"Open the app: {app_base_url()}/overview", "", "-- Cytonn Weekly"])
+    sender = send_email or send_plain_email
+    return bool(sender([analyst["email"]], subject, "\n".join(lines)))

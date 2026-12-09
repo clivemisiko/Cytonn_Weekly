@@ -11,7 +11,6 @@ import {
   resendInvite,
   resetPassword,
   runAutoDraftNow,
-  saveSectionAssignments,
 } from "@/lib/api";
 import type { AdminScheduleResponse, AdminUser, AutoRunStatus, SectionAssignment } from "@/lib/api";
 import { auth } from "@/lib/auth";
@@ -29,9 +28,7 @@ const schedule = ref<AdminScheduleResponse["schedule"] | null>(null);
 const schedulePeriod = ref("");
 const assignments = ref<SectionAssignment[]>([]);
 const autoRuns = ref<AutoRunStatus[]>([]);
-const assignmentDraft = ref<Record<string, string>>({});
 const scheduleError = ref("");
-const savingAssignments = ref(false);
 const runningNow = ref(false);
 const scheduleNotice = ref("");
 
@@ -62,35 +59,10 @@ async function refresh() {
     schedulePeriod.value = scheduleResult.period;
     assignments.value = scheduleResult.assignments;
     autoRuns.value = scheduleResult.runs;
-    const next: Record<string, string> = {};
-    for (const item of scheduleResult.assignments) {
-      next[item.slug] = item.current_analyst || "";
-    }
-    assignmentDraft.value = next;
   } catch (err: unknown) {
     error.value = (err as Error).message || "Could not load users.";
   } finally {
     loading.value = false;
-  }
-}
-
-async function doSaveAssignments() {
-  scheduleError.value = "";
-  scheduleNotice.value = "";
-  savingAssignments.value = true;
-  try {
-    const payload: Record<string, string | null> = {};
-    for (const item of assignments.value) {
-      const value = (assignmentDraft.value[item.slug] || "").trim();
-      payload[item.slug] = value || null;
-    }
-    const res = await saveSectionAssignments(payload);
-    assignments.value = res.assignments;
-    scheduleNotice.value = "Section analyst assignments saved.";
-  } catch (err: unknown) {
-    scheduleError.value = (err as Error).message || "Could not save assignments.";
-  } finally {
-    savingAssignments.value = false;
   }
 }
 
@@ -240,6 +212,7 @@ function statusClass(u: AdminUser): string {
               class="rounded-md border border-border bg-background px-2.5 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-cw-accent"
             >
               <option value="analyst">Analyst</option>
+              <option value="reviewer">Reviewer</option>
               <option value="admin">Admin</option>
             </select>
           </div>
@@ -258,7 +231,7 @@ function statusClass(u: AdminUser): string {
           <div class="min-w-0 flex-1">
             <p class="truncate text-sm font-medium text-foreground">
               {{ u.name }}
-              <span v-if="u.role === 'admin'" class="ml-1 rounded bg-cw-chip px-1.5 py-0.5 text-xs text-muted-foreground">admin</span>
+              <span v-if="u.role === 'admin' || u.role === 'reviewer'" class="ml-1 rounded bg-cw-chip px-1.5 py-0.5 text-xs text-muted-foreground">{{ u.role }}</span>
             </p>
             <p class="truncate text-xs text-muted-foreground">{{ u.email }}</p>
           </div>
@@ -301,7 +274,7 @@ function statusClass(u: AdminUser): string {
           <div>
             <h2 class="text-xl font-bold text-foreground">Weekly auto-draft &amp; analyst notifications</h2>
             <p class="mt-1 text-sm text-muted-foreground">
-              Assign the analyst to notify as each section finishes drafting for {{ schedulePeriod || "this week" }}.
+              Sections are assigned by reviewers on the <RouterLink to="/assignments" class="underline">Assignments page</RouterLink>. Run status for {{ schedulePeriod || "this week" }}.
             </p>
           </div>
           <Button size="sm" :disabled="runningNow || loading" @click="doRunNow">
@@ -329,29 +302,6 @@ function statusClass(u: AdminUser): string {
             </span>
           </div>
         </div>
-
-        <form v-if="assignments.length" class="mt-4 rounded-lg border border-border bg-background p-4" @submit.prevent="doSaveAssignments">
-          <h3 class="text-sm font-semibold text-foreground">Section analyst assignments</h3>
-          <div class="mt-3 grid gap-3 sm:grid-cols-2">
-            <div v-for="item in assignments" :key="item.slug" class="flex flex-col gap-1">
-              <label class="text-xs font-medium text-muted-foreground">{{ item.title }}</label>
-              <select
-                v-model="assignmentDraft[item.slug]"
-                class="rounded-md border border-border bg-background px-2.5 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-cw-accent"
-              >
-                <option value="">All analysts (fallback)</option>
-                <option v-for="u in users" :key="u.email" :value="u.email">
-                  {{ u.name }} ({{ u.email }})
-                </option>
-              </select>
-            </div>
-          </div>
-          <div class="mt-4">
-            <Button type="submit" size="sm" :disabled="savingAssignments">
-              {{ savingAssignments ? "Saving..." : "Save assignments" }}
-            </Button>
-          </div>
-        </form>
 
         <ul v-if="autoRuns.length" class="mt-4 divide-y divide-border rounded-lg border border-border bg-background">
           <li v-for="r in autoRuns" :key="r.section" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">

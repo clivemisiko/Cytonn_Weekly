@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+
+import pytest
+
+from api import auth
+from cytonn_weekly import db as database
+from cytonn_weekly.report_sections import SECTIONS
+from tests.test_auto_scheduler import PW, env, _admin_headers  # noqa: F401
+
+
+def _add_reviewer(db_path):
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    conn = database.open_db(db_path)
+    try:
+        with conn.transaction():
+            conn.insert(
+                "INSERT INTO users (email, name, role, password_hash, password_set_at, created_at) VALUES (?, ?, 'reviewer', ?, ?, ?)",
+                ("rev@cytonn.com", "Rita Reviewer", auth._hash_password(PW), now, now), "user_id")
+    finally:
+        conn.close()
+
+
+def _headers(client, email):
+    res = client.post("/api/auth/login", json={"email": email, "password": PW})
+    assert res.status_code == 200, res.text
+    return {"Authorization": f"Bearer {res.json()['token']}"}
+
+
+def test_reviewer_assigns_and_the_analyst_is_emailed_at_once(env):
+    client, _, db_path, sent, _ = env
+    _add_reviewer(db_path)
+    headers = _headers(client, "rev@cytonn.com")
+
+    got = client.get("/api/assignments", headers=headers).json()
+    assert {a["email"] for a in got["analysts"]} == {"fi@cytonn.com", "eq@cytonn.com", "dp@cytonn.com"}
+    assert set(got["required"]) == {s.slug for s in SECTIONS}
+    assert got["required"]["equities"] and got["required"]["focus"] == []
+
+    sent.clear()
+    res = client.put("/api/assignments", headers=headers, json={"assignments": {"equities": "eq@cytonn.com"}})
+    assert res.status_code == 200
+    assert res.json()["emailed"] == ["equities"]
+    assert len(sent) == 1
+    to, subject, body = sent[0]
+    assert to == ["eq@cytonn.com"] and "Equities" in subject
+    assert "Rita Reviewer" in body and "workbook" in body.lower()
+
+    sent.clear()   # the same assignment again sends nothing
+    client.put("/api/assignments", headers=headers, json={"assignments": {"equities": "eq@cytonn.com"}})
+    assert sent == []
+
+
+def test_assignment_routes_refuse_analysts_and_anonymous_but_admin_may(env):
+    client, _, _, _, _ = env
+    assert client.get("/api/assignments").status_code == 401
+    analyst = _headers(client, "fi@cytonn.com")
+    assert client.get("/api/assignments", headers=analyst).status_code == 403
+    assert client.put("/api/assignments", headers=analyst, json={"assignments": {}}).status_code == 403
+    assert client.get("/api/assignments", headers=_admin_headers(client)).status_code == 200
+
+
+def test_admin_can_add_a_reviewer(env):
+    client, _, _, _, _ = env
+    res = client.post("/api/auth/users", headers=_admin_headers(client),
+                      json={"email": "new.rev@cytonn.com", "name": "New Rev", "role": "reviewer"})
+    assert res.status_code == 201 and res.json()["role"] == "reviewer"
+
+
+def test_old_users_table_is_widened_with_every_row_kept(tmp_path):
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE users (
+            user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst')),
+            password_hash TEXT, invite_token TEXT, invite_sent_at TEXT, password_set_at TEXT,
+            created_at TEXT NOT NULL);
+        INSERT INTO users (email, name, role, created_at) VALUES ('a@x.com', 'A', 'admin', 't'), ('b@x.com', 'B', 'analyst', 't');
+    """)
+    conn.commit()
+    conn.close()
+    database.init_db(path)
+    c = database.open_db(path)
+    try:
+        assert [r["email"] for r in c.execute("SELECT email FROM users ORDER BY user_id")] == ["a@x.com", "b@x.com"]
+        c.execute("INSERT INTO users (email, name, role, created_at) VALUES ('r@x.com', 'R', 'reviewer', 't')")
+    finally:
+        c.close()
+    database.init_db(path)   # a second run changes nothing

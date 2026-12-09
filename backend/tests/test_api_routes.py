@@ -4,9 +4,11 @@ from api.main import create_app
 from tests.route_helpers import every_route
 
 ROUTES = [
+    "GET /api/admin/costs",
     "GET /api/admin/schedule",
     "POST /api/admin/schedule/run-now",
-    "PUT /api/admin/sections/assignments",
+    "GET /api/assignments",
+    "PUT /api/assignments",
     "DELETE /api/auth/users/{user_id}",
     "GET /api/auth/me",
     "GET /api/auth/users",

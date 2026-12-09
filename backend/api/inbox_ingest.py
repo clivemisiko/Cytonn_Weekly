@@ -139,6 +139,10 @@ def _reply_to_sender(
                cc=cc, in_reply_to=" ".join((msg.get("Message-ID") or "").split()) or None)
 
 
+def intake_address() -> str:
+    return (os.environ.get(INGEST_EMAIL_ENV) or "").strip()
+
+
 def ingest_configured() -> bool:
     return bool(
         (os.environ.get(INGEST_EMAIL_ENV) or "").strip()

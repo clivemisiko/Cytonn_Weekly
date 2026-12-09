@@ -211,6 +211,14 @@ def require_admin(request: Request) -> dict:
     return user
 
 
+def require_reviewer(request: Request) -> dict:
+    """FastAPI dependency: the logged-in user must be a reviewer or an admin."""
+    user = _get_current_user(request)
+    if user.get("role") not in ("admin", "reviewer"):
+        raise HTTPException(403, "Reviewer access required")
+    return user
+
+
 # ---------------------------------------------------------------------------
 # Request schemas
 # ---------------------------------------------------------------------------
@@ -354,8 +362,8 @@ def make_router(db_path) -> APIRouter:
     # -- Admin: add user -----------------------------------------------------
     @router.post("/api/auth/users", status_code=201)
     def add_user(body: AddUserRequest, request: Request, admin: dict = Depends(require_admin)):
-        if body.role not in ("admin", "analyst"):
-            raise HTTPException(422, "Role must be admin or analyst")
+        if body.role not in ("admin", "analyst", "reviewer"):
+            raise HTTPException(422, "Role must be admin, analyst or reviewer")
         conn = database.open_db(db_path)
         try:
             count = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]

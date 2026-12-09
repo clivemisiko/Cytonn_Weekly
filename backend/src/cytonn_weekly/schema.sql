@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
     user_id          INTEGER PRIMARY KEY AUTOINCREMENT,
     email            TEXT    NOT NULL UNIQUE COLLATE NOCASE,
     name             TEXT    NOT NULL,
-    role             TEXT    NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst')),
+    role             TEXT    NOT NULL DEFAULT 'analyst' CHECK (role IN ('admin', 'analyst', 'reviewer')),
     password_hash    TEXT,               -- bcrypt; NULL until the user sets a password
     invite_token     TEXT,               -- the token in the set-password link
     invite_sent_at   TEXT,               -- ISO-8601 UTC
