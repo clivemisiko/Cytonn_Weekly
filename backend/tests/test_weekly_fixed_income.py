@@ -345,9 +345,9 @@ def test_liquidity_volumes_eurobonds_shilling_and_reserves_reproduce_the_publish
         "14,930.0", "15,042.0", "6.1", "0.7%")
 
 
-# The yields at issue in the Eurobond table of the Cytonn Monthly of October 2026, by the report's column head.
-MONTHLY_YIELDS_AT_ISSUE = {"2018 10-year issue": "7.3%", "2018 30-year issue": "8.3%", "2019 12-year issue": "7.9%",
-                           "2021 13-year issue": "6.2%", "2024 7-year issue": "10.4%"}
+# The yields at issue in the Eurobond table of Cytonn Weekly #46.2026, by the report's column head.
+MONTHLY_YIELDS_AT_ISSUE = {"2018 10-year issue": "7.3%", "2018 30-year issue": "8.3%", "2019 12-year issue": "6.2%",
+                           "2021 13-year issue": "10.4%", "2024 7-year issue": "9.9%"}
 
 
 def yields_at_issue(review):
@@ -358,7 +358,7 @@ def test_each_eurobond_gets_its_own_yield_at_issue(root):
     review = build(root)
     assert yields_at_issue(review) == MONTHLY_YIELDS_AT_ISSUE
     grid = blocks(review)["eurobonds_table"]["export_grid"]
-    assert next(r for r in grid if r[0] == "Yields at Issue")[1:] == ["7.3%", "8.3%", "7.9%", "6.2%", "10.4%"]
+    assert next(r for r in grid if r[0] == "Yields at Issue")[1:] == ["7.3%", "8.3%", "6.2%", "10.4%", "9.9%"]
     assert "eurobond_yield_at_issue" not in blocks(review)
 
 
@@ -375,8 +375,8 @@ def test_the_yield_at_issue_follows_the_bond_when_columns_move_or_are_renamed(ro
     monkeypatch.setitem(fiw.EUROBOND_NAMES, "2025_11y", "11-year Eurobond issued in 2025")
     review = build(root)
     by, got = blocks(review), yields_at_issue(review)
-    assert got == {"2024 7-year issue": "10.4%", "2025 11-year issue": "-", "2021 12-year issue": "6.2%",
-                   "2019 12-year issue": "7.9%", "2018 30-year issue": "8.3%", "2018 10-year issue": "7.3%"}
+    assert got == {"2024 7-year issue": "9.9%", "2025 11-year issue": "-", "2021 12-year issue": "10.4%",
+                   "2019 12-year issue": "6.2%", "2018 30-year issue": "8.3%", "2018 10-year issue": "7.3%"}
     missing = by["eurobond_yield_at_issue"]
     assert missing["kind"] == "unavailable" and "2025 11-year issue" in missing["reason"]
 

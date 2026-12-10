@@ -115,11 +115,12 @@ PLACEMENTS_FLAG = ("its source is unconfirmed: it was named as the CBK bulletin 
 
 
 # "Yields at Issue" is not in the workbook's issue list.  These are the yields in the Eurobond table of
-# the Cytonn Monthly of October 2026, keyed by (issue year, maturity year), never by the tenor label,
+# the Eurobond table of the weekly report #46.2026 (page 7; the row does not change, and the Monthly has its own
+# structure and is not the reference for the weekly), keyed by (issue year, maturity year), never by the tenor label,
 # which differs between the report and the workbook (the 2021 issue: "13-year" and "12-yr").  A yield
 # typed under "Weekly analyst inputs" replaces the figure here, as an analyst input.
-YIELDS_AT_ISSUE = {(2018, 2028): 7.3, (2018, 2048): 8.3, (2019, 2032): 7.9, (2021, 2034): 6.2, (2024, 2031): 10.4}
-YIELDS_AT_ISSUE_SOURCE = "the Eurobond table of the Cytonn Monthly of October 2026"
+YIELDS_AT_ISSUE = {(2018, 2028): 7.3, (2018, 2048): 8.3, (2019, 2032): 6.2, (2021, 2034): 10.4, (2024, 2031): 9.9}
+YIELDS_AT_ISSUE_SOURCE = "the Eurobond table of Cytonn Weekly #46.2026"
 # The curve is described as it is printed: the 2028 bond is "the 10-year Eurobond issued in 2018".
 EUROBOND_NAMES = {"2018_10y": "10-year Eurobond issued in 2018", "2018_30y": "30-year Eurobond issued in 2018",
                   "2019_12y": "12-year Eurobond issued in 2019", "2021_13y": "13-year Eurobond issued in 2021",
