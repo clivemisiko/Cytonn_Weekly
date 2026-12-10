@@ -325,13 +325,17 @@ def _pick(inputs: dict[str, dict], *names: str) -> dict[str, dict]:
     return {n: inputs[n] for n in names}
 
 
-def _yield_clause(figs: Figures, inputs: dict[str, dict], tenor: str) -> tuple[float, str]:
+def _yield_parts(figs: Figures, inputs: dict[str, dict], tenor: str) -> dict[str, Any]:
     n = tenor.split("-")[0]
     pair = _pick(inputs, f"rate_{n}", f"prev_rate_{n}")
     bps = figs.add(f"bps_{n}", f"{tenor} yield change", BPS, 1, pair, ["mul", ["sub", f"rate_{n}", f"prev_rate_{n}"], 100])
     now = figs.add(f"yield_{n}", f"{tenor} yield", PLAIN_PCT, 2, _pick(inputs, f"rate_{n}"))
     was = figs.add(f"prev_yield_{n}", f"{tenor} yield, previous week", PLAIN_PCT, 2, _pick(inputs, f"prev_rate_{n}"))
-    change = figs.value(f"bps_{n}")
+    return {"tenor": tenor, "n": n, "bps": bps, "now": now, "was": was, "change": figs.value(f"bps_{n}")}
+
+
+def _yield_clause(figs: Figures, parts: dict[str, Any]) -> tuple[float, str]:
+    tenor, n, bps, now, was, change = (parts[k] for k in ("tenor", "n", "bps", "now", "was", "change"))
     verb = direction(change, "increased", "decreased", "was unchanged")
     if change == 0:
         figs.hide(f"bps_{n}")
@@ -341,6 +345,28 @@ def _yield_clause(figs: Figures, inputs: dict[str, dict], tenor: str) -> tuple[f
         figs.hide(f"prev_yield_{n}")
         return abs(change), f"the yield on the {tenor} paper {verb} by {bps} to remain relatively unchanged at {now}"
     return abs(change), f"the yield on the {tenor} paper {verb} by {bps} to {now} from {was} recorded the previous week"
+
+
+def _yields_sentence(figs: Figures, inputs: dict[str, dict]) -> str:
+    """The yields as the issues word them: "The yields on the government papers declined, with the yield on the 364-day paper
+    decreasing the most by 1.6 bps to 8.99% from 9.01% recorded the previous week, while the yields on the 182-day and 91-day
+    papers decreased by 0.9 bps and 0.3 bps to 8.83% and 8.74%, respectively, from 8.84% and 8.74% recorded the previous week."
+    That wording needs the three papers to have moved the same way (#46 prints "8.74% from 8.74%" for a 0.3 bps move);
+    any other week keeps the paper-by-paper clauses."""
+    parts = [_yield_parts(figs, inputs, t) for t in TENORS]
+    changes = [x["change"] for x in parts]
+    if all(c > 0 for c in changes) or all(c < 0 for c in changes):
+        up = changes[0] > 0
+        first, *rest = sorted(parts, key=lambda x: -abs(x["change"]))
+        r1, r2 = rest
+        return (f"The yields on the government papers {'increased' if up else 'declined'}, with the yield on the "
+                f"{first['tenor']} paper {'increasing' if up else 'decreasing'} the most by {first['bps']} to {first['now']} "
+                f"from {first['was']} recorded the previous week, while the yields on the {r1['tenor']} and {r2['tenor']} "
+                f"papers {'increased' if up else 'decreased'} by {r1['bps']} and {r2['bps']} to {r1['now']} and {r2['now']}, "
+                f"respectively, from {r1['was']} and {r2['was']} recorded the previous week.")
+    clauses = sorted((_yield_clause(figs, x) for x in parts), key=lambda c: -c[0])
+    texts = [c[1] for c in clauses]
+    return f"On yields, {texts[0]}, {texts[1]}, while {texts[2]}."
 
 
 def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulletin.Bulletin]) -> dict[str, Any]:
@@ -360,8 +386,9 @@ def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulle
     psub = figs.add("prev_subscription", "Overall subscription rate, previous week", PLAIN_PCT, 1,
                     _pick(inputs, *pbids, *poffered), ["mul", ["div", ["sum", *pbids], ["sum", *poffered]], 100])
     sub_v, psub_v = figs.value("subscription"), figs.value("prev_subscription")
+    moved = direction(sub_v - psub_v, "increasing to", "decreasing to", "coming in at")
     text = [f"This week, T-bills were {'oversubscribed' if sub_v > 100 else 'undersubscribed'}, with the overall "
-            f"subscription rate coming in at {sub}, {direction(sub_v - psub_v, 'higher than', 'lower than', 'unchanged from')} "
+            f"subscription rate {moved} {sub}, {direction(sub_v - psub_v, 'higher than', 'lower than', 'unchanged from')} "
             f"the subscription rate of {psub} recorded the previous week."]
     tenor_text = {}
     for tenor, n in zip(TENORS, ns):
@@ -373,14 +400,24 @@ def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulle
     b91 = figs.add("bids_91_bn", "91-day bids received (Kshs bn)", PLAIN, 1, _pick(inputs, "bids_91"), ["div", "bids_91", 1000])
     o91 = figs.add("offered_91_bn", "91-day amount offered (Kshs bn)", PLAIN, 1, _pick(inputs, "offered_91"), ["div", "offered_91", 1000])
     s, p, d = tenor_text["91-day"]
-    text.append(f"The 91-day paper received bids worth Kshs {b91} bn against the offered Kshs {o91} bn, translating to a "
-                f"subscription rate of {s}, {direction(d, 'higher than', 'lower than', 'unchanged from')} the subscription "
-                f"rate of {p} recorded the previous week.")
     s2, p2, d2 = tenor_text["182-day"]
     s3, p3, d3 = tenor_text["364-day"]
-    text.append(f"The subscription rate for the 182-day paper {direction(d2, 'increased', 'decreased', 'was unchanged')} to "
-                f"{s2} from {p2} recorded the previous week, while that of the 364-day paper "
-                f"{direction(d3, 'increased', 'decreased', 'was unchanged')} to {s3} from {p3} recorded the previous week.")
+    # "persisted" only when the 91-day paper drew the highest subscription this week and the week before
+    shortest_now = figs.value("subscription_91") >= max(figs.value("subscription_182"), figs.value("subscription_364"))
+    shortest_then = (figs.value("prev_subscription_91")
+                     >= max(figs.value("prev_subscription_182"), figs.value("prev_subscription_364")))
+    lead = ("Investors' preference for the shorter 91-day paper persisted, with the paper receiving"
+            if shortest_now and shortest_then else "The 91-day paper received")
+    text.append(f"{lead} bids worth Kshs {b91} bn against the offered Kshs {o91} bn, translating to a "
+                f"subscription rate of {s}, {direction(d, 'higher than', 'lower than', 'unchanged from')} the subscription "
+                f"rate of {p} recorded the previous week.")
+    if d2 and d3 and (d2 > 0) == (d3 > 0):
+        text.append(f"The subscription rates for the 182-day and 364-day papers {direction(d2, 'increased', 'decreased', 'were unchanged')} "
+                    f"to {s2} and {s3}, from {p2} and {p3} recorded the previous week, respectively.")
+    else:
+        text.append(f"The subscription rate for the 182-day paper {direction(d2, 'increased', 'decreased', 'was unchanged')} to "
+                    f"{s2} from {p2} recorded the previous week, while that of the 364-day paper "
+                    f"{direction(d3, 'increased', 'decreased', 'was unchanged')} to {s3} from {p3} recorded the previous week.")
     accepted = [f"accepted_{n}" for n in ns]
     acc = figs.add("accepted_bn", "Total accepted (Kshs bn)", PLAIN, 1, _pick(inputs, *accepted), ["div", ["sum", *accepted], 1000])
     tot = figs.add("bids_bn", "Total bids received (Kshs bn)", PLAIN, 1, _pick(inputs, *bids), ["div", ["sum", *bids], 1000])
@@ -388,9 +425,7 @@ def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulle
                     ["mul", ["div", ["sum", *accepted], ["sum", *bids]], 100])
     text.append(f"The government accepted a total of Kshs {acc} bn worth of bids out of Kshs {tot} bn bids received, "
                 f"translating to an acceptance rate of {rate}.")
-    clauses = sorted((_yield_clause(figs, inputs, t) for t in TENORS), key=lambda c: -c[0])
-    parts = [c[1] for c in clauses]
-    text.append(f"On yields, {parts[0]}, {parts[1]}, while {parts[2]}.")
+    text.append(_yields_sentence(figs, inputs))
     return computed_block("tbills", title, " ".join(text), figs.items, sources=_tbill_sources(inputs))
 
 
@@ -449,29 +484,33 @@ def tbonds_blocks(results: Optional[dict[str, Any]], bulletin: Optional[cbk_bull
         accepted = figs.add("accepted_bn", "Bids accepted (Kshs bn)", PLAIN, 1, _pick(inputs, *acc_names), ["sum", *acc_names])
         acceptance = figs.add("acceptance", "Acceptance rate", PLAIN_PCT, 1, _pick(inputs, *acc_names, *bid_names),
                               ["mul", ["div", ["sum", *acc_names], ["sum", *bid_names]], 100])
-        names, yields, details = [], [], []
+        names, yields, tenors, coupons = [], [], [], []
         for i, r in enumerate(rows):
             names.append(r["issue"])
             yields.append(figs.add(f"yield_{i}", f"{r['issue']} weighted average yield of accepted bids", PLAIN_PCT, 1,
                                    {"rate": published(r["avg_rate_pct"], src,
                                                       second=_bulletin_bond_rate(bulletin, r["issue"]), decimals=2)}))
-            detail = []
-            if r.get("years_to_maturity") is not None:
-                detail.append("a tenor to maturity of " + figs.add(f"tenor_{i}", f"{r['issue']} years to maturity", PLAIN, 1,
-                                                                   {"years": published(r["years_to_maturity"], src)}) + " years")
-            if r.get("coupon_pct") is not None:
-                detail.append("a fixed coupon rate of " + figs.add(f"coupon_{i}", f"{r['issue']} coupon", PLAIN_PCT, 1,
-                                                                   {"coupon": published(r["coupon_pct"], src)}))
-            details.append(f"{r['issue']}" + (f" ({' and '.join(detail)})" if detail else ""))
+            tenors.append(figs.add(f"tenor_{i}", f"{r['issue']} years to maturity", PLAIN, 1,
+                                   {"years": published(r["years_to_maturity"], src)}) + " years"
+                          if r.get("years_to_maturity") is not None else None)
+            coupons.append(figs.add(f"coupon_{i}", f"{r['issue']} coupon", PLAIN_PCT, 1,
+                                    {"coupon": published(r["coupon_pct"], src)}) if r.get("coupon_pct") is not None else None)
             bonds.append({"issue": r["issue"], "years_to_maturity": r.get("years_to_maturity")})
         plural = len(rows) > 1
         sub_v = figs.value("subscription")
+        detail = []
+        if all(tenors):
+            detail.append(f"{'tenors' if plural else 'a tenor'} to maturity of {join_names(tenors)}{' respectively' if plural else ''}")
+        if all(coupons):
+            detail.append(f"{'fixed coupon rates' if plural else 'a fixed coupon rate'} of {join_names(coupons)}"
+                          f"{' respectively' if plural else ''}")
         text = (f"During the week, the Central Bank of Kenya released the auction results for the treasury bond"
-                f"{'s' if plural else ''} {join_names(details)}. The bond{'s were' if plural else ' was'} "
+                f"{'s' if plural else ''} {join_names(names)}{' with ' + ' and '.join(detail) if detail else ''}. "
+                f"The bond{'s were' if plural else ' was'} "
                 f"{'oversubscribed' if sub_v > 100 else 'undersubscribed'}, with the overall subscription rate coming in at "
                 f"{sub}, receiving bids worth Kshs {bids} bn against the offered Kshs {offered} bn. The government accepted "
                 f"bids worth Kshs {accepted} bn, translating to an acceptance rate of {acceptance}. The weighted average "
-                f"yield of accepted bids for {join_names(names)} came in at {join_names(yields)}"
+                f"yield for the accepted bids for {join_names(names)} came in at {join_names(yields)}"
                 f"{' respectively' if plural else ''}.")
         blocks.append(computed_block(block_id, title, text, figs.items,
                                      sources=[{"name": src, "url": auction.get("url") or results.get("listing_url")}]))
@@ -714,7 +753,7 @@ def money_market_blocks(inputs: WeeklyInputs, tbill_inputs: Optional[dict[str, d
                      flag=PLACEMENTS_FLAG)
     text = [f"In the money markets, 3-month bank placements ended the week at {place} (based on rates offered by various banks)."]
     if tbill_inputs is not None:
-        c91, c364 = _yield_clause(figs, tbill_inputs, "91-day")[1], _yield_clause(figs, tbill_inputs, "364-day")[1]
+        c91, c364 = (_yield_clause(figs, _yield_parts(figs, tbill_inputs, t))[1] for t in ("91-day", "364-day"))
         text.append(f"On government papers, {c91}, while {c364}.")
     else:
         warnings.append("Money Market Performance: the T-bill yields are left out (the bulletin's Table 4 was not available).")
