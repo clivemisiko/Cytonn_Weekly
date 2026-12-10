@@ -131,14 +131,12 @@ def test_header_names_the_week_and_the_approval_date(db, tmp_path):
 def test_four_highlights_in_order_with_numerals_headlines_and_paragraphs(db, tmp_path):
     approved_review(db)
     lines, _ = read_docx(latest_summary(db, tmp_path))
-    heads = [ln for ln in lines if ln[:3] in ("I. ", "II.", "III", "IV.")]
-    assert heads == [
-        "I. Visa announces a thing", "II. Mastercard announces a thing",
-        "III. American Express announces a thing", "IV. PayPal announces a thing",
-    ]
+    heads = ["Visa announces a thing", "Mastercard announces a thing",
+             "American Express announces a thing", "PayPal announces a thing"]
+    assert all(h in lines for h in heads) and not any(ln[:3] in ("I. ", "II.", "III", "IV.") for ln in lines)
     assert "During the week, Mastercard paid $5 million for a thing." in lines  # $ survives untouched
-    order = [lines.index(h) for h in heads] + [lines.index("V. Digital Payments NYSE and LSE Stock Performance"),
-                                              lines.index("Outlook")]
+    order = [lines.index(h) for h in heads] + [lines.index("Digital Payments Stock Performance"),
+                                              next(i for i, ln in enumerate(lines) if ln.startswith("The stocks are currently"))]
     assert order == sorted(order)
 
 
@@ -161,7 +159,7 @@ def test_table_is_display_formatted_and_has_an_average_row(db, tmp_path):
     approved_review(db)
     _, tables = read_docx(latest_summary(db, tmp_path))
     (table,) = tables
-    assert table[0] == ["Company", "Year Open", "Price 25/09/2026", "Price 30/09/2026", "w/w change", "YTD change", "Forward P/E"]
+    assert table[0] == ["Company", "Year Open 2026", "Price 25/09/2026", "Price 30/09/2026", "w/w change", "YTD change", "Forward P/E"]
     by_name = {row[0]: row for row in table[1:]}
     assert by_name["Mastercard"] == ["Mastercard", "90.0", "98.0", "100.0", "(1.5%)", "10.0%", "20.0x"]
     assert by_name["Visa"][4] == "2.0%"  # positive: no plus sign
@@ -174,7 +172,7 @@ def test_table_notes_advancers_decliners_and_source(db, tmp_path):
     approved_review(db)
     lines, _ = read_docx(latest_summary(db, tmp_path))
     assert "Week over week: 2 advancers, 1 decliners." in lines
-    assert any(ln.startswith("Source: Yahoo Finance, prices as of 30 Sep 2026.") for ln in lines)
+    assert sm.SOURCE_LINE in lines and "PE* calculated using forward estimates" in sm.SOURCE_LINE
 
 
 def test_failed_price_row_shows_dashes_and_is_called_out(db, tmp_path):
@@ -193,7 +191,8 @@ def test_failed_price_row_shows_dashes_and_is_called_out(db, tmp_path):
 def test_outlook_is_plain_text_without_markdown_markers(db, tmp_path):
     approved_review(db)
     lines, _ = read_docx(latest_summary(db, tmp_path))
-    assert lines[lines.index("Outlook") + 1].startswith("The stocks are currently trading at an average P/E multiple of")
+    assert "Outlook" not in lines
+    assert any(ln.startswith("The stocks are currently trading at an average P/E multiple of") for ln in lines)
     assert "***" not in "\n".join(lines)
 
 

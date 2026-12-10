@@ -44,7 +44,9 @@ from cytonn_weekly.report_types import WEEKLY
 SUMMARY_DIR = DATA_DIR / "summaries"
 
 TITLE = "Digital Payments: weekly insight summary"
-TABLE_TITLE = "Digital Payments NYSE and LSE Stock Performance"
+TABLE_TITLE = "Digital Payments Stock Performance"
+SOURCE_LINE = ("Source: Visa, AXP, Circle, Global Payments, Mastercard, Block and PayPal financials, NYSE, "
+               "PE* calculated using forward estimates FY\u2019" "2027 financials")
 # Column order matches the published Cytonn report: Company, Year Open, prior price,
 # current price, w/w change, YTD change, Forward P/E.  The two price columns carry
 # the actual trading date in their header ("Price 20/11/2026") instead of a generic label.
@@ -205,8 +207,30 @@ def _small(doc, text: str, *, color: RGBColor = _GREY, italic: bool = False, bol
     return p
 
 
-def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any]) -> None:
+def table_intro(rows: list[dict[str, Any]]) -> str:
+    """The sentence under the table's heading, as the weekly issues print it (checked on #38 to #46 .2026)."""
+    names = [r["company"] for r in rows]
+    if not names:
+        return ""
+    covering = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"The table below presents a snapshot of US-listed digital payments stocks, covering {covering}:"
+
+
+def year_open_label(sec: dict[str, Any]) -> str:
+    return f"Year Open {str(sec['week_end'])[:4]}"
+
+
+def add_outlook(doc, outlook: dict[str, Any]) -> None:
+    """The closing paragraphs, one Word paragraph each, with no heading (the issues print none)."""
+    text = outlook.get("text") or (outlook.get("text_md") or "").strip("*")
+    for para in [t.strip() for t in text.split("\n\n") if t.strip()]:
+        doc.add_paragraph(para)
+
+
+def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any], year_open: Optional[str] = None) -> None:
     cols = table_columns(rows)
+    if year_open:
+        cols = [(k, year_open if k == "ytd_open" else label, num) for k, label, num in cols]
     shown = format_table_rows(rows)
     grid = [[label for _, label, _ in cols]] + [[r[k] for k, _, _ in cols] for r in shown]
     avg = _average_row(stats, cols)
@@ -225,9 +249,7 @@ def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any]) -> None:
         lines.append(_small(doc, f"Price data could not be retrieved for: {', '.join(failed)}.", italic=True))
     if "advancers" in stats and "decliners" in stats:
         lines.append(_small(doc, f"Week over week: {stats['advancers']} advancers, {stats['decliners']} decliners."))
-    dates = sorted({r["current_price_date"] for r in rows if r.get("current_price_date")})
-    asof = f", prices as of {_fmt_date(dates[-1])}" if dates else ""
-    lines.append(_small(doc, f"Source: Yahoo Finance{asof}. Forward P/E is based on analyst consensus forward earnings estimates."))
+    lines.append(_small(doc, SOURCE_LINE))
     keep_together(lines)
 
 
@@ -262,7 +284,7 @@ def build_summary_document(review: CoordinatorReview):
 
     for it in sec["items"]:
         if it["kind"] == "highlight":
-            doc.add_heading(f"{it['numeral']}. {it['headline']}", level=2)
+            doc.add_heading(it["headline"], level=2)
             text, sources = footnote_links(it.get("body_md") or it["body"])
             doc.add_paragraph(text)
             if sources:
@@ -272,14 +294,73 @@ def build_summary_document(review: CoordinatorReview):
                     r = p.add_run(f"[{n}] {anchor}: {url}")
                     r.font.size, r.font.color.rgb = Pt(9), _GREY
         elif it["kind"] == "stock_table":
-            doc.add_heading(f"{it['numeral']}. {TABLE_TITLE}", level=2)
-            _add_table(doc, it["rows"], sec["outlook"].get("stats") or {})
+            doc.add_heading(TABLE_TITLE, level=2)
+            if table_intro(it["rows"]):
+                doc.add_paragraph(table_intro(it["rows"]))
+            _add_table(doc, it["rows"], sec["outlook"].get("stats") or {}, year_open_label(sec))
 
-    doc.add_heading("Outlook", level=2)
-    outlook = sec["outlook"]
-    p = doc.add_paragraph()
-    p.add_run(outlook.get("text") or outlook["text_md"].strip("*")).italic = True
+    add_outlook(doc, sec["outlook"])
     return doc
+
+
+def build_draft_document(review: CoordinatorReview):
+    """The Document for a weekly Digital Payments draft, laid out as #45.2026 prints the section.
+
+    Unlike the approved summary it needs no approval: it is the analyst's own working copy, marked as a draft.
+    Dev-mode drafts are refused. Raises SummaryNotAllowed otherwise only for a non-weekly or empty review.
+    """
+    require_weekly(review)
+    if not review.is_approvable:
+        raise SummaryNotAllowed(f"review run {review.run_id} holds no draft")
+    sec = review.section
+    drafted_by = {i.get("drafted_by") for i in sec["items"] if i.get("kind") == "highlight"}
+    drafted_by.add(sec["outlook"].get("drafted_by"))
+    if any(str(d).startswith("local:") for d in drafted_by):
+        raise SummaryNotAllowed(f"review run {review.run_id} was drafted by the local dev-mode model")
+
+    doc = Document()
+    _style_document(doc)
+    doc.core_properties.title = "Digital Payments Weekly Highlights (draft)"
+    doc.core_properties.author = "Cytonn Weekly tool"
+
+    p = doc.add_paragraph()
+    r = p.add_run("Digital Payments Weekly Highlights")
+    r.bold, r.font.size, r.font.color.rgb = True, Pt(20), _INK
+    p.paragraph_format.space_after = Pt(2)
+    _small(doc, f"Report week {_fmt_date(sec['week_start'])} to {_fmt_date(sec['week_end'])}", bold=True)
+    _small(doc, "DRAFT: not yet reviewed or approved by the analyst. Check every figure and link before using it.",
+           color=_RED, bold=True)
+
+    for it in sec["items"]:
+        if it["kind"] == "highlight":
+            doc.add_heading(it["headline"], level=2)
+            text, sources = footnote_links(it.get("body_md") or it["body"])
+            doc.add_paragraph(text)
+            if sources:
+                p = _small(doc, "Sources:")
+                for n, anchor, url in sources:
+                    p.add_run().add_break()
+                    r = p.add_run(f"[{n}] {anchor}: {url}")
+                    r.font.size, r.font.color.rgb = Pt(9), _GREY
+        elif it["kind"] == "stock_table":
+            rows = it["rows"]
+            doc.add_heading(TABLE_TITLE, level=2)
+            if table_intro(rows):
+                doc.add_paragraph(table_intro(rows))
+            _add_table(doc, rows, sec["outlook"].get("stats") or {}, year_open_label(sec))
+
+    add_outlook(doc, sec["outlook"])
+    return doc
+
+
+def write_draft(review: CoordinatorReview, out_dir: Optional[Union[Path, str]] = None) -> Path:
+    """Write the draft .docx for ``review`` (any decision state) and return its path."""
+    doc = build_draft_document(review)
+    folder = Path(out_dir) if out_dir is not None else SUMMARY_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"digital_payments_draft_{review.section['week_end']}_run{review.run_id}.docx"
+    doc.save(path)
+    return path
 
 
 # ---------------------------------------------------------------------------

@@ -60,6 +60,9 @@ from cytonn_weekly.drafting.results import LINK_RE
 from cytonn_weekly.digital_payments.summary import (
     table_columns,
     TABLE_TITLE,
+    SOURCE_LINE,
+    table_intro,
+    year_open_label,
     _average_row,
     _style_document,
     footnote_links,
@@ -525,22 +528,25 @@ def _add_digital_payments(doc, section: dict[str, Any]) -> None:
     outlook = section.get("outlook") or {}
     for item in section.get("items", []):
         if item.get("kind") == "highlight":
-            doc.add_heading(f"{item.get('numeral', '')}. {item.get('headline', '')}".strip(". "), level=2)
+            doc.add_heading(item.get("headline", ""), level=2)
             _add_text(doc, item.get("body_md") or item.get("body") or "")
         elif item.get("kind") == "stock_table":
-            title_line(doc, f"{item.get('numeral', '')}. {TABLE_TITLE}".strip(". "))
+            title_line(doc, TABLE_TITLE)
             rows = item.get("rows", [])
+            if table_intro(rows):
+                doc.add_paragraph(table_intro(rows))
             cols = table_columns(rows)
+            if section.get("week_end"):
+                cols = [(k, year_open_label(section) if k == "ytd_open" else label, num) for k, label, num in cols]
             grid = [[label for _, label, _ in cols]] + [[r[k] for k, _, _ in cols] for r in format_table_rows(rows)]
             average = _average_row(outlook.get("stats") or {}, cols)
             if average:
                 grid.append(average)
             report_table(doc, grid, keep_last=True)
-            small_line(doc, "Source: Yahoo Finance. Forward P/E is based on analyst consensus forward earnings estimates.")
+            small_line(doc, SOURCE_LINE)
     text = outlook.get("text") or (outlook.get("text_md") or "").strip("*")
-    if text:
-        doc.add_heading("Outlook", level=2)
-        add_linked_text(doc.add_paragraph(), _plain(text))
+    for para in [t.strip() for t in text.split("\n\n") if t.strip()]:
+        add_linked_text(doc.add_paragraph(), _plain(para))
 
 
 def _watermark(doc) -> None:
