@@ -95,10 +95,10 @@ services:
       context: ./frontend
       target: runner
     ports:
-      # vite preview listens on 3000 in the runner stage (the dev override's dev stage uses 8080).
+      # nginx listens on 3000 in the runner stage (the dev override's dev stage uses 8080).
       - "127.0.0.1:5173:3000"
     environment:
-      # vite preview proxies /api; inside the container 127.0.0.1 is the container itself, so name the api service.
+      # Only the dev stage reads this (the runner stage's nginx.conf proxies /api to the service named api).
       VITE_API_TARGET: http://api:8000
     depends_on:
       api:

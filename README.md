@@ -213,7 +213,7 @@ docker compose down                 # stop both
 
 Then open http://127.0.0.1:5173 (the API is at http://127.0.0.1:8000), the same addresses as a native run. **Run one copy at a time**: stop the native API and `npm run dev` before starting Docker, and `docker compose down` before running natively, or the ports clash. Both ports are published on 127.0.0.1 only and must stay there: the app has no sign-in.
 
-- **Images:** `api` is the `runtime` stage of `backend/Dockerfile` (Python 3.12, with the system libraries the OCR needs and the Carlito font for charts). `web` is the `runner` stage of `frontend/Dockerfile`: it builds the app and serves it with `vite preview`, which proxies `/api` to the API.
+- **Images:** `api` is the `runtime` stage of `backend/Dockerfile` (Python 3.12, with the system libraries the OCR needs and the Carlito font for charts). `web` is the `runner` stage of `frontend/Dockerfile`: it builds the app and serves it from nginx, which proxies `/api` to the API.
 - **Files:** `backend/data` is bind-mounted into the API container, so inputs, saved sources, charts, exports and the search cache are the same files as a native run.
 - **Secrets:** they reach the container from `.env` at run time only (`env_file`), never an image. Never run `docker compose config` without `--quiet` or `--no-env-resolution`: it prints what `.env` holds.
 - **SQLite on this machine:** `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build` runs the same stack on a SQLite file in a Docker volume, so the real database and `backend/data` are not touched.
