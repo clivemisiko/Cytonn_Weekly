@@ -47,7 +47,31 @@ def mark_sent(kind: str, value_date: str, recipients: list[str], root: Optional[
 
 
 def was_sent(kind: str, value_date: str, root: Optional[Path]) -> bool:
-    return f"{kind}:{value_date}" in load_sent(root)
+    if f"{kind}:{value_date}" in load_sent(root):
+        return True
+    return value_date in (load_bootstrap(root).get(kind) or {}).get("seen", [])
+
+
+def _bootstrap_file(root: Optional[Path]) -> Path:
+    return directory(root) / "bootstrap.json"
+
+
+def load_bootstrap(root: Optional[Path]) -> dict[str, Any]:
+    try:
+        return json.loads(_bootstrap_file(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def bootstrap_done(kind: str, root: Optional[Path]) -> bool:
+    return kind in load_bootstrap(root)
+
+
+def bootstrap_kind(kind: str, value_dates: list[str], root: Optional[Path], when: datetime) -> None:
+    """Mark everything already published as seen on first start, so only later publications trigger an email."""
+    boot = load_bootstrap(root)
+    boot[kind] = {"at": when.isoformat(timespec="seconds"), "seen": sorted(set(value_dates))}
+    atomic.write_atomic(_bootstrap_file(root), json.dumps(boot, indent=1))
 
 
 def history(kind: str, root: Optional[Path]) -> list[dict[str, Any]]:
