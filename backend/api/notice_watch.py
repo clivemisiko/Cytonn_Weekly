@@ -7,7 +7,7 @@ from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from cytonn_weekly import auto_store
-from cytonn_weekly.fixed_income import cbk_auctions, notice_store
+from cytonn_weekly.fixed_income import cbk_auctions, net_borrowing, notice_store
 from cytonn_weekly.fixed_income import weekly as fiw
 from cytonn_weekly.fixed_income.notice_progress import Progress
 from cytonn_weekly.weekly.inputs import WeeklyInputs
@@ -46,7 +46,10 @@ class NoticeWatcher:
         """Every value date CBK has published in the last few days, whether emailed or not."""
         fetchers, start, end = self._fetchers(), today - timedelta(days=LOOKBACK_DAYS), today + timedelta(days=LOOKAHEAD_DAYS)
         if kind == "tbond":
-            auctions = [a for a in fetchers.tbonds(start, end).get("auctions", []) if a.get("kind") in ("primary", "switch")]
+            tbonds = fetchers.tbonds
+            if self._deps.fi_fetchers is None:   # the real CBK: read through the kept files, so a repeated look downloads nothing
+                tbonds = lambda s, e: cbk_auctions.fetch_period_tbonds(s, e, get=net_borrowing.ResultsCache(folder).get)
+            auctions = [a for a in tbonds(start, end).get("auctions", []) if a.get("kind") in ("primary", "switch")]
         else:
             auctions = fetchers.tbill_results(start, end, folder).get("auctions", [])
         self._urls[kind] = {a["url"] for a in auctions if a.get("url")}
