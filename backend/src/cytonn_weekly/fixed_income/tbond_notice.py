@@ -57,6 +57,9 @@ def short_date(day: date) -> str:
 
 
 def due_date(text: Optional[str]) -> str:
+    slashed = re.match(r"^(\d{1,2})/(\d{2})/(\d{4})$", (text or "").strip())
+    if slashed:
+        return short_date(date(int(slashed.group(3)), int(slashed.group(2)), int(slashed.group(1))))
     m = re.match(r"^(\d{1,2})[-/ ]([A-Za-z]{3})[A-Za-z]*[-/ ](\d{2,4})$", (text or "").strip())
     if not m:
         return text or ""
@@ -218,10 +221,22 @@ def build_notice(auction: dict[str, Any], cpi: Optional[dict[str, Any]], history
             "warnings": warnings, "source_url": auction.get("url")}
 
 
+def latest_cpi(fetchers: fiw.Fetchers, week: Any) -> Optional[dict[str, Any]]:
+    """KNBS's CPI release of the latest month out before the week, else the month before it, else None."""
+    for month in fiw.cpi_months(week):
+        try:
+            got = fetchers.cpi(month)
+        except Exception:  # noqa: BLE001 - the month may not be out yet; the one before it is tried
+            continue
+        if got and (got.get("total") or {}).get("yy_pct") is not None:
+            return got
+    return None
+
+
 def build_notices(week_ending: date, folder: Any, fetchers: Optional[fiw.Fetchers] = None) -> dict[str, Any]:
     fetchers = fetchers or fiw.Fetchers()
     week = week_for(week_ending)
-    start, end = week.monday, week.monday + timedelta(days=6)
+    start, end = week.value_date_window
     warnings: list[str] = []
     results = fetchers.tbonds(start, end)
     auctions = [a for a in results.get("auctions", []) if a.get("kind") in KINDS]
@@ -234,15 +249,7 @@ def build_notices(week_ending: date, folder: Any, fetchers: Optional[fiw.Fetcher
             warnings.append(f"The results for value date {a['value_date']} could not be read: {a.get('error') or 'no bond row'}. Check {a.get('url')}.")
             continue
         when = date.fromisoformat(a["value_date"])
-        cpi = None
-        for month in fiw.cpi_months(week_for(when + timedelta(days=(4 - when.weekday()) % 7))):
-            try:
-                got = fetchers.cpi(month)
-            except Exception:  # noqa: BLE001 - the month may not be out yet; the one before it is tried
-                continue
-            if got and (got.get("total") or {}).get("yy_pct") is not None:
-                cpi = got
-                break
+        cpi = latest_cpi(fetchers, week)
         history = None
         if all(r.get("years_to_maturity") is not None for r in a["rows"] if not r.get("error")):
             try:
@@ -295,13 +302,14 @@ def _set_cell(cell, text, *, fill, color, bold, centred, width_pct):
     _run(para, text, size=9, bold=bold, color=color)
 
 
-def _table(doc, grid, head_fill, note_fill, note_text):
+def _table(doc, grid, head_fill, note_fill, note_text, weights=None):
     cols = len(grid[0])
-    first = 2541 if cols == 3 else 2100
-    totals = 1029 if cols == 3 else 800
-    bonds = cols - 2
-    middle = (5000 - first - totals) // bonds
-    widths = [first, *[middle] * bonds, totals]
+    if weights is None:
+        first = 2541 if cols == 3 else 2100
+        totals = 1029 if cols == 3 else 800
+        middle = (5000 - first - totals) // (cols - 2)
+        weights = [first, *[middle] * (cols - 2), totals]
+    widths = [round(w * 5000 / sum(weights)) for w in weights]
     table = doc.add_table(rows=0, cols=cols)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl_pr = table._tbl.tblPr
@@ -326,7 +334,7 @@ def _table(doc, grid, head_fill, note_fill, note_text):
             elif label in highlighted:
                 look = dict(fill=note_fill, color=note_text.get(label, "000000") if note_fill == YELLOW else "FFFFFF", bold=True)
             else:
-                look = dict(fill=None, color="000000", bold=label == "Due Date" and c < len(values) - 1)
+                look = dict(fill=None, color="000000", bold=(label == "Due Date" and c < len(values) - 1) or (label == "" and n == 1))
             _set_cell(row.cells[c], text, centred=c > 0, width_pct=widths[c], **look)
     return table
 

@@ -96,7 +96,7 @@ def test_the_notices_of_a_week_are_one_per_primary_or_switch_auction(tmp_path):
     tap = {**DEC, "kind": "tap", "value_date": "2026-12-10"}
     fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": [DEC, tap, NOV]},
                             cpi=lambda month: CPI_NOV, tbond_history=lambda start, end, folder: HISTORY)
-    got = tn.build_notices(date(2026, 12, 18), tmp_path, fetchers)
+    got = tn.build_notices(date(2026, 12, 11), tmp_path, fetchers)
     assert [n["value_date"] for n in got["notices"]] == ["2026-11-11", "2026-12-14"] or [n["value_date"] for n in got["notices"]] == ["2026-12-14", "2026-11-11"]
     assert any("tap sale" in w for w in got["warnings"])
 
@@ -137,10 +137,12 @@ def test_the_routes_list_the_notices_and_serve_the_word_file(tmp_path):
     fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": [DEC]}, cpi=lambda month: CPI_NOV,
                             tbond_history=lambda start, end, folder: HISTORY)
     client = TestClient(create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs", fi_fetchers=fetchers))
-    got = client.get("/api/tbond-notice/2026-12-18").json()
+    got = client.get("/api/tbond-notice/2026-12-11").json()
     assert [n["value_date"] for n in got["notices"]] == ["2026-12-14"]
-    r = client.get("/api/tbond-notice/2026-12-18/2026-12-14/docx")
+    r = client.get("/api/tbond-notice/2026-12-11/2026-12-14/docx")
     assert r.status_code == 200 and "T-Bond results analysis 14.12.26.docx" in r.headers["content-disposition"]
     assert docx.Document(io.BytesIO(r.content)).paragraphs[0].text == "T-Bond Auction Results"
-    assert client.get("/api/tbond-notice/2026-12-18/2026-12-15/docx").status_code == 404
-    assert client.get("/api/tbond-notice/2026-12-17").status_code == 422
+    assert client.get("/api/tbond-notice/2026-12-11/2026-12-15/docx").status_code == 404
+    assert client.get("/api/tbond-notice/2026-12-10").json()["week_ending"] == "2026-12-11"   # a Thursday names its own week
+    assert client.get("/api/tbond-notice/2026-12-13").json()["week_ending"] == "2026-12-11"   # a Sunday, the week just gone
+    assert client.get("/api/tbond-notice/not-a-date").status_code == 422

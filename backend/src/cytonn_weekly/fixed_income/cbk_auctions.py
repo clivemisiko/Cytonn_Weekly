@@ -258,6 +258,10 @@ def parse_tbill_results(tables: list, text: str = "") -> dict[str, Any]:
     accepted = _find(rows, "totalamountaccepted")
     avg = _find(rows, "weightedaverageinterestrateofaccepted")
     comparative = {t: _find(rows, t.replace("-", "")) for t in ("91day", "182day", "364day")}
+    due = _find(rows, "duedate")
+    competitive, noncompetitive = _find(rows, "ofwhichcompetitive"), _find(rows, "noncompetitive")
+    market = _find(rows, "marketweightedaverage")
+    redeemed = _find(rows, "rolloverredemptions")
     out = []
     for i, tenor in enumerate(TENORS):
         comp = comparative[("91day", "182day", "364day")[i]]
@@ -265,11 +269,14 @@ def parse_tbill_results(tables: list, text: str = "") -> dict[str, Any]:
             "tenor": tenor, "offered_kes_bn": _bn(_num(offered, i)), "bids_kes_bn": _bn(_num(bids, i)),
             "subscription_pct": _subscription(_num(bids, i), _num(offered, i)), "accepted_kes_bn": _bn(_num(accepted, i)),
             "avg_rate_pct": _num(avg, i), "prior_avg_rate_pct": _num(comp, 1), "error": None,
+            "due_date": _text_cell(due, i), "offered_kes_m": _num(offered, i), "bids_kes_m": _num(bids, i),
+            "accepted_kes_m": _num(accepted, i), "competitive_kes_m": _num(competitive, i),
+            "noncompetitive_kes_m": _num(noncompetitive, i), "market_rate_pct": _num(market, i),
+            "redemptions_kes_m": _mn(redeemed, i),
         }
         if row["avg_rate_pct"] is None:
             row["error"] = f"{tenor} average rate not found in the results PDF"
         out.append(row)
-    redeemed = _find(rows, "rolloverredemptions")
     upcoming = _find(rows, "redemptions")   # section C's row; section A's label starts "Rollover"
     nxt = _NEXT_DATED.search(text or "")
     return {
