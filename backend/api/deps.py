@@ -143,7 +143,7 @@ class Deps:
 
     def __init__(self, db_path, *, draft_stale_after, clock, run_keepalive, inputs_root, fetch_bulletin, export_root,
                  fetch_usd_rates, notable_registry, charts_root, sources_root, fetch_source, search_sources, chat_agent=None,
-                 fetch_items=None, read_fund_snip=None, read_mmf_page=None, send_email=None):
+                 fetch_items=None, read_fund_snip=None, read_mmf_page=None, send_email=None, fi_fetchers=None):
         self.db_path = db_path
         self.draft_stale_after = draft_stale_after
         self.clock = clock
@@ -154,6 +154,7 @@ class Deps:
         self.fetch_items = fetch_items
         self.read_fund_snip = read_fund_snip
         self.read_mmf_page = read_mmf_page
+        self.fi_fetchers = fi_fetchers   # None: the section's own network fetchers (fixed_income/weekly.py)
         self.charts_root = charts_root
         self.fetch_source = fetch_source
         self.search_sources = search_sources

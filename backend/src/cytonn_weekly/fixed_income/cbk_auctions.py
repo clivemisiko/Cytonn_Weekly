@@ -293,6 +293,16 @@ def _years_to_maturity(tenor: Optional[str]) -> Optional[float]:
     return float(m.group(1)) if m else None
 
 
+def _text_cell(cells: list[Optional[str]], i: int) -> Optional[str]:
+    return " ".join(str(cells[i]).split()) if i < len(cells) and cells[i] and str(cells[i]).strip() else None
+
+
+def _source_securities(text: str) -> Optional[str]:
+    """The "SOURCE SECURITIES:" line of a switch auction's results, as CBK prints it; None for any other auction."""
+    m = re.search(r"SOURCE SECURITIES?:\s*(.+?)(?:\n\s*DESTINATION|\n\s*\n|$)", text or "", re.I | re.S)
+    return " ".join(m.group(1).split()) if m else None
+
+
 def _tenor_row_codes(tables: list) -> list[str]:
     """Every issue number in the TENOR row, in column order, whichever cells they landed in.
 
@@ -346,6 +356,9 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
     accepted = _find(rows, "amountaccepted", "totalbidsacceptedatcost")
     avg = _find(rows, "weightedaveragerateofaccepted", "allocatedaveragerate")
     coupon = _find(rows, "couponrate")
+    due = _find(rows, "duedate")
+    competitive, noncompetitive = _find(rows, "ofwhichcompetitive"), _find(rows, "noncompetitive")
+    market, price = _find(rows, "marketweightedaveragerate"), _find(rows, "priceperkshs100")
     # One offer covers every issue in the auction (printed once, in the total column), and
     # CBK's per-issue performance rate is that issue's bids over it (43,803.82 / 60,000.00
     # = 73.006%, printed 73.01); derived here unrounded for the same double-rounding reason.
@@ -359,6 +372,9 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
             "bids_kes_bn": _bn(_num(bids, i)), "subscription_pct": _subscription(_num(bids, i), total_offered),
             "accepted_kes_bn": _bn(_num(accepted, i)), "avg_rate_pct": _num(avg, i), "coupon_pct": _num(coupon, i),
             "years_to_maturity": _years_to_maturity(tenor), "acceptance_pct": _subscription(_num(accepted, i), _num(bids, i)),
+            "due_date": _text_cell(due, i), "bids_kes_m": _num(bids, i), "accepted_kes_m": _num(accepted, i),
+            "competitive_kes_m": _num(competitive, i), "noncompetitive_kes_m": _num(noncompetitive, i),
+            "market_rate_pct": _num(market, i), "price": _num(price, i),
             "error": None,
         }
         if row["avg_rate_pct"] is None:
@@ -367,7 +383,8 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
     redeemed = [c for c in _find(rows, "redemptions") if c and str(c).strip()]
     return {
         "auction_date": _dated(text) or _dated(text.replace("\n", " ")),
-        "total_offered_kes_bn": _bn(total_offered),
+        "total_offered_kes_bn": _bn(total_offered), "total_offered_kes_m": total_offered,
+        "source_securities": _source_securities(text),
         "total_subscription_pct": _subscription(_num(bids, len(issues)), total_offered),
         "rows": out,
         "accepted_kes_m": _total([_mn(accepted, i) for i in range(len(issues))]),

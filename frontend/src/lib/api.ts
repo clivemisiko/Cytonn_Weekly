@@ -676,3 +676,21 @@ export const saveSectionAssignments = (assignments: Record<string, string | null
 
 export const runAutoDraftNow = () =>
   request<{ period: string; runs: AutoRunStatus[] }>("/api/admin/schedule/run-now", { method: "POST" });
+
+// --- T-bond results notice (Fixed Income; a Word file per auction, from CBK's results) ---
+export interface TbondNotice {
+  value_date: string;
+  kind: "primary" | "switch";
+  bonds: string[];
+  paragraphs: string[];
+  grid: string[][];
+  warnings: string[];
+  source_url: string | null;
+}
+export interface TbondNotices {
+  week_ending: string;
+  notices: TbondNotice[];
+  warnings: string[];
+}
+export const getTbondNotices = (friday: string) => request<TbondNotices>(`/api/tbond-notice/${friday}`, undefined, 180_000);
+export const tbondDocxUrl = (friday: string, valueDate: string) => `${API_BASE}/api/tbond-notice/${friday}/${valueDate}/docx`;
