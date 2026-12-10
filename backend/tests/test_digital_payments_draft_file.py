@@ -19,7 +19,7 @@ def test_the_draft_follows_the_published_layout_and_needs_no_approval(tmp_path):
     lines, tables = read_docx(sm.write_draft(review, tmp_path))
     assert "DRAFT: not yet reviewed or approved by the analyst. Check every figure and link before using it." in lines
     assert "Digital Payments Stock Performance" in lines
-    assert any(t.startswith("The table below presents a snapshot of digital payments stocks, covering ") for t in lines)
+    assert any(t.startswith("The table below presents a snapshot of US-listed digital payments stocks, covering ") for t in lines)
     assert not any(t.startswith("I. ") or t == "Outlook" for t in lines)
     assert tables[0][0][1].startswith("Year Open 20")
     assert any("average P/E multiple" in t for t in lines)
