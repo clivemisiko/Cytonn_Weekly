@@ -14,7 +14,6 @@ dev-only mode.  Callers load the environment first (cytonn_weekly.env.load_env).
 
 from __future__ import annotations
 
-import re
 from datetime import date
 from typing import Any, Callable, Optional
 
@@ -32,8 +31,6 @@ from cytonn_weekly.drafting.highlight_contract import DraftingProvider
 from cytonn_weekly.digital_payments.workbook import (
     Fill, Search, exa_search, fill_blanks, pe_table, read_dp_workbook, year_open_warnings,
 )
-from cytonn_weekly.weekly import previous_issue as previous_issue_mod
-from cytonn_weekly.weekly.prose import try_fetch
 from cytonn_weekly.weekly.workbook import Workbook
 
 SOURCE_NAME = "Yahoo Finance"
@@ -154,26 +151,6 @@ def build_coordinator_review(compose_result: dict[str, Any], check_report: Check
 
 
 
-PRIOR_PE_SLUGS = ("digital-payments",)
-# "... average forward P/E of AXP, Visa, ... PayPal: 24.5x (23.1x in #46)": the first multiple after the words is that issue's own.
-_PE_SENTENCE = re.compile(r"forward\s+P/E[^%]{0,400}?\b(\d{1,3}(?:\.\d+)?)\s*x\b", re.IGNORECASE)
-
-
-def prior_avg_pe_from(issue: Optional[previous_issue_mod.Issue]) -> Optional[float]:
-    """The average forward P/E the previous issue printed in its Digital Payments closing sentence, or None.
-
-    Reads the last paragraph of the section that names the forward P/E and carries a multiple ("24.5x"); a figure
-    outside 1 to 200 is not taken.  Never guesses: a section or sentence that is not there gives None."""
-    section = issue.section(*PRIOR_PE_SLUGS) if issue else None
-    if section is None:
-        return None
-    for paragraph in reversed(previous_issue_mod.html_paragraphs(section.get("body") or "")):
-        m = _PE_SENTENCE.search(paragraph)
-        if m and 1 <= float(m.group(1)) <= 200:
-            return float(m.group(1))
-    return None
-
-
 def build_digital_payments_review(
     provider: Optional[DraftingProvider] = None,
     today: Optional[date] = None,
@@ -182,8 +159,6 @@ def build_digital_payments_review(
     workbook: Optional[Workbook] = None,
     search: Search = exa_search,
     as_at: Optional[date] = None,
-    prior_avg_pe: Optional[float] = None,
-    previous_issue: Optional[Callable[[date], previous_issue_mod.Issue]] = None,
 ) -> CoordinatorReview:
     """Draft this week's Digital Payments section, check it, and return the review.
 
@@ -202,17 +177,7 @@ def build_digital_payments_review(
     draft = draft_highlights(provider=provider, today=today, on_event=on_event)
     table = fetch_source(on_event, SOURCE_NAME, fetch_table, as_at or today)
     report_failed_rows(on_event, table, lambda r: f"{SOURCE_NAME}: {r.get('company') or r['ticker']} ({r['ticker']})")
-    notes: list[str] = []
-    if prior_avg_pe is None and previous_issue is not None:   # the previous issue's own average, for the week-on-week comparison
-        problems: list[str] = []
-        issue = try_fetch(on_event, "Previous issue on cytonnreport.com", previous_issue, today or date.today(), problems=problems)
-        prior_avg_pe = prior_avg_pe_from(issue)
-        if issue is None:
-            notes += problems
-        elif prior_avg_pe is None:
-            notes.append(f"Previous issue {issue.issue_id} on cytonnreport.com has no average forward P/E sentence in its Digital Payments section.")
-    outlook = draft_outlook(draft, table, provider=provider, on_event=on_event, prior_avg_pe=prior_avg_pe)
-    outlook["warnings"] += notes
+    outlook = draft_outlook(draft, table)
     section = compose_section(draft, table, outlook)
     if workbook is not None:
         fills, reasons = fill_blanks(workbook, today or date.today(), search)

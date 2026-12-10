@@ -144,6 +144,16 @@ LARGE_CAP_FLAG = ("check the names: this sentence names the biggest movers among
 PE_FLAG = ("typed from Bloomberg's NASI P/E. The Bloomberg login exists, but whether the licence allows scripted retrieval "
            "is not settled, so the tool does not read it and the P/E stays a typed number")
 
+def _peg_reading(peg: float) -> str:
+    """", an indication that the market is slightly undervalued relative to its future growth", as #45.2026 and #46.2026 word a
+    0.9x PEG. "Slightly" is used within 0.1 of 1.0x, which is how far those two issues go; a PEG that shows as 1.0x says nothing."""
+    shown = float(round_half_up(peg, 1))
+    if shown == 1.0:
+        return ""
+    near = "slightly " if abs(shown - 1.0) <= 0.1 else ""
+    return f", an indication that the market is {near}{'undervalued' if shown < 1.0 else 'overvalued'} relative to its future growth"
+
+
 PEG_TEXT = ("A PEG ratio greater than 1.0x indicates the market may be overvalued while a PEG ratio less than 1.0x indicates "
             "that the market is undervalued.")
 
@@ -377,7 +387,7 @@ def indices_block(m: Market) -> dict[str, Any]:
     values = join_names([d for _, _, d in moves])
     if ups == len(moves) or downs == len(moves):
         text = (f"During the week, the equities market was on {'an upward' if ups else 'a downward'} trajectory, with {names} "
-                f"{'gaining' if ups else 'losing'} by {values}{', respectively' if len(moves) > 1 else ''}")
+                f"{'increasing' if ups else 'declining'} by {values}{', respectively' if len(moves) > 1 else ''}")
     else:
         each = join_names([f"{n} {direction(v, 'gaining', 'losing', 'unchanged')}"
                            + (f" by {d}" if v else "") for v, n, d in moves])
@@ -386,10 +396,10 @@ def indices_block(m: Market) -> dict[str, Any]:
         ytds.sort(key=lambda x: -x[0])
         all_up, all_down = all(v > 0 for v, _, _ in ytds), all(v < 0 for v, _, _ in ytds)
         if all_up or all_down:
-            text += (f", taking the YTD performance to {'gains' if all_up else 'losses'} of {join_names([d for _, _, d in ytds])} for "
+            text += (f", taking their YTD performance to {'gains' if all_up else 'losses'} of {join_names([d for _, _, d in ytds])} for "
                      f"{join_names([n for _, n, _ in ytds])}{' respectively' if len(ytds) > 1 else ''}")
         else:
-            text += ", taking the YTD performance to " + join_names(
+            text += ", taking their YTD performance to " + join_names(
                 [f"a {direction(v, 'gain', 'loss', 'change')} of {d} for {n}" for v, n, d in ytds])
     text += "."
     notes = []
@@ -418,7 +428,7 @@ def banking_block(m: Market) -> dict[str, Any]:
     was = figs.add("banking_previous", f"Banking Sector index, previous {m.week.previous_as_at:%A}", PLAIN, 1, {"last_week": last})
     moved = figs.value("banking_wow")
     text = (f"During the week, the banking sector index {direction(moved, 'increased', 'decreased', 'was unchanged')} by {change} to "
-            f"{now} from {was} recorded the previous week.")
+            f"{now} from the {was} recorded the previous week.")
     notes = []
     gainers, losers = [], []
     if m.inputs.equities_book is None:
@@ -757,7 +767,7 @@ def foreign_block(m: Market) -> dict[str, Any]:
                          "last change of direction. Add earlier weeks to state it.")
         else:
             if same:
-                lead = f"Foreign investors remained {_position(value)[:-3]}ers for the {_ordinal_word(count)} consecutive week"
+                lead = f"Foreign investors became {_position(value)[:-3]}ers for the {_ordinal_word(count)} consecutive week"
                 notes.append(f"Streak: {count} consecutive weeks of {_position(value)}, counted from the analysts' weekly sums.")
             else:
                 lead = f"Foreign investors became {_position(value)[:-3]}ers for the first time in {_count_word(count)} weeks"
@@ -822,7 +832,8 @@ def valuation_block(m: Market) -> dict[str, Any]:
     text = (f"The market is currently trading at a price to earnings ratio (P/E) of {pe}, {gap} "
             f"{direction(figs.value('pe_vs_average'), 'above', 'below', 'in line with')} the historical average of {pe_avg}, and a "
             f"dividend yield of {dy}, {dy_gap} {direction(figs.value('dividend_yield_vs_average'), 'above', 'below', 'in line with')} "
-            f"the historical average of {dy_avg}. Key to note, NASI’s PEG ratio currently stands at {peg}. {PEG_TEXT}")
+            f"the historical average of {dy_avg}. Key to note, NASI’s PEG ratio currently stands at {peg}{_peg_reading(figs.value('peg'))}. "
+            f"{PEG_TEXT}")
     return computed_block("valuation", title, text, figs.items, sources=_typed_sources(m.inputs, *cells.values()))
 
 

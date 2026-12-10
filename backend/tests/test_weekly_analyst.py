@@ -309,7 +309,7 @@ def test_typing_the_real_workbooks_figures_gives_the_published_week(tmp_path):
     assert set(changed) == OCR_ONLY and set(changed.values()) == {("not_auto_verified", "flagged")}
     by = blocks(equities)
     assert "31.9% below the historical average of 11.2x" in by["valuation"]["body_md"] and len(by["universe_of_coverage"]["rows"]) == 13
-    assert by["foreign"]["body_md"].startswith("Foreign investors remained net buyers for the second consecutive week")
+    assert by["foreign"]["body_md"].startswith("Foreign investors became net buyers for the second consecutive week")
 
 
 # ---------------------------------------------------------------------------
@@ -432,7 +432,7 @@ def test_a_typed_log_that_stops_short_and_typed_sums_that_do_not_reach_a_turn_ma
                                   "position to USD 150.2 mn.")
     assert "The streak is left out" in " ".join(foreign["notes"])
     save(tmp_path, tables={"foreign_history": {"text": "2026-09-25 1.2\n2026-09-18 0.4\n2026-09-11 (2.0)"}})
-    assert blocks(eq.build(tmp_path))["foreign"]["body_md"].startswith("Foreign investors remained net buyers for the third consecutive week")
+    assert blocks(eq.build(tmp_path))["foreign"]["body_md"].startswith("Foreign investors became net buyers for the third consecutive week")
 
 
 # ---------------------------------------------------------------------------

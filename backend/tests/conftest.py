@@ -220,3 +220,17 @@ def network_allowlist():
     its own test database's host, for as long as that module runs.  (psycopg looks the host up in Python, which the
     guard refuses; the connection itself is made by libpq, which the guard cannot see.)"""
     return _ALLOWED_HOSTS
+
+
+def _refuse_tbill_history():
+    """The weeks-in-a-row T-bill count reads up to a year of CBK files; no test fetches them unless it supplies its own
+    ``Fetchers.tbill_streak``. Done at import, like the network block, so module-scoped fixtures are covered too."""
+    from cytonn_weekly.fixed_income import weekly
+
+    def refuse(start, end, folder):
+        raise LookupError("CBK's T-bill history is not fetched in tests")
+
+    weekly.fetch_tbill_history = refuse
+
+
+_refuse_tbill_history()

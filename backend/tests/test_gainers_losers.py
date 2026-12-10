@@ -127,7 +127,7 @@ def test_ties_go_by_the_unrounded_change_then_the_sheets_row_order(root):
 def test_the_banking_paragraph_names_only_banks_when_the_index_falls(root):
     by = with_moves(root, moves(KCB=0.88))
     assert by["banking"]["body_md"] == (
-        "During the week, the banking sector index decreased by 1.0% to 300.0 from 303.0 recorded the previous week. This is "
+        "During the week, the banking sector index decreased by 1.0% to 300.0 from the 303.0 recorded the previous week. This is "
         "attributable to losses recorded by large cap stocks such as NCBA, Standard Chartered Bank and Equity of 2.2%, 1.5% "
         "and 1.4% respectively. The performance was however supported by gains recorded by large-cap stocks such as KCB of 0.9%.")
     assert "EABL" not in by["banking"]["body_md"] and "Safaricom" not in by["banking"]["body_md"]

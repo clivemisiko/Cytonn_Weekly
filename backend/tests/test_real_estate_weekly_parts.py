@@ -36,11 +36,14 @@ def test_the_reit_prices_are_a_computed_paragraph_whose_figures_check_clean():
     block = _block(review, "reits_prices")
     assert block["kind"] == "computed" and block["sector"] == "reits"
     assert block["body_md"] == (
-        "Acorn D-REIT closed at Kshs 29.7 per unit, representing a 48.3% gain from the Kshs 20.0 inception price. "
-        "Acorn I-REIT closed at Kshs 24.4 per unit, representing a 22.2% gain from the Kshs 20.0 inception price. "
-        "ILAM Fahari I-REIT closed at Kshs 13.8 per unit, representing a 31.0% loss from the Kshs 20.0 inception price.")
+        "On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), Acorn D-REIT and Acorn I-REIT traded at "
+        "Kshs 29.7 and Kshs 24.4 per unit, respectively, as at 25th September 2026. Acorn D-REIT represents a 48.3% gain from "
+        "its Kshs 20.0 inception price. Acorn I-REIT represents a 22.2% gain from its Kshs 20.0 inception price. Meanwhile, "
+        "ILAM Fahari I-REIT closed at Kshs 13.8 per unit as at 25th September 2026, representing a 31.0% loss from its "
+        "Kshs 20.0 inception price.")
     figures = [i for i in review.review_items if i.kind == COMPUTED_FIGURE and "REIT" in i.ref]
     assert len(figures) == 6 and all(i.status == CLEAN for i in figures)
+
 
 
 def test_the_parts_only_the_analyst_can_write_are_flagged_and_printed_as_red_lines():
@@ -106,3 +109,19 @@ def test_an_approved_review_comes_before_the_previous_issue_and_an_unapproved_on
     review_store.save_review(first, section="real_estate", db_path=db)
     block = _block(_build(fetch_previous_issue=lambda _day: other, db_path=db), "standing")
     assert "approved Real Estate review" in block["carried_from"]["note"] and block["body_md"].startswith(BENEFITS)
+
+
+def test_the_reit_paragraph_adds_the_year_to_date_clause_as_issue_46_words_it_when_the_year_end_summary_is_known():
+    from cytonn_weekly.real_estate import review_run
+    reits = sh.reits()
+    reits["ytd_base_as_of"] = "2025-12-31"
+    block = review_run.reits_prices_block(reits)
+    assert block["body_md"] == (
+        "On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), Acorn D-REIT and Acorn I-REIT traded at "
+        "Kshs 29.7 and Kshs 24.4 per unit, respectively, as at 25th September 2026. On a Year-to-Date (YTD) basis, Acorn D-REIT "
+        "unit prices increased by 18.6% to Kshs 29.7 as at 25th September 2026 from Kshs 25.0 as at 31st December 2025, "
+        "representing a cumulative 48.3% gain from its Kshs 20.0 inception price. Similarly, Acorn I-REIT unit prices increased "
+        "by 11.1% YTD to Kshs 24.4 as at 25th September 2026 from Kshs 22.0 as at 31st December 2025, reflecting a 22.2% gain "
+        "from its Kshs 20.0 inception price. Meanwhile, ILAM Fahari I-REIT closed at Kshs 13.8 per unit as at 25th September "
+        "2026; although this represents a 31.0% loss from its Kshs 20.0 inception price, its unit price increased by 25.5% YTD "
+        "to Kshs 13.8 as at 25th September 2026 from Kshs 11.0 as at 31st December 2025.")

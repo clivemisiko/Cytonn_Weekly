@@ -114,8 +114,8 @@ def test_the_indices_are_ordered_by_the_size_of_their_move(root):
     assert (f["nse_10_wow"], f["nasi_wow"], f["nse_20_wow"], f["nse_25_wow"]) == ("1.4%", "19.5%", "8.3%", "0.9%")
     assert (f["nasi_ytd"], f["nse_10_ytd"]) == ("25.0%", "24.5%")
     assert by["indices"]["body_md"] == (
-        "During the week, the equities market was on a downward trajectory, with NASI, NSE 20, NSE 10 and NSE 25 losing by "
-        "19.5%, 8.3%, 1.4% and 0.9%, respectively, taking the YTD performance to gains of 25.0%, 25.0%, 25.0% and 24.5% for "
+        "During the week, the equities market was on a downward trajectory, with NASI, NSE 20, NSE 10 and NSE 25 declining by "
+        "19.5%, 8.3%, 1.4% and 0.9%, respectively, taking their YTD performance to gains of 25.0%, 25.0%, 25.0% and 24.5% for "
         "NSE 25, NSE 20, NASI and NSE 10 respectively.")
 
 
@@ -142,7 +142,7 @@ def test_table_6_levels_meet_the_workbook_and_ocr_levels_confirmed_only_by_the_w
     banking = items(review, "Market Performance: Banking Sector index:")
     assert {i.status for i in banking} == {"not_auto_verified"}
     assert blocks(review)["banking"]["body_md"] == (
-        "During the week, the banking sector index decreased by 1.0% to 300.0 from 303.0 recorded the previous week. This is "
+        "During the week, the banking sector index decreased by 1.0% to 300.0 from the 303.0 recorded the previous week. This is "
         "attributable to losses recorded by large cap stocks such as NCBA, Standard Chartered Bank and Equity of 2.2%, 1.5% "
         "and 1.4% respectively.")
 
@@ -230,7 +230,7 @@ def test_foreign_flows_come_from_kcbs_weekdays_and_the_streak_from_the_workbook(
     flows, days = wh.WEEKDAY_FLOWS, WEEK.trading_days
     net = sum(v / RATES[d] for v, d in zip(flows.values(), days)) / 1e6
     assert f["net_flow"] == f"{net:.1f}" == "0.9" and f["previous_net_flow"] == "1.2"
-    assert b["body_md"].startswith("Foreign investors remained net buyers for the second consecutive week with a net buying "
+    assert b["body_md"].startswith("Foreign investors became net buyers for the second consecutive week with a net buying "
                                    "position of USD 0.9 mn, from a net buying position of USD 1.2 mn recorded the previous week")
     assert "compared to a net selling position of USD 5.7 mn recorded in 2025" in b["body_md"]
     assert "Streak: 2 consecutive weeks of net buying" in " ".join(b["notes"])
@@ -375,11 +375,11 @@ def test_the_real_inputs_reproduce_the_published_week(real_root):
     review = build(real_root, boxes=PUBLISHED_BOXES)
     by = blocks(review)
     assert by["indices"]["body_md"] == (
-        "During the week, the equities market was on a downward trajectory, with NSE 20, NSE 25, NSE 10 and NASI losing by "
-        "0.9%, 0.9%, 0.7% and 0.5%, respectively, taking the YTD performance to gains of 39.2%, 37.7%, 36.8% and 32.0% for "
+        "During the week, the equities market was on a downward trajectory, with NSE 20, NSE 25, NSE 10 and NASI declining by "
+        "0.9%, 0.9%, 0.7% and 0.5%, respectively, taking their YTD performance to gains of 39.2%, 37.7%, 36.8% and 32.0% for "
         "NSE 10, NSE 20, NSE 25 and NASI respectively.")
     assert by["banking"]["body_md"] == (
-        "During the week, the banking sector index decreased by 1.3% to 289.6 from 293.5 recorded the previous week. This is "
+        "During the week, the banking sector index decreased by 1.3% to 289.6 from the 293.5 recorded the previous week. This is "
         "attributable to losses recorded by large cap stocks such as NCBA, Standard Chartered Bank and Equity of 2.2%, 1.5% "
         "and 1.4% respectively.")
     assert by["turnover"]["body_md"] == ("During the week, equities turnover decreased by 51.0% to USD 17.5 mn from USD 35.8 mn "
@@ -387,7 +387,7 @@ def test_the_real_inputs_reproduce_the_published_week(real_root):
     # The issue printed the previous week's net buying as USD 0.5 mn; the workbook's 0.570927 rounds to 0.6.
     # Standard rounding is used and the printed 0.5 is a known rounding difference in the issue, not a tool error.
     assert by["foreign"]["body_md"] == (
-        "Foreign investors remained net buyers for the second consecutive week with a net buying position of USD 1.2 mn, from a "
+        "Foreign investors became net buyers for the second consecutive week with a net buying position of USD 1.2 mn, from a "
         "net buying position of USD 0.6 mn recorded the previous week, taking the YTD foreign net selling position to USD 166.1 "
         "mn, compared to a net selling position of USD 92.9 mn recorded in 2025.")
     v = figures(by["valuation"])

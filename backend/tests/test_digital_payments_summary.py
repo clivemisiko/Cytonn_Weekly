@@ -193,7 +193,7 @@ def test_failed_price_row_shows_dashes_and_is_called_out(db, tmp_path):
 def test_outlook_is_plain_text_without_markdown_markers(db, tmp_path):
     approved_review(db)
     lines, _ = read_docx(latest_summary(db, tmp_path))
-    assert lines[lines.index("Outlook") + 1] == "Outlook: the sector gained $2 billion."
+    assert lines[lines.index("Outlook") + 1].startswith("The stocks are currently trading at an average P/E multiple of")
     assert "***" not in "\n".join(lines)
 
 

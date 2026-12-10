@@ -19,7 +19,6 @@ from cytonn_weekly import env as env_module
 from cytonn_weekly.review import model as cr
 from cytonn_weekly.digital_payments import review_run
 from cytonn_weekly.review import store as rs
-from cytonn_weekly.drafting.results import OutlookResult
 
 
 @pytest.fixture
@@ -135,15 +134,8 @@ def test_highlight_shortfall_is_reported(client, db):
     assert (section["highlights_found"], section["highlights_expected"], section["shortfall"]) == (3, 4, 1)
 
 
-class OutlookOnlyLocal(FakeProvider):
-    """Highlights from a production-style provider, the outlook from the local one."""
-
-    def draft_outlook(self, table_stats, highlights, **context):
-        return OutlookResult(text="Outlook.", stats=table_stats, drafted_by="local:phi4-mini")
-
-
 @pytest.mark.parametrize("provider, dev", [
-    (FakeProvider(), False), (LocalFakeProvider(), True), (OutlookOnlyLocal(), True),
+    (FakeProvider(), False), (LocalFakeProvider(), True),
 ])
 def test_is_dev_draft_follows_the_local_drafted_by_prefix(client, db, provider, dev):
     body = client.get(f"/api/reviews/{seed(db, make_review(provider=provider))}").json()

@@ -271,6 +271,48 @@ def test_yields_keep_the_paper_by_paper_wording_when_the_papers_did_not_move_tog
     assert text.startswith("On yields, ") and "increased by 10.0 bps" in text
 
 
+def test_money_market_yields_name_the_364_and_91_day_papers_as_issue_46_prints_them():
+    figs = fiw.Figures()
+    text = fiw._mm_yields_sentence(figs, _yield_inputs((8.74, 8.83, 8.99), (8.743, 8.8391, 9.0060)))
+    assert text == ("The yields on the government papers declined, with the yield on the 364-day paper decreasing the most by "
+                    "1.6 bps to 8.99% from 9.01% recorded the previous week, while the yields on the 91-day papers decreased by "
+                    "0.3 bps to remain relatively unchanged from the 8.74% recorded the previous week.")
+
+
+def _auction_on(week, bids, offered=100.0):
+    day = week.value_date_window[0].isoformat()
+    return {"value_date": day, "error": None,
+            "rows": [{"tenor": t, "bids_kes_bn": bids / 3, "offered_kes_bn": offered / 3, "error": None} for t in fiw.TENORS]}
+
+
+def test_oversubscribed_weeks_counts_back_to_the_first_week_that_was_not():
+    weeks = [WEEK, WEEK.previous, WEEK.previous.previous, WEEK.previous.previous.previous]
+    fetched = {"auctions": [_auction_on(weeks[0], 150), _auction_on(weeks[1], 250), _auction_on(weeks[2], 120),
+                            _auction_on(weeks[3], 90)]}
+    count, how = fiw.oversubscribed_weeks(fetched, WEEK)
+    assert count == 3 and how.endswith(": 90.0%")
+
+
+def test_oversubscribed_weeks_is_not_stated_when_a_week_cannot_be_read_before_the_break():
+    fetched = {"auctions": [_auction_on(WEEK, 150), _auction_on(WEEK.previous.previous, 90)]}
+    count, how = fiw.oversubscribed_weeks(fetched, WEEK)
+    assert count is None and WEEK.previous.ending.isoformat() in how
+    assert fiw.oversubscribed_weeks(None, WEEK)[0] is None
+
+
+def test_the_tbill_opening_names_the_consecutive_week_as_issue_46_does():
+    inputs = _yield_inputs((8.74, 8.83, 8.99), (8.743, 8.8391, 9.0060))
+    for n, bids, offered in (("91", 22700, 8000), ("182", 11000, 12400), ("364", 10400, 8300)):
+        inputs[f"bids_{n}"] = an_input(bids, SOURCE, "test", decimals=0)
+        inputs[f"offered_{n}"] = an_input(offered, SOURCE, "test", decimals=0)
+        inputs[f"prev_bids_{n}"] = an_input(bids / 2, SOURCE, "test", decimals=0)
+        inputs[f"prev_offered_{n}"] = an_input(offered, SOURCE, "test", decimals=0)
+        inputs[f"accepted_{n}"] = an_input(bids / 2, SOURCE, "test", decimals=0)
+    block = fiw.tbills_block(inputs, object(), 16)
+    assert block["body_md"].startswith("This week, T-bills were oversubscribed for the sixteenth consecutive week, with the overall")
+    assert "consecutive week" not in fiw.tbills_block(inputs, object(), 1)["body_md"]
+
+
 def test_tbonds_reproduce_cbks_results_for_the_week(root):
     b = blocks(build(root))["tbonds"]
     f = figures(b)
@@ -297,9 +339,9 @@ LAST_DAYS = ("2026-09-18", "2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24
 
 
 @pytest.mark.parametrize("now, last, printed, sentence", [
-    ("8.80", "8.70", "10.0 bps", "tightened, with the average interbank rate increasing by 10.0 bps to 8.8%."),
-    ("8.7504", "8.7500", "0.04 bps", "tightened, with the average interbank rate increasing by 0.04 bps to 8.8%."),
-    ("8.7500", "8.7500", "0.00 bps", "was unchanged, with the average interbank rate unchanged at 8.8%."),
+    ("8.80", "8.70", "10.0 bps", "tightened with the average interbank rate increasing by 10.0 bps to 8.8% from 8.7% recorded the previous week."),
+    ("8.7504", "8.7500", "0.04 bps", "tightened with the average interbank rate increasing by 0.04 bps to 8.8% from 8.8% recorded the previous week."),
+    ("8.7500", "8.7500", "0.00 bps", "was unchanged with the average interbank rate unchanged at 8.8%."),
 ])
 def test_the_checker_matches_the_interbank_change_at_each_precision(tmp_path, now, last, printed, sentence):
     from cytonn_weekly.weekly import analyst
@@ -323,7 +365,7 @@ def test_liquidity_volumes_eurobonds_shilling_and_reserves_reproduce_the_publish
     assert "volumes traded decreased by 34.4% to Kshs 9.5 bn from Kshs 14.5 bn" in by["liquidity"]["body_md"]
     euro = figures(by["eurobonds"])
     assert (euro["biggest_bps"], euro["biggest_yield"], euro["biggest_previous"]) == ("75.6 bps", "7.6%", "6.9%")
-    assert "the yield on the 10-year Eurobond issued in 2018 increasing the most by 75.6 bps to 7.6% from 6.9%" in by["eurobonds"]["body_md"]
+    assert "the yield on the 10-year Eurobond issued in 2018, increasing the most by 75.6 bps to 7.6% from 6.9%" in by["eurobonds"]["body_md"]
     table = {r["label"]: [r[k] for k in ("2018_10y", "2018_30y", "2019_12y", "2021_13y", "2024_7y")] for r in by["eurobonds_table"]["rows"]}
     assert table["24-Sep-26"] == ["6.9%", "9.4%", "8.0%", "8.5%", "7.8%"]
     assert table["25-Sep-26"] == ["7.1%", "9.5%", "8.2%", "8.7%", "7.9%"]
@@ -337,12 +379,12 @@ def test_liquidity_volumes_eurobonds_shilling_and_reserves_reproduce_the_publish
     assert (shilling["week_bps"], shilling["rate"], shilling["previous_rate"]) == ("10.8 bps", "129.8", "129.6")
     assert (shilling["ytd_bps"], shilling["last_year_bps"]) == ("55.0 bps", "22.9 bps")
     assert by["shilling"]["body_md"] == (
-        "During the week, the Kenya Shilling depreciated against the US Dollar by 10.8 bps, to close the week at Kshs 129.8, "
-        "from Kshs 129.6 recorded the previous week. On a year-to-date basis, the shilling has depreciated by 55.0 bps against "
-        "the dollar, compared to the 22.9 bps appreciation recorded in 2025.")
+        "During the week, the Kenya Shilling depreciated by 10.8 bps against the US Dollar, to Kshs 129.8 from the Kshs 129.6 "
+        "recorded the previous week. On a year-to-date basis, the shilling has depreciated by 55.0 bps against "
+        "the dollar, as compared to the 22.9 bps appreciation recorded in 2025.")
     support = figures(by["shilling_support"])
     assert (support["reserves"], support["previous_reserves"], support["import_cover"], support["reserves_change"]) == (
-        "14,930.0", "15,042.0", "6.1", "0.7%")
+        "14.9", "15.0", "6.1", "0.7%")
 
 
 # The yields at issue in the Eurobond table of Cytonn Weekly #46.2026, by the report's column head.
@@ -509,8 +551,8 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
                        "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)"]
     # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range and the inflation projection are skipped
-    assert [e.label for e in log.events if e.kind == "source_failed"] == ["KNBS CPI release, September 2026",
-                                                                          "CBK Treasury bill and bond auction results"]
+    assert [e.label for e in log.events if e.kind == "source_failed"] == [
+        "CBK T-bill auction results, earlier weeks", "KNBS CPI release, September 2026", "CBK Treasury bill and bond auction results"]
     assert kinds["part_skipped"] == 2
     counted = Counter()
     for e in log.events:

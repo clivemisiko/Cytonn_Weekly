@@ -360,15 +360,13 @@ def test_local_outlook_uses_shared_inputs_and_is_labelled():
 def test_draft_highlights_and_outlook_carry_drafted_by_from_the_provider():
     # Every company's IR search returns the same Visa result and the model drafts a Visa story
     # each time, so only the Visa highlight passes the "about the company" check; with fewer than four found,
-    # all seven companies are searched (one model reply each) before the outlook.
-    b = Backend({"ir": [exa_result()]}, [genuine()] * 7 + ["outlook " * 30])
+    # all seven companies are searched (one model reply each).
+    b = Backend({"ir": [exa_result()]}, [genuine()] * 7)
     p = provider(b)
     d = dh.draft_highlights(provider=p, today=TODAY)
     assert [h["company"] for h in d["highlights"]] == ["Visa"]
     assert d["highlights"][0]["drafted_by"] == "local:phi4-mini"
     assert d["shortfall"] == 3
-    o = dh.draft_outlook(d, [], provider=p)
-    assert o["drafted_by"] == "local:phi4-mini"
 
 
 # ---------------------------------------------------------------------------

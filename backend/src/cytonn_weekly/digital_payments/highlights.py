@@ -31,12 +31,12 @@ from typing import Any, Optional
 
 from cytonn_weekly.common.run_events import PART_SKIPPED, PIECE_FINISHED, PIECE_STARTED, Observer, emit
 from cytonn_weekly.drafting.factory import get_provider
-from cytonn_weekly.drafting.highlight_contract import OUTLOOK_WORDS, DraftingProvider
-from cytonn_weekly.drafting.results import word_count as _word_count
+from cytonn_weekly.common.formatting import round_half_up
+from cytonn_weekly.drafting.highlight_contract import DraftingProvider
 
 N_HIGHLIGHTS = 4
 N_PRIORITY = 4  # the first four of HIGHLIGHT_COMPANIES
-OUTLOOK_LABEL = "Outlook paragraph"  # what a run's events call the closing paragraph
+OUTLOOK_DRAFTED_BY = "template: Cytonn Weekly #46.2026"
 ROMAN = ["I", "II", "III", "IV", "V", "VI"]
 
 # Companies eligible for a highlight, in selection priority order (highest first).
@@ -235,48 +235,41 @@ def table_stats(table_rows: list[dict[str, Any]]) -> dict[str, Any]:
 def draft_outlook(
     draft: dict[str, Any],
     table_rows: list[dict[str, Any]],
-    provider: Optional[DraftingProvider] = None,
-    on_event: Optional[Observer] = None,
-    prior_avg_pe: Optional[float] = None,
 ) -> dict[str, Any]:
-    """Draft the closing outlook sentence (bold italic): the average forward P/E, as published in #46 and #47.
+    """The two closing paragraphs of the section, worded as #45.2026 and #46.2026 print them, which are the same words
+    each week with only the average forward P/E changing. Nothing is drafted by a model: the average comes from the table
+    and is checked against it like any other outlook statistic.
 
-    ``prior_avg_pe`` is the previous week's average, for the week-on-week comparison; without it the sentence
-    has none and a warning says so.  The average is over every table row that has a forward P/E (seven companies).
+    The second paragraph is the analysts' own outlook, carried as #46.2026 printed it; a warning says so every time, since
+    the Digital Euro and regulatory points in it are theirs to refresh.
 
-    Returns {"text_md", "text", "stats", "warnings", "drafted_by"}.  No web
-    search is used.
+    Returns {"text_md", "text", "stats", "warnings", "drafted_by"}.
     """
-    provider = provider or get_provider()
     stats = table_stats(table_rows)
     warnings: list[str] = []
     if not draft["highlights"]:
-        warnings.append("no highlights to synthesize; outlook drafted from table only")
+        warnings.append("no highlights; the outlook paragraphs are written from the table only")
     if stats["companies_failed"]:
         warnings.append(f"{stats['companies_failed']} table row(s) failed and are excluded from the stats")
     if "avg_forward_pe" not in stats:
-        warnings.append("forward P/E not available in table output; outlook has no P/E figure")
-
-    if prior_avg_pe is None:
-        warnings.append("previous week's average forward P/E not supplied; the outlook has no week-on-week comparison")
-    companies = [r["company"] for r in table_rows
-                 if not r.get("error") and isinstance(r.get("forward_pe"), (int, float))
-                 and not isinstance(r.get("forward_pe"), bool) and r.get("company")]
-
-    emit(on_event, PIECE_STARTED, OUTLOOK_LABEL)
-    result = provider.draft_outlook(stats, draft["highlights"], prior_avg_pe=prior_avg_pe, companies=companies)
-    emit(on_event, PIECE_FINISHED, OUTLOOK_LABEL)
-    text = result.text
-    n = _word_count(text)
-    if not OUTLOOK_WORDS[0] <= n <= OUTLOOK_WORDS[1]:
-        warnings.append(f"outlook is {n} words, outside {OUTLOOK_WORDS[0]}-{OUTLOOK_WORDS[1]}")
-    return {
-        "text_md": f"***{text}***",
-        "text": text,
-        "stats": result.stats,
-        "warnings": warnings,
-        "drafted_by": result.drafted_by,
-    }
+        warnings.append("forward P/E not available in table output; the outlook paragraphs are left out")
+        return {"text_md": "", "text": "", "stats": stats, "warnings": warnings, "drafted_by": OUTLOOK_DRAFTED_BY}
+    pe = f"{round_half_up(stats['avg_forward_pe'], 1):.1f}x"
+    text = (f"The stocks are currently trading at an average P/E multiple of {pe}, indicating that investors are pricing in "
+            "strong future earnings growth and are prepared to pay a substantial premium for current earnings. This also "
+            "suggests that valuations may be stretched relative to near-term fundamentals.\n\n"
+            "We expect the global digital payments sector to continue shifting toward greater payment sovereignty and "
+            "reduced reliance on traditional card-based networks, as governments and financial institutions prioritize "
+            "control over domestic payment ecosystems. The European Central Bank's progress toward launching the Digital "
+            "Euro signals a growing move toward central bank-backed payment infrastructure, which is likely to intensify "
+            "competition with established private networks such as Visa Inc. and Mastercard Incorporated. However, despite "
+            "these favorable long-term tailwinds, valuations remain elevated, with the companies under coverage trading at "
+            f"an average forward P/E of {pe}, suggesting that much of the expected growth may already be priced in. As such, "
+            "we expect near-term performance to remain sensitive to regulatory developments, execution risk, and how quickly "
+            "incumbents and new entrants adapt to the changing payments landscape.")
+    warnings.append("the second outlook paragraph is carried from Cytonn Weekly #46.2026 with the average forward P/E updated; "
+                    "refresh its Digital Euro and regulatory points if they have moved")
+    return {"text_md": text, "text": text, "stats": stats, "warnings": warnings, "drafted_by": OUTLOOK_DRAFTED_BY}
 
 
 # ---------------------------------------------------------------------------

@@ -121,11 +121,7 @@ def _digital_payments(ctx: DraftContext) -> CoordinatorReview:
 
         found = WeeklyInputs(Week(ctx.week_ending), ctx.inputs_root).dp_book
         book = {} if found is None else {"workbook": found}
-    previous = {}
-    if ctx.week_ending is not None:   # the previous issue's average P/E, for the outlook's week-on-week comparison
-        from cytonn_weekly.weekly.previous_issue import find_previous_issue
-        previous = {"previous_issue": find_previous_issue}
-    return build_digital_payments_review(**_as_of(ctx), **_table_as_at(ctx), **_observer(ctx), **book, **previous)
+    return build_digital_payments_review(**_as_of(ctx), **_table_as_at(ctx), **_observer(ctx), **book)
 
 
 def _fixed_income(ctx: DraftContext) -> CoordinatorReview:

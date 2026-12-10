@@ -111,6 +111,24 @@ def fetch_week_bulletin(fetch: Callable[[Any], T], week: Any) -> T:
     raise first
 
 
+_ORDINALS = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh",
+             "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth"]
+_TENS = {20: "twentieth", 30: "thirtieth", 40: "fortieth", 50: "fiftieth", 60: "sixtieth", 70: "seventieth", 80: "eightieth",
+         90: "ninetieth"}
+_TENS_STEM = {20: "twenty", 30: "thirty", 40: "forty", 50: "fifty", 60: "sixty", 70: "seventy", 80: "eighty", 90: "ninety"}
+
+
+def ordinal_word(n: int) -> str:
+    """1 -> "first", 16 -> "sixteenth", 21 -> "twenty-first"; 100 and over are written "100th"."""
+    if 0 < n < 20:
+        return _ORDINALS[n]
+    if n in _TENS:
+        return _TENS[n]
+    if 20 < n < 100:
+        return f"{_TENS_STEM[n // 10 * 10]}-{_ORDINALS[n % 10]}"
+    return f"{n}th"
+
+
 def join_names(names: list[str]) -> str:
     if len(names) <= 1:
         return "".join(names)
