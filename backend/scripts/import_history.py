@@ -14,6 +14,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Import the history sheets of the analysts' workbooks into the history store. Dry run unless --apply.")
     ap.add_argument("workbooks", nargs="+", type=Path, help=".xlsx files: the equities workbook and/or the fixed income mastersheet")
     ap.add_argument("--db", type=Path, help="a SQLite file (a scratch database); without it, the configured database")
+    ap.add_argument("--only", action="append", metavar="PREFIX", help="keep only the series whose key starts with PREFIX (repeatable), e.g. --only fi.reserves; the rest are neither counted nor written")
     ap.add_argument("--apply", action="store_true", help="write the points the store does not hold yet, as confirmed imports")
     args = ap.parse_args(argv)
     load_env()
@@ -29,6 +30,9 @@ def main(argv: list[str]) -> int:
             status = 1
             continue
         plan = importer.read_workbook(book)
+        if args.only:
+            plan.points = [p for p in plan.points if p["key"].startswith(tuple(args.only))]
+            plan.seen = type(plan.seen)({k: v for k, v in plan.seen.items() if k.startswith(tuple(args.only))})
         counts, new = importer.classify(args.db, plan)
         print("\n".join("  " + line for line in importer.report(plan, counts)))
         status = status or int(bool(plan.errors))

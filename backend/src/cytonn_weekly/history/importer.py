@@ -132,7 +132,7 @@ def _interbank(plan: Plan, book: Workbook) -> None:
     for r in range(4, sheet.max_row + 1):
         if isinstance(sheet.value(r, 1), datetime):
             plan.add("fi.interbank.volume", sheet.cell(r, 2), sheet.value(r, 1).date())
-            plan.add("fi.interbank.rate", sheet.cell(r, 3), sheet.value(r, 1).date())
+            plan.add("fi.interbank.rate", sheet.cell(r, 3), sheet.value(r, 1).date(), factor=100)   # the sheet holds a fraction, the store the percentage CBK prints
 
 
 def _eurobonds(plan: Plan, book: Workbook) -> None:

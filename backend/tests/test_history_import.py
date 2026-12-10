@@ -187,3 +187,10 @@ def test_import_cover_gives_thursdays_in_usd_mn_and_leaves_other_days_and_old_ro
     assert [(p["as_of"], p["value"]) for p in months] == [("2026-04-02", "5.1")]
     assert [(p["as_of"], p["value"]) for p in usd] == [("2026-04-02", "12345")]
     assert plan.skipped[("fi.reserves.usd_mn", "not a Thursday")] == 1
+
+
+def test_the_interbank_rate_is_stored_as_the_percentage_the_sheet_holds_as_a_fraction():
+    plan = importer.read_workbook(mini({"Liquidity Indicators": [
+        ("Return to Table of content",), ("Interbank Rate",), (None, "Volumes", "Interbank Rate"),
+        (datetime(2026, 10, 5), 17763, 0.070102)]}), TODAY)
+    assert [(p["as_of"], p["value"]) for p in points(plan, "fi.interbank.rate")] == [("2026-10-05", "7.0102")]
