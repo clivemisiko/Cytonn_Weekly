@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { PhCheckCircle, PhCircleNotch, PhDownloadSimple, PhMagnifyingGlass, PhMinusCircle, PhWarning, PhXCircle } from "@phosphor-icons/vue";
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { getNoticeJob, noticeFileUrl, startNoticeJob, type NoticeJob, type NoticeKind } from "@/lib/api";
+import { getNoticeHistory, getNoticeJob, noticeFileUrl, startNoticeJob, type NoticeHistoryRow, type NoticeJob, type NoticeKind } from "@/lib/api";
 
 const props = defineProps<{ kind: NoticeKind; title: string; description: string }>();
 
@@ -49,6 +49,24 @@ async function check() {
   }
 }
 
+const history = ref<NoticeHistoryRow[]>([]);
+const historyError = ref(false);
+const shortTime = (iso: string) => iso.replace("T", " ").slice(0, 16);
+
+async function loadHistory() {
+  try {
+    history.value = (await getNoticeHistory(props.kind)).notices;
+    historyError.value = false;
+  } catch {
+    historyError.value = true;
+  }
+}
+
+onMounted(loadHistory);
+watch(() => job.value?.status, (status) => {
+  if (status === "done") loadHistory();
+});
+
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer);
 });
@@ -71,6 +89,9 @@ if (fromLink) check();
         <PhMagnifyingGlass weight="bold" class="size-3.5" aria-hidden="true" /> {{ busy ? "Checking CBK..." : "Check CBK" }}
       </button>
     </div>
+    <p v-if="busy && !(job && job.steps.length)" class="flex items-center gap-2 rounded-lg border bg-card p-4 text-sm text-foreground shadow-sm" aria-live="polite">
+      <PhCircleNotch weight="bold" class="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" /> Starting the check...
+    </p>
     <ol v-if="job && job.steps.length" class="space-y-1.5 rounded-lg border bg-card p-4 text-sm shadow-sm" aria-live="polite">
       <li v-for="(s, i) in job.steps" :key="i" class="flex items-start gap-2">
         <PhCircleNotch v-if="s.status === 'running'" weight="bold" class="mt-0.5 size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
@@ -112,5 +133,23 @@ if (fromLink) check();
         <p v-if="n.source_url" class="text-xs text-muted-foreground">Source: <a :href="n.source_url" class="underline" target="_blank" rel="noopener">CBK results PDF</a></p>
       </section>
     </template>
+    <section class="space-y-2 rounded-lg border bg-card p-4 shadow-sm">
+      <h2 class="text-sm font-semibold text-foreground">Previous notices</h2>
+      <p v-if="historyError" class="text-sm text-muted-foreground">The list of previous notices could not be loaded. Reload the page to try again.</p>
+      <p v-else-if="!history.length" class="text-sm text-muted-foreground">No notice has been saved yet. Each one made from now on is kept here.</p>
+      <ul v-else class="divide-y text-sm">
+        <li v-for="h in history" :key="h.value_date" class="flex flex-wrap items-center justify-between gap-2 py-2">
+          <div>
+            <span class="font-medium text-foreground">{{ h.value_date }}</span>
+            <span class="text-muted-foreground">
+              · {{ h.emailed_at ? `emailed ${shortTime(h.emailed_at)} to ${h.emailed_to.join(", ")}` : `made ${shortTime(h.saved_at)}, not emailed` }}
+            </span>
+          </div>
+          <a :href="noticeFileUrl(h.docx_url)" class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" download>
+            <PhDownloadSimple weight="bold" class="size-3.5" aria-hidden="true" /> Download
+          </a>
+        </li>
+      </ul>
+    </section>
   </div>
 </template>

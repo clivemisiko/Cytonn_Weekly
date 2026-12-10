@@ -69,6 +69,14 @@ def make_router(d: Deps) -> APIRouter:
                 raise HTTPException(404, "That check is no longer kept. Start it again.")
             return dict(job)
 
+    @router.get("/api/notices/{kind}/history")
+    def history(kind: str) -> dict:
+        kind = kind_of(kind)
+        rows = notice_store.history(kind, d.root)
+        for row in rows:
+            row["docx_url"] = f"/api/notice-files/{kind}/{row['value_date']}.docx"
+        return {"notices": rows}
+
     @router.get("/api/notice-files/{kind}/{value_date}.docx")
     def get_file(kind: str, value_date: str) -> FileResponse:
         kind = kind_of(kind)

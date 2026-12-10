@@ -712,4 +712,12 @@ export interface NoticeJob {
 export const startNoticeJob = (kind: NoticeKind, day: string) =>
   request<{ job_id: string }>(`/api/notices/${kind}/jobs?day=${encodeURIComponent(day)}`, { method: "POST" });
 export const getNoticeJob = (jobId: string) => request<NoticeJob>(`/api/notices/jobs/${jobId}`);
+export interface NoticeHistoryRow {
+  value_date: string;
+  saved_at: string;
+  emailed_at: string | null;
+  emailed_to: string[];
+  docx_url: string;
+}
+export const getNoticeHistory = (kind: NoticeKind) => request<{ notices: NoticeHistoryRow[] }>(`/api/notices/${kind}/history`);
 export const noticeFileUrl = (path: string) => `${API_BASE}${path}`;
