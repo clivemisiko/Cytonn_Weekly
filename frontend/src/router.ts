@@ -48,6 +48,7 @@ export const router = createRouter({
     { path: "/sources/:sourceId", component: () => import("./pages/SourcePage.vue"), props: true },
     { path: "/mmf-ranking", component: () => import("./pages/MmfRankingPage.vue") },
     { path: "/tbond-notice", component: () => import("./pages/TbondNoticePage.vue") },
+    { path: "/tbill-notice", component: () => import("./pages/TbillNoticePage.vue") },
     { path: "/:rest(.*)*", component: () => import("./pages/NotFoundPage.vue") },
   ],
 });
