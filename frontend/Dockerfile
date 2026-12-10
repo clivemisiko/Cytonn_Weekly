@@ -1,8 +1,8 @@
 # The web app (Vue 3 + Vite). Build context: frontend/.
 # Node 22 is the version the app is developed on.
 #
-# The browser only ever talks to this container: `vite preview` serves the built app and proxies /api to the review
-# API (VITE_API_TARGET), so the API needs no CORS entry.
+# The browser only ever talks to this container: it serves the built app and proxies /api to the review API, so the
+# API needs no CORS entry.
 
 # 1. Dependencies, exactly as the lockfile pins them.
 FROM node:22-alpine AS deps
@@ -20,15 +20,18 @@ USER node
 EXPOSE 8080
 CMD ["npx", "vite", "--host", "0.0.0.0", "--port", "8080", "--strictPort"]
 
-# 2. Build dist/ and serve it with `vite preview`, which serves the static files and proxies
-# /api exactly as the dev server does (server-sent events included).
-# ponytail: vite preview, not a web server; move to nginx (with proxy_buffering off for the
-# run events stream) when the app is hosted for more than one coordinator on one machine.
-FROM deps AS runner
+# 2. Build dist/ with Node, then serve only the built files from nginx (about 10 MB in memory, where `vite preview` took
+# about 190 MB). nginx serves the static files, proxies /api to the review API (the compose service "api") with
+# buffering off for the run events stream, and tells the browser to recheck index.html each time, so a deploy is never
+# hidden behind an old copy of the page. It listens on 3000, the port the compose files and deploy/Caddyfile expect.
+FROM deps AS build
 COPY --chown=node:node . .
 USER node
 RUN npm run build
+
+FROM nginxinc/nginx-unprivileged:stable-alpine AS runner
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 3000
 HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=20s \
-    CMD ["node", "-e", "require('http').get('http://127.0.0.1:3000/', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
-CMD ["npx", "vite", "preview", "--host", "0.0.0.0", "--port", "3000", "--strictPort"]
+    CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]

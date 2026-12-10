@@ -23,7 +23,7 @@ and by hand. It builds two images for linux/amd64 and pushes them to ghcr.io, ea
 | Image | Built from | Target |
 | --- | --- | --- |
 | `ghcr.io/clivemisiko/cytonn-weekly-api` | `backend/` | `runtime` (the test stage is never published) |
-| `ghcr.io/clivemisiko/cytonn-weekly-web` | `frontend/` | `runner` (`vite preview`, port 3000) |
+| `ghcr.io/clivemisiko/cytonn-weekly-web` | `frontend/` | `runner` (nginx serving the built app, port 3000) |
 
 Merge a pull request, wait for that workflow to go green on the Actions tab, then deploy. The proxy
 image is the exception: it is not published (see First-time setup).
@@ -137,10 +137,9 @@ How a name reaches a container:
   from the shell or compose's own `.env` when one is set, and nothing is passed when it is not.
 - **Any other container gets only what its compose entry names.** A new setting for web or the proxy
   needs a line in the compose file as well as a value in `.env` or `.env.proxy`.
-- **`SITE_DOMAIN` is passed to web** as `VITE_ALLOWED_HOSTS`. `vite preview` refuses a request whose Host
-  header it does not know, so without the real name every request is "Blocked request". The override
-  reads `${SITE_DOMAIN}` from the shell or from `.env` beside `docker-compose.yml`, and the Caddyfile
-  reads it from `.env.proxy`, so set it in both places.
+- **`SITE_DOMAIN` is passed to web** as `VITE_ALLOWED_HOSTS`, which only matters for the dev stage's Vite server;
+  the nginx in the runner image accepts any Host name. The override still reads `${SITE_DOMAIN}` from the shell or
+  from `.env` beside `docker-compose.yml`, and the Caddyfile reads it from `.env.proxy`, so set it in both places.
 
 ## Check after deploying
 
