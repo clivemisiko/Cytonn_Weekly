@@ -20,9 +20,12 @@ def test_tbill_results_match_the_real_pdf():
     assert out["auction_date"] == "2026-09-28"
     r91, r182, r364 = out["rows"]
     # CBK prints KES m (8,000.00 / 17,739.93 / 16,546.14); stored in KES bn, the report's unit.
-    assert r91 == {"tenor": "91-day", "offered_kes_bn": 8.0, "bids_kes_bn": 17.73993,
-                   "subscription_pct": pytest.approx(17739.93 / 8000 * 100), "accepted_kes_bn": 16.54614,
-                   "avg_rate_pct": 8.7781, "prior_avg_rate_pct": 8.7837, "error": None}
+    assert {k: v for k, v in r91.items() if k in ("tenor", "offered_kes_bn", "bids_kes_bn", "subscription_pct", "accepted_kes_bn",
+                                                 "avg_rate_pct", "prior_avg_rate_pct", "error")} == {
+        "tenor": "91-day", "offered_kes_bn": 8.0, "bids_kes_bn": 17.73993,
+        "subscription_pct": pytest.approx(17739.93 / 8000 * 100), "accepted_kes_bn": 16.54614,
+        "avg_rate_pct": 8.7781, "prior_avg_rate_pct": 8.7837, "error": None}
+    assert (r91["due_date"], r91["competitive_kes_m"], r91["market_rate_pct"]) == ("28/12/2026", 10150.85, r91["market_rate_pct"])
     assert (r182["avg_rate_pct"], r364["avg_rate_pct"]) == (8.8949, 9.0431)
 
 
