@@ -11,6 +11,7 @@ from docx.shared import Cm, Pt
 from cytonn_weekly.common.formatting import round_half_up
 from cytonn_weekly.fixed_income import tbond_notice as tn
 from cytonn_weekly.fixed_income import weekly as fiw
+from cytonn_weekly.fixed_income.notice_progress import Progress
 from cytonn_weekly.weekly.prose import join_names, ordinal_word
 from cytonn_weekly.weekly.week import week_for
 
@@ -154,39 +155,52 @@ def _usable(auction: Optional[dict[str, Any]]) -> bool:
         and r.get("avg_rate_pct") is not None and r.get("prior_avg_rate_pct") is not None for r in auction["rows"])
 
 
-def build_notices(week_ending: date, folder: Any, fetchers: Optional[fiw.Fetchers] = None) -> dict[str, Any]:
+def build_notices(day: date, folder: Any, fetchers: Optional[fiw.Fetchers] = None, progress: Optional[Progress] = None) -> dict[str, Any]:
     fetchers = fetchers or fiw.Fetchers()
-    week = week_for(week_ending)
-    start, end = week.value_date_window
-    pstart, pend = week.previous.value_date_window
-    warnings: list[str] = []
-    fetched = fetchers.tbill_results(pstart, end, folder)
-
-    def newest(lo: date, hi: date) -> Optional[dict[str, Any]]:
-        found = [a for a in fetched.get("auctions", []) if lo <= date.fromisoformat(a["value_date"]) <= hi]
-        return max(found, key=lambda a: a["value_date"]) if found else None
-
-    current, previous = newest(start, end), newest(pstart, pend)
-    if current is None:
-        return {"week_ending": week_ending.isoformat(), "notices": [],
+    progress = progress or Progress()
+    start, end = tn.window_for(day)
+    with progress.step("Looking up CBK's T-bill results") as step:
+        fetched = fetchers.tbill_results(start - timedelta(days=21), end, folder)
+        auctions = sorted((a for a in fetched.get("auctions", [])), key=lambda a: a["value_date"], reverse=True)
+        inside = [a for a in auctions if start <= date.fromisoformat(a["value_date"]) <= end]
+        step["detail"] = (f"auction of {inside[0]['value_date']} found" if inside
+                          else f"none with a value date from {start.isoformat()} to {end.isoformat()} yet")
+    if not inside:
+        return {"day": day.isoformat(), "notices": [],
                 "warnings": [f"CBK has published no T-bill auction result with a value date from {start.isoformat()} to {end.isoformat()} yet."]}
+    current = inside[0]
+    older = [a for a in auctions if a["value_date"] < current["value_date"]]
+    previous = older[0] if older else None
     if not _usable(current) or not _usable(previous):
-        which = "this week's" if not _usable(current) else "the previous week's"
-        return {"week_ending": week_ending.isoformat(), "notices": [],
-                "warnings": [f"{which.capitalize()} T-bill results could not be read in full ({(current if not _usable(current) else previous or {}).get('error') or 'a tenor or figure is missing'}), "
-                             f"so no notice is drafted. Check {(current if not _usable(current) else previous or {}).get('url') or 'the CBK results page'}."]}
+        bad = current if not _usable(current) else (previous or {})
+        which = "this" if not _usable(current) else "the previous"
+        progress.note("Reading the results", "failed", bad.get("error") or "a tenor or figure is missing")
+        return {"day": day.isoformat(), "notices": [],
+                "warnings": [f"The {which} T-bill result could not be read in full ({bad.get('error') or 'a tenor or figure is missing'}), "
+                             f"so no notice is drafted. Check {bad.get('url') or 'the CBK results page'}."]}
+    warnings: list[str] = []
+    week = week_for(tn.friday_before(date.fromisoformat(current["value_date"])))
     streak, streak_warning = None, None
-    total_bids = sum(r["bids_kes_m"] for r in current["rows"])
-    if total_bids > sum(r["offered_kes_m"] for r in current["rows"]):
+    if sum(r["bids_kes_m"] for r in current["rows"]) > sum(r["offered_kes_m"] for r in current["rows"]):
         try:
-            history = fetchers.tbill_streak(start - timedelta(weeks=fiw.STREAK_LOOKBACK_WEEKS), end, folder)
-            streak, how = fiw.oversubscribed_weeks(history, week)
-            if streak is None:
-                streak_warning = f"The number of consecutive oversubscribed weeks is left out ({how})."
+            with progress.step("Counting consecutive oversubscribed weeks (reads up to a year of CBK results)") as step:
+                history = fetchers.tbill_streak(week.value_date_window[0] - timedelta(weeks=fiw.STREAK_LOOKBACK_WEEKS),
+                                                week.value_date_window[1], folder)
+                streak, how = fiw.oversubscribed_weeks(history, week)
+                step["detail"] = f"{streak} week(s)" if streak is not None else f"left out: {how}"
+                if streak is None:
+                    streak_warning = f"The number of consecutive oversubscribed weeks is left out ({how})."
+                    step["status"] = "failed"
         except Exception as exc:  # noqa: BLE001
             streak_warning = f"The number of consecutive oversubscribed weeks is left out (earlier results could not be read: {exc})."
-    notice = build_notice(current, previous, tn.latest_cpi(fetchers, week, warnings), streak, streak_warning)
-    return {"week_ending": week_ending.isoformat(), "notices": [notice], "warnings": warnings}
+    with progress.step("KNBS inflation rate") as step:
+        cpi = tn.latest_cpi(fetchers, week, warnings)
+        step["detail"] = f"{date.fromisoformat(cpi['month']):%B %Y}: {cpi['total']['yy_pct']}%" if cpi else "not readable, the real return is left out"
+        if cpi is None:
+            step["status"] = "failed"
+    with progress.step(f"Drafting the notice for {current['value_date']}"):
+        notice = build_notice(current, previous, cpi, streak, streak_warning)
+    return {"day": day.isoformat(), "notices": [notice], "warnings": warnings}
 
 
 def write_docx(notice: dict[str, Any]) -> bytes:

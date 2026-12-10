@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import date, datetime, timedelta
+from typing import Any, Callable, Optional
+from zoneinfo import ZoneInfo
+
+from cytonn_weekly import auto_store
+from cytonn_weekly.fixed_income import notice_store
+from cytonn_weekly.fixed_income import weekly as fiw
+from cytonn_weekly.fixed_income.notice_progress import Progress
+from cytonn_weekly.weekly.inputs import WeeklyInputs
+from cytonn_weekly.weekly.week import week_for
+
+from api.deps import Deps
+from api.notify import notify_auction_notice
+
+log = logging.getLogger(__name__)
+
+NAIROBI_TZ = ZoneInfo("Africa/Nairobi")
+FIRST_HOUR, LAST_HOUR = 7, 23   # CBK posts results at varying times, some late in the evening
+LOOKBACK_DAYS = 3               # an auction older than this is not announced by the watcher; the page still makes it on request
+
+
+class NoticeWatcher:
+    """Looks for newly published T-bond and T-bill results on weekdays, drafts each notice and emails the Fixed Income analyst."""
+
+    def __init__(self, deps: Deps, *, now_fn: Optional[Callable[[], datetime]] = None) -> None:
+        self._deps = deps
+        self._now_fn = now_fn or (lambda: datetime.now(NAIROBI_TZ))
+        self._lock = threading.Lock()
+
+    def _fetchers(self) -> fiw.Fetchers:
+        return self._deps.fi_fetchers or fiw.Fetchers()
+
+    def _published(self, kind: str, today: date, folder: Any) -> list[str]:
+        """Value dates of the auctions CBK has published in the last few days that nobody has been emailed about."""
+        fetchers, start = self._fetchers(), today - timedelta(days=LOOKBACK_DAYS)
+        if kind == "tbond":
+            auctions = [a for a in fetchers.tbonds(start, today).get("auctions", []) if a.get("kind") in ("primary", "switch")]
+        else:
+            auctions = fetchers.tbill_results(start, today, folder).get("auctions", [])
+        found = sorted({a["value_date"] for a in auctions if not a.get("error")})
+        return [v for v in found if not notice_store.was_sent(kind, v, self._deps.root)]
+
+    def tick(self, *, now: Optional[datetime] = None) -> list[str]:
+        """One look at CBK for each notice; returns what was emailed, as ``kind:value_date``."""
+        with self._lock:
+            local = (now or self._now_fn()).astimezone(NAIROBI_TZ)
+            if local.weekday() > 4 or not (FIRST_HOUR <= local.hour <= LAST_HOUR):
+                return []
+            today = local.date()
+            folder = WeeklyInputs(week_for(None, today), self._deps.root).results_dir
+            sent: list[str] = []
+            for kind, module in notice_store.MODULES.items():
+                try:
+                    fresh = self._published(kind, today, folder)
+                    if not fresh:
+                        continue
+                    result = module.build_notices(today, folder, self._fetchers(), Progress())
+                except Exception as exc:  # noqa: BLE001 - tried again on the next tick
+                    log.warning("%s notice check failed: %s", kind, type(exc).__name__)
+                    continue
+                for notice in result["notices"]:
+                    value_date = notice["value_date"]
+                    if value_date not in fresh:
+                        continue
+                    path = notice_store.save_docx(kind, notice, self._deps.root)
+                    to = [r["email"] for r in auto_store.section_recipients("fixed_income", self._deps.db_path)]
+                    ok = notify_auction_notice(
+                        self._deps.db_path, kind=kind, notice=notice, docx_path=path,
+                        warnings=result["warnings"], send_email=self._deps.send_email,
+                    )
+                    if ok:
+                        notice_store.mark_sent(kind, value_date, to, self._deps.root, local)
+                        sent.append(f"{kind}:{value_date}")
+                    else:
+                        log.warning("%s notice for %s could not be emailed; will retry", kind, value_date)
+            return sent

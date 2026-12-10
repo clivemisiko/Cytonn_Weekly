@@ -19,6 +19,7 @@ from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week, latest_friday
 
 from api import inbox_ingest
+from api.notice_watch import NoticeWatcher
 from api.notify import notify_drafts_late, notify_section_request, notify_source_gaps, notify_unassigned_sections
 from api.section_requirements import required_files
 from api.deps import Deps, provider_problem
@@ -31,6 +32,7 @@ NAIROBI_TZ = ZoneInfo("Africa/Nairobi")
 
 AUTO_ENABLED_ENV = "CYTONN_AUTO_DRAFT_ENABLED"
 POLL_MINUTES_ENV = "CYTONN_AUTO_DRAFT_POLL_MINUTES"
+NOTICE_POLL_MINUTES_ENV = "CYTONN_NOTICE_POLL_MINUTES"
 MAX_RETRIES_ENV = "CYTONN_AUTO_MAX_RETRIES"
 RETRY_MINUTES_ENV = "CYTONN_AUTO_RETRY_MINUTES"
 START_HOUR_FRI_ENV = "CYTONN_AUTO_START_HOUR_FRI"
@@ -96,6 +98,10 @@ def auto_enabled() -> bool:
 
 def poll_minutes() -> int:
     return _int_env(POLL_MINUTES_ENV, DEFAULT_POLL_MINUTES, 1, 180)
+
+
+def notice_poll_minutes() -> int:
+    return _int_env(NOTICE_POLL_MINUTES_ENV, 15, 1, 180)
 
 
 def max_retries() -> int:
@@ -201,6 +207,7 @@ class AutoScheduler:
         self._ingest_fn = ingest_fn or inbox_ingest.ingest_week
         self._lock = threading.Lock()
         self._scheduler: Optional[BackgroundScheduler] = None
+        self.notice_watcher = NoticeWatcher(deps, now_fn=now_fn)
 
     def start(self) -> None:
         """Start the APScheduler background loop when CYTONN_AUTO_DRAFT_ENABLED=1."""
@@ -216,6 +223,14 @@ class AutoScheduler:
             trigger="interval",
             minutes=minutes,
             id="weekly_auto_draft",
+            max_instances=1,
+            coalesce=True,
+        )
+        scheduler.add_job(
+            self.notice_watcher.tick,
+            trigger="interval",
+            minutes=notice_poll_minutes(),
+            id="auction_notices",
             max_instances=1,
             coalesce=True,
         )

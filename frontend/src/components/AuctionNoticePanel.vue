@@ -1,37 +1,59 @@
 <script setup lang="ts">
-import { PhDownloadSimple, PhMagnifyingGlass, PhWarning } from "@phosphor-icons/vue";
-import { computed, ref } from "vue";
-import type { TbondNotices } from "@/lib/api";
+import { PhCheckCircle, PhCircleNotch, PhDownloadSimple, PhMagnifyingGlass, PhMinusCircle, PhWarning, PhXCircle } from "@phosphor-icons/vue";
+import { computed, onBeforeUnmount, ref } from "vue";
+import { useRoute } from "vue-router";
+import { getNoticeJob, noticeFileUrl, startNoticeJob, type NoticeJob, type NoticeKind } from "@/lib/api";
 
-const props = defineProps<{
-  title: string;
-  description: string;
-  load: (day: string) => Promise<TbondNotices>;
-  docxUrl: (friday: string, valueDate: string) => string;
-}>();
+const props = defineProps<{ kind: NoticeKind; title: string; description: string }>();
 
-const day = ref(new Date().toISOString().slice(0, 10));
+const route = useRoute();
+const fromLink = typeof route.query.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(route.query.day) ? route.query.day : "";
+const day = ref(fromLink || new Date().toISOString().slice(0, 10));
 const busy = ref(false);
 const error = ref<string | null>(null);
-const result = ref<TbondNotices | null>(null);
+const job = ref<NoticeJob | null>(null);
+let timer: ReturnType<typeof setTimeout> | null = null;
 
 const HIGHLIGHT = new Set(["Amount accepted", "New Borrowing/(Net Repayment)", "Real Return"]);
 const kindLabel = (k: string) => (k === "switch" ? "Switch" : k === "tbill" ? "T-bill auction" : "Auction");
 const rowClass = (label: string, first: boolean) => (first || HIGHLIGHT.has(label) ? "bg-[#0070C0] font-semibold text-white" : "");
 const canCheck = computed(() => !!day.value && !busy.value);
+const result = computed(() => job.value?.result ?? null);
+
+async function poll(jobId: string) {
+  try {
+    job.value = await getNoticeJob(jobId);
+  } catch (e) {
+    busy.value = false;
+    error.value = e instanceof Error ? e.message : "The check could not be followed.";
+    return;
+  }
+  if (job.value.status === "running") {
+    timer = setTimeout(() => poll(jobId), 1000);
+    return;
+  }
+  busy.value = false;
+  if (job.value.status === "failed") error.value = job.value.error;
+}
 
 async function check() {
   busy.value = true;
   error.value = null;
+  job.value = null;
   try {
-    result.value = await props.load(day.value);
+    const { job_id } = await startNoticeJob(props.kind, day.value);
+    await poll(job_id);
   } catch (e) {
-    result.value = null;
-    error.value = e instanceof Error ? e.message : "CBK's results could not be read.";
-  } finally {
     busy.value = false;
+    error.value = e instanceof Error ? e.message : "CBK's results could not be read.";
   }
 }
+
+onBeforeUnmount(() => {
+  if (timer) clearTimeout(timer);
+});
+
+if (fromLink) check();
 </script>
 
 <template>
@@ -49,6 +71,19 @@ async function check() {
         <PhMagnifyingGlass weight="bold" class="size-3.5" aria-hidden="true" /> {{ busy ? "Checking CBK..." : "Check CBK" }}
       </button>
     </div>
+    <ol v-if="job && job.steps.length" class="space-y-1.5 rounded-lg border bg-card p-4 text-sm shadow-sm" aria-live="polite">
+      <li v-for="(s, i) in job.steps" :key="i" class="flex items-start gap-2">
+        <PhCircleNotch v-if="s.status === 'running'" weight="bold" class="mt-0.5 size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
+        <PhCheckCircle v-else-if="s.status === 'done'" weight="fill" class="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+        <PhXCircle v-else-if="s.status === 'failed'" weight="fill" class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+        <PhMinusCircle v-else weight="bold" class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span class="text-foreground">
+          {{ s.label }}
+          <span v-if="s.detail" class="text-muted-foreground"> · {{ s.detail }}</span>
+          <span v-if="s.status !== 'running' && s.seconds >= 1" class="text-muted-foreground"> · {{ s.seconds }}s</span>
+        </span>
+      </li>
+    </ol>
     <p v-if="error" class="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">{{ error }}</p>
     <template v-if="result">
       <p v-for="w in result.warnings" :key="w" class="flex gap-2 rounded-md border bg-card p-3 text-sm text-foreground">
@@ -59,7 +94,7 @@ async function check() {
           <h2 class="text-sm font-semibold text-foreground">
             {{ n.value_date }} · {{ kindLabel(n.kind) }}<template v-if="n.kind !== 'tbill'"> · {{ n.bonds.join(", ") }}</template>
           </h2>
-          <a :href="docxUrl(result.week_ending, n.value_date)" class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" download>
+          <a v-if="n.docx_url" :href="noticeFileUrl(n.docx_url)" class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" download>
             <PhDownloadSimple weight="bold" class="size-3.5" aria-hidden="true" /> Download Word file
           </a>
         </div>

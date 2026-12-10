@@ -1,3 +1,4 @@
+from urllib.parse import unquote
 import io
 from datetime import date, timedelta
 
@@ -113,14 +114,15 @@ def test_the_word_file_is_the_blue_table_then_the_green_one_with_the_dates_row_i
     assert blue.rows[1].cells[1].paragraphs[0].runs[0].bold and tb.filename(n) == "Tbill performance 07.12.2026.docx"
 
 
-def test_the_routes_serve_the_t_bill_notice_and_its_word_file(tmp_path):
+def test_the_job_routes_serve_the_t_bill_notice_and_its_word_file(tmp_path):
+    from notice_helpers import run_job
     from fastapi.testclient import TestClient
     from api.main import create_app
     fetchers = fiw.Fetchers(tbill_results=lambda start, end, folder: {"auctions": [NOW, PREV]}, cpi=lambda month: CPI_NOV,
                             tbill_streak=lambda start, end, folder: {"auctions": []})
     client = TestClient(create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs", fi_fetchers=fetchers))
-    got = client.get("/api/tbill-notice/2026-12-04").json()
-    assert [n["value_date"] for n in got["notices"]] == ["2026-12-07"]
-    r = client.get("/api/tbill-notice/2026-12-04/2026-12-07/docx")
-    assert r.status_code == 200 and "Tbill performance 07.12.2026.docx" in r.headers["content-disposition"]
+    job = run_job(client, "tbill", "2026-12-04")
+    assert job["status"] == "done" and [n["value_date"] for n in job["result"]["notices"]] == ["2026-12-07"]
+    r = client.get(job["result"]["notices"][0]["docx_url"])
+    assert r.status_code == 200 and "Tbill performance 07.12.2026.docx" in unquote(r.headers["content-disposition"])
     assert docx.Document(io.BytesIO(r.content)).paragraphs[0].text == "T-bill Performance"

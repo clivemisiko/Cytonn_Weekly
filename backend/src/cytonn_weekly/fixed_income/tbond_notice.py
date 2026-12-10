@@ -15,6 +15,7 @@ from docx.shared import Cm, Pt, RGBColor
 from cytonn_weekly.common.formatting import round_half_up
 from cytonn_weekly.fixed_income import cbk_auctions
 from cytonn_weekly.fixed_income import weekly as fiw
+from cytonn_weekly.fixed_income.notice_progress import Progress
 from cytonn_weekly.weekly.prose import join_names
 from cytonn_weekly.weekly.week import week_for
 
@@ -235,13 +236,29 @@ def latest_cpi(fetchers: fiw.Fetchers, week: Any, problems: Optional[list[str]] 
     return None
 
 
-def build_notices(week_ending: date, folder: Any, fetchers: Optional[fiw.Fetchers] = None) -> dict[str, Any]:
+WINDOW_BEFORE, WINDOW_AFTER = 4, 7
+
+
+def friday_before(value_date: date) -> date:
+    """The Friday on or before a value date: the week whose auction settles on it."""
+    return value_date - timedelta(days=(value_date.weekday() - 4) % 7)
+
+
+def window_for(day: date) -> tuple[date, date]:
+    """The value dates a check made on ``day`` looks at: from four days before it (a Monday auction can settle that Wednesday) to a week after."""
+    return day - timedelta(days=WINDOW_BEFORE), day + timedelta(days=WINDOW_AFTER)
+
+
+def build_notices(day: date, folder: Any, fetchers: Optional[fiw.Fetchers] = None, progress: Optional[Progress] = None) -> dict[str, Any]:
     fetchers = fetchers or fiw.Fetchers()
-    week = week_for(week_ending)
-    start, end = week.value_date_window
+    progress = progress or Progress()
+    start, end = window_for(day)
     warnings: list[str] = []
-    results = fetchers.tbonds(start, end)
-    auctions = [a for a in results.get("auctions", []) if a.get("kind") in KINDS]
+    with progress.step("Looking up CBK's T-bond results") as step:
+        results = fetchers.tbonds(start, end)
+        auctions = [a for a in results.get("auctions", []) if a.get("kind") in KINDS]
+        step["detail"] = (f"{len(auctions)} auction(s) with a value date from {start.isoformat()} to {end.isoformat()}" if auctions
+                          else f"none with a value date from {start.isoformat()} to {end.isoformat()} yet")
     for a in results.get("auctions", []):
         if a.get("kind") == "tap":
             warnings.append(f"The tap sale with value date {a['value_date']} has no notice here (only primary auctions and switches do).")
@@ -249,19 +266,30 @@ def build_notices(week_ending: date, folder: Any, fetchers: Optional[fiw.Fetcher
     for a in sorted(auctions, key=lambda x: x["value_date"]):
         if a.get("error") or not [r for r in a.get("rows", []) if not r.get("error")]:
             warnings.append(f"The results for value date {a['value_date']} could not be read: {a.get('error') or 'no bond row'}. Check {a.get('url')}.")
+            progress.note(f"Reading the result of {a['value_date']}", "failed", a.get("error") or "no bond row")
             continue
         when = date.fromisoformat(a["value_date"])
-        cpi = latest_cpi(fetchers, week, warnings)
+        week = week_for(friday_before(when))
+        with progress.step(f"KNBS inflation rate for the auction of {a['value_date']}") as step:
+            cpi = latest_cpi(fetchers, week, warnings)
+            step["detail"] = (f"{date.fromisoformat(cpi['month']):%B %Y}: {cpi['total']['yy_pct']}%" if cpi
+                              else "not readable, the real return is left out")
+            if cpi is None:
+                step["status"] = "failed"
         history = None
         if all(r.get("years_to_maturity") is not None for r in a["rows"] if not r.get("error")):
             try:
-                history = fetchers.tbond_history(when - timedelta(days=fiw.TBOND_HISTORY_DAYS), when - timedelta(days=1), folder)
+                with progress.step(f"Earlier reopenings of the bond (for the Notably line)") as step:
+                    history = fetchers.tbond_history(when - timedelta(days=fiw.TBOND_HISTORY_DAYS), when - timedelta(days=1), folder)
+                    step["detail"] = f"{len((history or {}).get('auctions', []))} earlier auction(s) read"
             except Exception as exc:  # noqa: BLE001
                 warnings.append(f"Earlier reopenings could not be read ({exc}), so the 'Notably' line is left out for {a['value_date']}.")
-        notices.append(build_notice(a, cpi, history))
+        with progress.step(f"Drafting the notice for {a['value_date']}") as step:
+            notices.append(build_notice(a, cpi, history))
+            step["detail"] = ", ".join(notices[-1]["bonds"])
     if not notices:
         warnings.append(f"CBK has published no T-bond auction result with a value date from {start.isoformat()} to {end.isoformat()} yet.")
-    return {"week_ending": week_ending.isoformat(), "notices": notices, "warnings": warnings}
+    return {"day": day.isoformat(), "notices": notices, "warnings": warnings}
 
 
 def _run(paragraph, text, *, size, bold=False, underline=False, color=None):
