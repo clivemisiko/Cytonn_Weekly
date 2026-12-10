@@ -241,10 +241,34 @@ def test_tbills_reproduce_the_published_week(root):
     assert (f["prev_subscription_91"], f["prev_subscription_182"], f["prev_subscription_364"]) == ("221.7%", "127.6%", "112.3%")
     assert (f["yield_91"], f["bps_91"], f["prev_yield_91"]) == ("8.77%", "0.9 bps", "8.78%")
     assert (f["yield_182"], f["bps_182"], f["yield_364"], f["bps_364"]) == ("8.89%", "0.9 bps", "9.04%", "0.3 bps")
-    assert b["body_md"].startswith("This week, T-bills were oversubscribed, with the overall subscription rate coming in at "
+    assert b["body_md"].startswith("This week, T-bills were oversubscribed, with the overall subscription rate increasing to "
                                    "170.4%, higher than the subscription rate of 149.0% recorded the previous week.")
-    assert "the yield on the 364-day paper decreased by 0.3 bps to remain relatively unchanged at 9.04%" in b["body_md"]
+    assert ("The yields on the government papers declined, with the yield on the 91-day paper decreasing the most by 0.9 bps to "
+            "8.77% from 8.78% recorded the previous week, while the yields on the 182-day and 364-day papers decreased by 0.9 bps "
+            "and 0.3 bps to 8.89% and 9.04%, respectively, from 8.90% and 9.04% recorded the previous week.") in b["body_md"]
     assert "The government accepted a total of Kshs 41.2 bn worth of bids out of Kshs 47.7 bn bids received" in b["body_md"]
+
+
+def _yield_inputs(now, was):
+    out = {}
+    for n, a, b in zip(("91", "182", "364"), now, was):
+        out[f"rate_{n}"] = an_input(a, SOURCE, "test", decimals=2)
+        out[f"prev_rate_{n}"] = an_input(b, SOURCE, "test", decimals=2)
+    return out
+
+
+def test_yields_are_worded_as_issue_46_prints_them_when_all_three_papers_fall():
+    figs = fiw.Figures()
+    text = fiw._yields_sentence(figs, _yield_inputs((8.74, 8.83, 8.99), (8.743, 8.8391, 9.0060)))
+    assert text == ("The yields on the government papers declined, with the yield on the 364-day paper decreasing the most by "
+                    "1.6 bps to 8.99% from 9.01% recorded the previous week, while the yields on the 182-day and 91-day papers "
+                    "decreased by 0.9 bps and 0.3 bps to 8.83% and 8.74%, respectively, from 8.84% and 8.74% recorded the previous week.")
+
+
+def test_yields_keep_the_paper_by_paper_wording_when_the_papers_did_not_move_together():
+    figs = fiw.Figures()
+    text = fiw._yields_sentence(figs, _yield_inputs((8.80, 8.83, 8.99), (8.70, 8.8391, 9.0060)))
+    assert text.startswith("On yields, ") and "increased by 10.0 bps" in text
 
 
 def test_tbonds_reproduce_cbks_results_for_the_week(root):
@@ -254,6 +278,9 @@ def test_tbonds_reproduce_cbks_results_for_the_week(root):
         "161.1%", "80.6", "50.0", "57.5", "71.4%")
     assert (f["yield_0"], f["yield_1"], f["tenor_0"], f["tenor_1"], f["coupon_0"], f["coupon_1"]) == (
         "12.7%", "13.6%", "7.8", "12.5", "12.3%", "12.9%")
+    assert ("FXD3/2019/015 and FXD1/2019/020 with tenors to maturity of 7.8 years and 12.5 years respectively and fixed "
+            "coupon rates of 12.3% and 12.9% respectively. The bonds were oversubscribed") in b["body_md"]
+    assert "The weighted average yield for the accepted bids for FXD3/2019/015 and FXD1/2019/020 came in at 12.7% and 13.6% respectively" in b["body_md"]
     assert "FXD3/2019/015" in b["body_md"] and "FXD1/2019/020" in b["body_md"] and "FXD1/2018/015" not in b["body_md"]  # the switch is not a primary auction
 
 

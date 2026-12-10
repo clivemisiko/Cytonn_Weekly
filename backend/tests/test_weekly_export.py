@@ -234,7 +234,7 @@ def test_the_report_has_the_real_order_and_headings_with_a_summary_per_section(w
     assert [t.split(":")[0] for t in summary] == ORDER[:-1]   # the Focus is the analyst's to write: it has no summary line
     assert not any("Company Updates" in t for t in text)
     assert summary[0].startswith("Fixed Income: This week, T-bills were oversubscribed, with the overall subscription rate "
-                                 "coming in at 170.4%")
+                                 "increasing to 170.4%")
     assert "Section summaries for the CMS" not in text and "No summary: the published issue's section has none." not in text
 
 
@@ -242,7 +242,7 @@ def test_computed_paragraphs_tables_charts_and_marked_text_are_all_in_the_file(w
     doc, text = _text(export.write_weekly_report(week, PERIOD, tmp_path / "out"))
     body = "\n".join(text)
     # the golden figures of the published week, from the public bulletin and CBK
-    assert "overall subscription rate coming in at 170.4%, higher than the subscription rate of 149.0%" in body
+    assert "overall subscription rate increasing to 170.4%, higher than the subscription rate of 149.0%" in body
     assert "The average interbank volumes traded decreased by 34.4% to Kshs 9.5 bn from Kshs 14.5 bn" in body
     assert "increasing the most by 75.6 bps to 7.6% from 6.9% recorded the previous week" in body
     assert "the Kenya Shilling depreciated against the US Dollar by 10.8 bps, to close the week at Kshs 129.8" in body
