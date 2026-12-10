@@ -133,7 +133,7 @@ def test_the_export_prints_groups_as_heading_2_and_lettered_stories_as_heading_3
     assert h3 == ["a. Industry reports: a development", "a. Residential sector: a development", "a. Land: a development"]
     text = [p.text for p in paras]
     reits = text.index(f"IV. {REITS}")
-    assert text[reits + 1].startswith("Acorn D-REIT closed at Kshs 29.7 per unit, representing a 48.3% gain")   # the paragraph, no table
+    assert text[reits + 1].startswith("On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), Acorn D-REIT and Acorn I-REIT traded at Kshs 29.7")   # the paragraph, no table
     assert not text[reits + 2].startswith("Source: ") and "REITs weekly performance" not in [p.text for p in paras if p.style.name == "Heading 2"]
     assert not paras[reits]._parent.tables   # the price table is the review screen's, not the Word file's
     assert reits > max(text.index(h) for h in h3)

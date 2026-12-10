@@ -40,8 +40,8 @@ from cytonn_weekly.drafting.drafter import draft_pieces
 from cytonn_weekly.drafting.factory import get_narrative_provider
 from cytonn_weekly.real_estate import fetcher, snips
 from cytonn_weekly.weekly import previous_issue as issues
-from cytonn_weekly.weekly.prose import Figures, published, try_fetch
-from cytonn_weekly.weekly.week import latest_friday
+from cytonn_weekly.weekly.prose import Figures, direction, published, try_fetch
+from cytonn_weekly.weekly.week import latest_friday, ordinal
 
 log = logging.getLogger(__name__)
 SECTION = "real_estate"
@@ -175,23 +175,66 @@ def analyst_block(block_id: str, title: str, sector: str, **extra: Any) -> dict[
 
 
 def reits_prices_block(reits: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The REIT prices paragraph, worked out from Ibuka's unrounded prices; the checker works every figure out again."""
+    """The REIT prices paragraph, worded as #46.2026 prints it and worked out from Ibuka's unrounded prices; the checker
+    works every figure out again. The year-to-date clause needs the year-end summary; the y/y clause is not built (the
+    summary of the same Friday a year earlier is not fetched), so it is never printed."""
     rows = [r for r in reits["rows"] if r.get("price") is not None]
     if not rows:
         return None
     src = f"{fetcher.SOURCE_NAME} as at {reits['as_of']}"
+    base_src = f"{fetcher.SOURCE_NAME} as at {reits.get('ytd_base_as_of')}"
     inception = float(fetcher.INCEPTION_PRICE)
-    figs, sentences = Figures(), []
-    for r in rows:
+    as_at = ordinal(date.fromisoformat(reits["as_of"]))
+    base_at = ordinal(date.fromisoformat(reits["ytd_base_as_of"])) if reits.get("ytd_base_as_of") else None
+    figs = Figures()
+
+    def figures(r: dict[str, Any]) -> tuple[str, str, str, Optional[tuple[str, str, str]]]:
         key = r["reit"].lower()
-        price = figs.add(f"{key}_price", f"{r['name']} unit price", PRICE, fetcher.PRICE_DECIMALS,
-                         {"price": published(r["price"], src)})
+        price = figs.add(f"{key}_price", f"{r['name']} unit price", PRICE, fetcher.PRICE_DECIMALS, {"price": published(r["price"], src)})
         change = figs.add(f"{key}_change", f"{r['name']} change from the inception price", PLAIN_PCT, 1,
                           {"price": published(r["price"], src)}, ["mul", ["div", ["sub", "price", inception], inception], 100])
         word = "gain" if figs.value(f"{key}_change") >= 0 else "loss"
-        sentences.append(f"{r['name']} closed at Kshs {price} per unit, representing a {change} {word} from the Kshs "
-                         f"{inception:.1f} inception price.")
-    return {**computed_block("reits_prices", "REITs weekly performance", " ".join(sentences), figs.items,
+        ytd = None
+        if r.get("ytd_base_price") is not None and base_at is not None:
+            pair = {"price": published(r["price"], src), "base": published(r["ytd_base_price"], base_src)}
+            move = figs.add(f"{key}_ytd", f"{r['name']} year-to-date change", PLAIN_PCT, 1, pair,
+                            ["mul", ["sub", ["div", "price", "base"], 1], 100])
+            was = figs.add(f"{key}_ytd_base", f"{r['name']} unit price at the year end", PRICE, fetcher.PRICE_DECIMALS,
+                           {"base": pair["base"]})
+            ytd = (move, was, direction(figs.value(f"{key}_ytd"), "increased", "decreased", "was unchanged"))
+        return price, change, word, ytd
+
+    acorn = [r for r in rows if r["reit"].startswith("ACORN")]
+    others = [r for r in rows if not r["reit"].startswith("ACORN")]
+    text: list[str] = []
+    if acorn:
+        got = [figures(r) for r in acorn]
+        names = " and ".join(r["name"] for r in acorn)
+        prices = " and ".join(f"Kshs {g[0]}" for g in got)
+        text.append(f"On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), {names} traded at {prices} per "
+                    f"unit, respectively, as at {as_at}.")
+        for n, (r, (price, change, word, ytd)) in enumerate(zip(acorn, got)):
+            if ytd is None:
+                text.append(f"{r['name']} represents a {change} {word} from its Kshs {inception:.1f} inception price.")
+                continue
+            move, was, verb = ytd
+            lead = "On a Year-to-Date (YTD) basis, " if n == 0 else "Similarly, "
+            tail = "representing a cumulative" if n == 0 else "reflecting a"
+            by = f"{verb} by {move}" + (" YTD" if n else "")
+            text.append(f"{lead}{r['name']} unit prices {by} to Kshs {price} as at {as_at} from Kshs {was} as at {base_at}, "
+                        f"{tail} {change} {word} from its Kshs {inception:.1f} inception price.")
+    for r in others:
+        price, change, word, ytd = figures(r)
+        lead = "Meanwhile, " if acorn else ""
+        if ytd is None:
+            text.append(f"{lead}{r['name']} closed at Kshs {price} per unit as at {as_at}, representing a {change} {word} from "
+                        f"its Kshs {inception:.1f} inception price.")
+            continue
+        move, was, verb = ytd
+        text.append(f"{lead}{r['name']} closed at Kshs {price} per unit as at {as_at}; although this represents a {change} {word} "
+                    f"from its Kshs {inception:.1f} inception price, its unit price {verb} by {move} YTD to Kshs {price} as at "
+                    f"{as_at} from Kshs {was} as at {base_at}.")
+    return {**computed_block("reits_prices", "REITs weekly performance", " ".join(text), figs.items,
                              sources=[{"name": fetcher.SOURCE_NAME, "url": reits["source_url"]}]), "sector": "reits"}
 
 

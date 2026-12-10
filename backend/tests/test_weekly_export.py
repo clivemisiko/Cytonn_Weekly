@@ -245,7 +245,7 @@ def test_computed_paragraphs_tables_charts_and_marked_text_are_all_in_the_file(w
     assert "overall subscription rate increasing to 170.4%, higher than the subscription rate of 149.0%" in body
     assert "The average interbank volumes traded decreased by 34.4% to Kshs 9.5 bn from Kshs 14.5 bn" in body
     assert "increasing the most by 75.6 bps to 7.6% from 6.9% recorded the previous week" in body
-    assert "the Kenya Shilling depreciated against the US Dollar by 10.8 bps, to close the week at Kshs 129.8" in body
+    assert "the Kenya Shilling depreciated by 10.8 bps against the US Dollar, to Kshs 129.8" in body
     assert "is 58.3% ahead of its prorated net domestic borrowing target" in body 
     # charts the tool does not draw are placeholders, where the issue puts them; the two it drew are pictures (test_weekly_export_charts.py)
     tbills = text.index("Money Markets, T-Bills Primary Auction")

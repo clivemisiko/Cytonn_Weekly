@@ -370,6 +370,27 @@ def _yields_sentence(figs: Figures, inputs: dict[str, dict]) -> str:
     return f"On yields, {texts[0]}, {texts[1]}, while {texts[2]}."
 
 
+def _mm_yields_sentence(figs: Figures, inputs: dict[str, dict]) -> str:
+    """The money market paragraph's yields as #45.2026 and #46.2026 word them: the 91-day and 364-day papers only,
+    "The yields on the government papers declined, with the yield on the 364-day paper decreasing the most by 1.6 bps to 8.99%
+    from 9.01% recorded the previous week, while the yields on the 91-day papers decreased by 0.3 bps to remain relatively
+    unchanged from the 8.74% recorded the previous week." Papers that moved in different directions keep their own clauses."""
+    parts = [_yield_parts(figs, inputs, t) for t in ("91-day", "364-day")]
+    changes = [x["change"] for x in parts]
+    if not (all(c > 0 for c in changes) or all(c < 0 for c in changes)):
+        c91, c364 = (_yield_clause(figs, x)[1] for x in parts)
+        return f"On government papers, {c91}, while {c364}."
+    up = changes[0] > 0
+    first, second = sorted(parts, key=lambda x: -abs(x["change"]))
+    verb = "increased" if up else "decreased"
+    tail = (f"by {second['bps']} to remain relatively unchanged from the {second['was']} recorded the previous week"
+            if second["now"] == second["was"] else
+            f"by {second['bps']} to {second['now']} from {second['was']} recorded the previous week")
+    return (f"The yields on the government papers {'increased' if up else 'declined'}, with the yield on the {first['tenor']} "
+            f"paper {'increasing' if up else 'decreasing'} the most by {first['bps']} to {first['now']} from {first['was']} "
+            f"recorded the previous week, while the yields on the {second['tenor']} papers {verb} {tail}.")
+
+
 def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulletin.Bulletin]) -> dict[str, Any]:
     title = "Money Markets, T-Bills Primary Auction"
     if bulletin is None:
@@ -754,8 +775,7 @@ def money_market_blocks(inputs: WeeklyInputs, tbill_inputs: Optional[dict[str, d
                      flag=PLACEMENTS_FLAG)
     text = [f"In the money markets, 3-month bank placements ended the week at {place} (based on rates offered by various banks)."]
     if tbill_inputs is not None:
-        c91, c364 = (_yield_clause(figs, _yield_parts(figs, tbill_inputs, t))[1] for t in ("91-day", "364-day"))
-        text.append(f"On government papers, {c91}, while {c364}.")
+        text.append(_mm_yields_sentence(figs, tbill_inputs))
     else:
         warnings.append("Money Market Performance: the T-bill yields are left out (the bulletin's Table 4 was not available).")
     cytonn = next((f for f in table["funds"] if " ".join(str(f["fund"].value).split()).lower().startswith(fi_workbook.CYTONN_FUND)), None)
@@ -887,9 +907,14 @@ def liquidity_block(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         change = figs.value("rate_bps") if places else 0.0
         if not places:
             figs.hide("rate_bps")
-        text.append(f"During the week, liquidity in the money markets {direction(change, 'tightened', 'eased', 'was unchanged')}, "
+        was_rate = figs.add("rate_last", "Average interbank rate, previous week", PLAIN_PCT, 1,
+                            {k: rate_in[k] for k in last_names}, ["mean", *last_names])
+        text.append(f"During the week, liquidity in the money markets {direction(change, 'tightened', 'eased', 'was unchanged')} "
                     f"with the average interbank rate {direction(change, 'increasing', 'decreasing', 'unchanged')}"
-                    + (f" by {bps} to" if change else " at") + f" {rate}{cause}.")
+                    + (f" by {bps} to {rate} from {was_rate} recorded the previous week" if change else f" at {rate}")
+                    + f"{cause}.")
+        if not change:
+            figs.hide("rate_last")
     else:
         kesonia = figs.add("kesonia", "KESONIA, weekly average", PLAIN_PCT, 2, {"kesonia": published(this_week["kesonia"], src)})
         text.append(f"During the week, the Kenya Shilling Overnight Interbank Average (KESONIA) averaged {kesonia}{cause}.")
@@ -1121,8 +1146,8 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         else:
             biggest = max(moves, key=lambda m: m[0])
             name, bps, now, was = figures("biggest", biggest)
-            text = (f"During the week, the yields on Kenya's Eurobonds were on {trend} trajectory, with the yield on the "
-                    f"{name} {direction(biggest[2] - biggest[3], 'increasing', 'decreasing')} the most by {bps} to {now} from "
+            text = (f"During the week, the yields on the Eurobonds were on {trend} trajectory with the yield on the "
+                    f"{name}, {direction(biggest[2] - biggest[3], 'increasing', 'decreasing')} the most by {bps} to {now} from "
                     f"{was} recorded the previous week. {tail}")
         blocks.append(computed_block("eurobonds", title, text, figs.items,
                                      sources=[{"name": _bulletin_src(6), "url": cbk_bulletin.LISTING}]
@@ -1259,8 +1284,8 @@ def shilling_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         close = figs.add("rate", f"Shilling per US dollar, {week.as_at:%A}", PLAIN, 1, {"friday": now})
         prev = figs.add("previous_rate", f"Shilling per US dollar, previous {week.previous_as_at:%A}", PLAIN, 1, {"last_friday": was})
         moved = figs.value("week_bps")
-        text = [f"During the week, the Kenya Shilling {direction(moved, 'depreciated', 'appreciated', 'was unchanged')} against the "
-                f"US Dollar by {bps}, to close the week at Kshs {close}, from Kshs {prev} recorded the previous week."]
+        text = [f"During the week, the Kenya Shilling {direction(moved, 'depreciated', 'appreciated', 'was unchanged')} by {bps} "
+                f"against the US Dollar, to Kshs {close} from the Kshs {prev} recorded the previous week."]
         # The year's first and last rates are taken from CBK's own table when it answered; the typed sheet
         # is only the fallback (it can hold days CBK published no rate for).
         known = sorted(rates) if rates else sorted(set(typed_rates) | set(bulletin.exchange_rates if bulletin else {}))
@@ -1280,7 +1305,7 @@ def shilling_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
                               ["mul", pct_change("year_close", "year_first"), 100],
                               note=f"{last_year[0].isoformat()} to {last_year[-1].isoformat()}.")
                 ly_v = figs.value("last_year_bps")
-                sentence += (f", compared to the {ly} {direction(ly_v, 'depreciation', 'appreciation', 'change')} recorded in "
+                sentence += (f", as compared to the {ly} {direction(ly_v, 'depreciation', 'appreciation', 'change')} recorded in "
                              f"{week.as_at.year - 1}")
             text.append(sentence + ".")
         else:
@@ -1308,9 +1333,14 @@ def shilling_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
                              ratio_pct("north_america", "month_total"))
             diff = figs.value("remittances_12m") - figs.value("remittances_prior_12m")
             month = f"{_MONTHS[latest['month'] - 1]} {latest['year']}"
-            support.append(f"Diaspora remittances standing at a cumulative USD {total} mn in the twelve months to {month}, "
+            pct = figs.add("remittances_change", "Diaspora remittances, change over the twelve months", PLAIN_PCT, 1,
+                           {**this, **prior}, ["mul", ["sub", ["div", ["sum", *this], ["sum", *prior]], 1], 100])
+            support.append(f"Diaspora remittances {direction(diff, 'increased', 'decreased', 'were unchanged')} by {pct} to a "
+                           f"cumulative USD {total} mn in the twelve months to {month}, "
                            f"{direction(diff, 'higher than', 'lower than', 'unchanged from')} the USD {before} mn recorded over the "
-                           f"same period a year earlier. In the {month} figures, North America accounted for {share} of remittances.")
+                           f"same period in {latest['year'] - 1}. These have continued to cushion the shilling against further "
+                           f"depreciation. In the {month} diaspora remittances figures, North America accounted for {share} of "
+                           "remittances to Kenya in the period.")
         else:
             warnings.append("Kenya Shilling: the remittances bullet is left out; fewer than 24 months are listed.")
     reserves_text = None
@@ -1326,18 +1356,20 @@ def shilling_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         cell = next((typed_reserves[d] for d in reversed(week.report_dates) if d in typed_reserves), {}).get("usd_bn")
         usd = {"reserves": published(latest["usd_mn"], src, second=typed_second(cell, WB, 1000), decimals=0),
                "previous": published(earlier["usd_mn"], src)}
-        level = figs.add("reserves", "Forex reserves (USD mn)", PLAIN, 1, {"reserves": usd["reserves"]})
+        level = figs.add("reserves", "Forex reserves (USD bn)", PLAIN, 1, {"reserves": usd["reserves"]}, ["div", "reserves", 1000])
         cover = figs.add("import_cover", "Months of import cover", PLAIN, 1, {"months": published(latest["months"], src)})
-        support.append(f"Forex reserves currently at USD {level} mn (equivalent to {cover} months of import cover), above the "
-                       "statutory requirement of maintaining at least 4.0 months of import cover.")
+        support.append(f"Improved forex reserves currently at USD {level} bn (equivalent to {cover}-months of import cover), which is "
+                       "above the statutory requirement of maintaining at least 4.0-months of import cover and above the EAC "
+                       "region's convergence criteria of 4.5-months of import cover")
         change = figs.add("reserves_change", "Forex reserves, change over the week", PLAIN_PCT, 1, usd, pct_change("reserves", "previous"))
-        before = figs.add("previous_reserves", "Forex reserves, previous week (USD mn)", PLAIN, 1, {"previous": usd["previous"]})
+        before = figs.add("previous_reserves", "Forex reserves, previous week (USD bn)", PLAIN, 1, {"previous": usd["previous"]},
+                          ["div", "previous", 1000])
         moved = figs.value("reserves_change")
         reserves_text = (f"Kenya's forex reserves {direction(moved, 'increased', 'decreased', 'were unchanged')} by {change} during "
-                         f"the week to USD {level} mn, from USD {before} mn recorded the previous week, equivalent to {cover} months "
-                         "of import cover.")
+                         f"the week to USD {level} bn from USD {before} bn recorded the previous week, equivalent to {cover} months "
+                         "of import cover, and above the statutory requirement maintaining at least 4.0-months of import cover.")
     if support:
-        body = "We expect the shilling to be supported by:\n\n" + "\n".join(f"{n}. {s}" for n, s in enumerate(support, 1))   # numbered, as the issue prints it
+        body = "We expect the shilling to be supported by:\n\n" + "\n".join(f"{n}. {s}" for n, s in zip(("i", "ii", "iii"), support))   # lower-case Roman, as the issue prints it
         if reserves_text:
             body += "\n\n" + reserves_text
         blocks.append(computed_block("shilling_support", "Kenya Shilling: support, and the week's reserves", body, figs.items,
