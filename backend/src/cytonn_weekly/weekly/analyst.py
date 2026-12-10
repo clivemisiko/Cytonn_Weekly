@@ -325,7 +325,7 @@ TABLE_LIST = (
           "The fixed income team (a bond redemption CBK prints on no auction result)",
           "Net domestic borrowing against the pro-rated target",
           (Column("date", "Value date", DATE), Column("bond", "Bond", TEXT),
-           Column("amount", "Amount redeemed", unit="Kshs mn", lo=0.01, hi=2_000_000),
+           Column("amount", "Amount redeemed", unit="Kshs mn", lo=0, hi=2_000_000),
            # Optional only so a row saved before these were asked for (2026-11-24) still reads; a pasted line needs all six.
            Column("source", "Source", TEXT, required=False, max_chars=200),
            Column("confirmed_by", "Confirmed by", TEXT, required=False),
@@ -333,7 +333,7 @@ TABLE_LIST = (
           "A bond that matures on a day with no bond auction is on no CBK result file. One a line: value date, bond, the amount "
           "redeemed in Kshs mn (the amount outstanding at maturity, as shown on the NSE Implied Yields sheet, which may "
           "differ from the face value at issue), the source, who confirmed it (one word, or separate the columns with tabs) and "
-          "the day they confirmed it. Each row is subtracted on its value date in the log built from CBK's results, as analyst "
+          "the day they confirmed it. Type 0 for a maturity the team confirms redeemed nothing (it answers the question and subtracts nothing). Each row is subtracted on its value date in the log built from CBK's results, as analyst "
           "input, labelled \"typed, not on a release\". It is kept in the history store and counts in every later draft of the "
           "fiscal year, labelled \"from the history store\", until it is retired here. It is not added to an auction log typed "
           "above: put the redemption in that log.",

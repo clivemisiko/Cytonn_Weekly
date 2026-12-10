@@ -187,6 +187,11 @@ def test_the_maturity_of_12_october_with_nothing_typed_is_asked_about_and_adds_n
     assert block["rows"][-1]["redemptions_kes_m"] == "-" and any("Other bond redemptions" in n for n in block["notes"])
 
 
+def test_a_typed_zero_answers_the_question_and_subtracts_nothing():
+    before, log = log_next(), log_next(typed_redemptions=[typed(0)])
+    assert log.unaccounted == [] and before.net_kes_m == log.net_kes_m
+
+
 def test_a_typed_row_counts_on_its_date_is_labelled_and_answers_the_question():
     before, log = log_next(), log_next(typed_redemptions=[typed(9000.5)])
     assert log.unaccounted == [] and log.typed == 1 and log.counted == before.counted
@@ -286,10 +291,10 @@ def test_the_form_holds_other_bond_redemptions_as_a_list_of_rows(root):
     assert item(root)["rows"] is None
 
 
-def test_a_row_must_be_in_the_fiscal_year_positive_and_listed_once(root):
+def test_a_row_must_be_in_the_fiscal_year_not_negative_and_listed_once(root):
     assert "2026-06-30 is not in the fiscal year (2026-07-01 to 2027-06-30)" in refused(root, f"2026-06-30 TEST3/2026/03 100{TAIL}")
     assert "2027-07-01 is not in the fiscal year" in refused(root, f"2027-07-01 TEST3/2026/03 100{TAIL}")
-    for bad in ("0", "-15420.55", "(15420.55)"):
+    for bad in ("-15420.55", "(15420.55)"):
         assert "Other bond redemptions" in refused(root, f"2026-10-12 TEST3/2026/03 {bad}{TAIL}")
     assert "TEST3/2026/03 on 2026-10-12 appears twice" in refused(
         root, f"2026-10-12 test3/2026/03 100{TAIL}\n2026-10-12 TEST3/2026/03 200{TAIL}")
@@ -303,7 +308,7 @@ def test_a_row_must_be_in_the_fiscal_year_positive_and_listed_once(root):
 def test_the_api_takes_the_rows_and_refuses_a_bad_one(tmp_path):
     client = TestClient(create_app(db_path=tmp_path / "app.db", load_dotenv=False, inputs_root=tmp_path / "data" / "weekly"))
     url = "/api/inputs/weekly/2026-10-09/analyst"
-    bad = client.put(url, params={"section": "fixed_income"}, json={"tables": {TABLE: {"text": f"2026-10-12 TEST3/2026/03 0{TAIL}"}}})
+    bad = client.put(url, params={"section": "fixed_income"}, json={"tables": {TABLE: {"text": f"2026-10-12 TEST3/2026/03 -1{TAIL}"}}})
     assert bad.status_code == 422 and "Other bond redemptions" in json.dumps(bad.json())
     ok = client.put(url, params={"section": "fixed_income"}, json={"tables": {TABLE: {"text": f"2026-10-12 TEST3/2026/03 9000.5{TAIL}"}}})
     assert ok.status_code == 200

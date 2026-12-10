@@ -135,6 +135,13 @@ def test_a_stored_redemption_answers_the_maturity_question_and_none_leaves_it_as
     assert log_row(review, nb.STORED_LABEL, MATURITY["date"], MATURITY["bond"]) is not None
 
 
+def test_a_stored_zero_answers_the_maturity_question_in_later_drafts(root):
+    ref = f"Net domestic borrowing log: {MATURITY['date']} {MATURITY['bond']} maturity"
+    type_on(root, WEEK, f"{MATURITY['date']}  {MATURITY['bond']}  0  Team: nothing redeemed  Tester  2026-10-02")
+    review = draft(root, extra_maturities=[MATURITY])
+    assert not any(i.ref == ref for i in items(review, "Net domestic borrowing log:"))
+
+
 def test_with_the_constant_off_a_workbook_log_is_never_set_beside_cbks(monkeypatch):
     class Cell:
         def __init__(self, number):
