@@ -1,4 +1,3 @@
-import { type ChatApi, parseJob, parseListing } from "./chat";
 import { fileNameOf } from "./rows";
 import type {
   AddedSource,
@@ -453,44 +452,11 @@ export const getExportStatus = (period: string) => request<ExportStatus>(exportP
 /** Every fully approved weekly week, newest first, and the week the overview opens on. */
 export const getPreviousWeeks = () => request<PreviousWeeks>("/api/previous/weekly");
 
-// ---- The analyst chat (one conversation per report, period and section) ----
+// ---- What a section needs for the week ----
 
-const unexpected = () => new ApiError("The server's answer about the conversation was not in the shape this page expects. Reload the page, and tell the team if it happens again.", null);
-const jobBody = (body: unknown) => (body as { job?: unknown } | null)?.job;
-
-/** What the section needs for the week, worked out now (not the saved card). The page checks the shape (parseReadiness in chatcards.ts). */
-export const getReadiness = (jobId: number) => request<{ readiness: unknown }>(`/api/jobs/${jobId}/readiness`);
-
-/** The same check for a section and week with no conversation (the prepare page): it opens no job and calls no model.
- *  `conversation` says whether a conversation for them already holds more than its recorded snapshot. */
+/** What the section needs for the week, worked out now. It opens no job and calls no model. The page checks the shape (parseReadiness in chatcards.ts). */
 export const getSectionReadiness = (section: string, period: string) =>
-  request<{ readiness: unknown; conversation: boolean }>(`/api/sections/${encodeURIComponent(section)}/readiness?${new URLSearchParams({ period }).toString()}`);
-
-/** The four calls the chat page makes. Each answer is checked whole; one that is not as expected is an error, never half used. */
-export const chatApi: ChatApi = {
-  async open(section, period) {
-    const body = await request<{ job: unknown; created?: boolean }>("/api/jobs", { method: "POST", body: JSON.stringify({ section, report_type: "weekly", period }) });
-    const job = parseJob(body.job);
-    if (!job) throw unexpected();
-    return { job, created: body.created === true };
-  },
-  async list(jobId, after) {
-    const got = parseListing(await request<unknown>(`/api/jobs/${jobId}/messages?after=${after}`));
-    if (!got) throw unexpected();
-    return got;
-  },
-  async send(jobId, content) {
-    const body = await request<{ seq?: unknown; job?: unknown }>(`/api/jobs/${jobId}/messages`, { method: "POST", body: JSON.stringify({ content }) });
-    const job = parseJob(body.job);
-    if (!job || typeof body.seq !== "number") throw unexpected();
-    return { seq: body.seq, job };
-  },
-  async raise(jobId) {
-    const job = parseJob(jobBody(await request<unknown>(`/api/jobs/${jobId}/raise-budget`, { method: "POST" })));
-    if (!job) throw unexpected();
-    return { job };
-  },
-};
+  request<{ readiness: unknown }>(`/api/sections/${encodeURIComponent(section)}/readiness?${new URLSearchParams({ period }).toString()}`);
 
 /** The weekly report as a Word file: every section whose draft is finished, approved or not. 409 when none is. */
 export const exportWeekly = (period: string) => postForFile(exportPath(period), "cytonn-weekly.docx");

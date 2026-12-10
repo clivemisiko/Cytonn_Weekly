@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SHOW_CHAT } from "../../frontend/src/lib/features";
+const SHOW_CHAT = false;
 import { API, REPO } from "./helpers";
 
 // The prepare page, which every section shows while it has no draft. Every figure here is invented, and each test takes

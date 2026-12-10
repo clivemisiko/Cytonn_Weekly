@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FOCUS_ON_OLD_PAGE, GROUPS, NOT_JUDGED, draftCard, hasDraftWork, openView, flaggedOf, hasNeeds, needsYou, parseReadiness, parseReviewSnapshot, snipLine, sourceRows, sourcesLine, typedProblem, captureSteps, unsavedSteps, weekOf } from "./chatcards";
+import { FOCUS_ON_OLD_PAGE, GROUPS, NOT_JUDGED, draftCard, hasDraftWork, openView, flaggedOf, hasNeeds, needsYou, parseReadiness, snipLine, sourceRows, sourcesLine, typedProblem, captureSteps, unsavedSteps, weekOf } from "./chatcards";
 import type { AppConfig, Drafting, Review, SectionSummary } from "./types";
 
 const entry = (key: string, over: Record<string, unknown> = {}) => ({ kind: "upload", key, label: key.toUpperCase(), why: "not uploaded", ...over });
@@ -124,20 +124,6 @@ describe("the needs you card", () => {
   it("has nothing to offer when only in-place, fetched and optional items are left", () => {
     const n = needsYou(parseReadiness(data({ groups: { in_place: [entry("a")], optional: [entry("b")], fetched: [entry("c")] } }))!);
     expect(hasNeeds(n)).toBe(false);
-  });
-});
-
-describe("the review summary card", () => {
-  const card = { type: "review_summary", review_id: 12, is_dev_draft: true, data: { decision: null, counts: { flagged: 1, not_auto_verified: 2, clean: 3 }, items: [{ index: 4, ref: "yield", status: "flagged" }] } };
-
-  it("reads the counts, the dev mark and the items to look at", () => {
-    expect(parseReviewSnapshot(card)).toEqual({ reviewId: 12, isDev: true, decision: null, counts: { flagged: 1, notAuto: 2, clean: 3 }, items: [{ index: 4, ref: "yield", status: "flagged" }] });
-    expect(parseReviewSnapshot({ ...card, is_dev_draft: false })?.isDev).toBe(false);
-  });
-
-  it("refuses a card with no review number or no counts", () => {
-    expect(parseReviewSnapshot({ ...card, review_id: "12" })).toBeNull();
-    expect(parseReviewSnapshot({ type: "review_summary", review_id: 1, data: {} })).toBeNull();
   });
 });
 
@@ -269,24 +255,18 @@ describe("openView: which view a section opens on", () => {
     { name: "a failed draft, none before", state: "not_drafted", work: true },
     { name: "a draft from an earlier week only", state: "in_review", work: false },
   ];
-  const shown = (view: string, s: { state: string; work: boolean }) => openView({ showChat: true, prepares: true, view, ...s });
-  const hidden = (view: string, s: { state: string; work: boolean }) => openView({ showChat: false, prepares: true, view, ...s });
+  const open = (view: string, s: { work: boolean }) => openView({ prepares: true, view, work: s.work });
 
   for (const s of STATES) {
-    it(`the chat hidden, ${s.name}: the prepare page unless the conversation view is asked for and has a draft card`, () => {
-      expect(hidden("", s)).toBe("prepare");
-      expect(hidden("prepare", s)).toBe("prepare");
-      expect(hidden("conversation", s)).toBe(s.work ? "conversation" : "prepare");
-    });
-    it(`the chat shown, ${s.name}: as before`, () => {
-      expect(shown("", s)).toBe(s.state === "not_drafted" ? "prepare" : "conversation");
-      expect(shown("prepare", s)).toBe("prepare");
-      expect(shown("conversation", s)).toBe("conversation");
+    it(`${s.name}: the prepare page unless the conversation view is asked for and has a draft card`, () => {
+      expect(open("", s)).toBe("prepare");
+      expect(open("prepare", s)).toBe("prepare");
+      expect(open("conversation", s)).toBe(s.work ? "conversation" : "prepare");
     });
   }
 
-  it("a section that is not a prepare section keeps the conversation view either way", () => {
-    for (const showChat of [true, false]) expect(openView({ showChat, prepares: false, view: "", state: "not_drafted", work: false })).toBe("conversation");
+  it("a section that is not a prepare section keeps the conversation view", () => {
+    expect(openView({ prepares: false, view: "", work: false })).toBe("conversation");
   });
 
   it("hasDraftWork: a draft entry of any kind, or this week's review, and nothing else", () => {

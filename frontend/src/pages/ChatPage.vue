@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { PhCaretRight, PhPauseCircle, PhUser } from "@phosphor-icons/vue";
-import { computed, nextTick, onUnmounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { PhCaretRight } from "@phosphor-icons/vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import CytonnMark from "@/components/brand/CytonnMark.vue";
 import FullView from "@/components/chat/FullView.vue";
 import LiveCards from "@/components/chat/LiveCards.vue";
 import PreparePage from "@/components/chat/PreparePage.vue";
-import ReadinessCard from "@/components/chat/ReadinessCard.vue";
-import ReviewSummaryCard from "@/components/chat/ReviewSummaryCard.vue";
 import FieldHint from "@/components/help/FieldHint.vue";
 import PageGrid from "@/components/nav/PageGrid.vue";
 import ActivityPanel from "@/components/review/ActivityPanel.vue";
@@ -20,10 +17,8 @@ import Notice from "@/components/review/Notice.vue";
 import Button from "@/components/ui/Button.vue";
 import { FIELD, LINK } from "@/components/ui/button";
 import * as api from "@/lib/api";
-import { type ChatCard, composerOff, createConversation, statusLine, toolLine } from "@/lib/chat";
-import { PREPARE_SECTIONS, hasDraftWork, openView, parseReadiness, parseReviewSnapshot } from "@/lib/chatcards";
+import { PREPARE_SECTIONS, hasDraftWork, openView } from "@/lib/chatcards";
 import { attentionList, draftAgainOff, draftingFor, draftingList, isLive, reportCounts, stateTally, useDraftingPoll } from "@/lib/drafting";
-import { SHOW_CHAT } from "@/lib/features";
 import { friendlyDate } from "@/lib/format";
 import { BACK_NONE, type BackTarget, chooserHref, useBack } from "@/lib/nav";
 import { APPROVED_BANNER, fullyApproved, openingWeek, weekChoiceLabel } from "@/lib/previous";
@@ -47,10 +42,6 @@ const overview = shallowRef<Overview | null>(null);
 const problem = ref<string | null>(null);
 const loading = ref(true);
 const full = ref<{ reviewId: number; index: number | null } | null>(null); // the aside's read-only view; declared before load() runs
-
-const convo = createConversation(api.chatApi);
-const { job, messages, notice, lost, sending } = convo;
-onUnmounted(convo.stop);
 
 // The report in the address: weekly (named by its week) unless ?report= names another type, with its period and edition.
 const reportType = computed<ReportType>(() => (REPORT_TYPES as readonly string[]).includes(first(route.query.report)) ? (first(route.query.report) as ReportType) : "weekly");
@@ -81,13 +72,8 @@ const viewTo = (v: "prepare" | "conversation") => `/chat?${new URLSearchParams({
 const drafting = computed(() => (overview.value && current.value ? draftingFor(draftingList(overview.value), current.value.slug, report.value) : null));
 const work = computed(() => !!current.value && hasDraftWork(current.value, drafting.value));
 const preparing = computed(
-  () => openView({ showChat: SHOW_CHAT, prepares: prepares.value, view: view.value, state: state.value, work: work.value }) === "prepare",
+  () => openView({ prepares: prepares.value, view: view.value, work: work.value }) === "prepare",
 );
-
-// The hidden page a chat button opens (the inputs form, the snips and sources, the Focus topic); there it shows "Back to chat".
-const status = computed(() => statusLine(job.value));
-const off = computed(() => composerOff(job.value, config.value, sending.value));
-const used = computed(() => (job.value ? job.value.input_tokens + job.value.output_tokens : 0));
 
 function choose(next: string | null) {
   full.value = null;
@@ -151,14 +137,10 @@ async function load() {
     }
     overview.value = await api.getOverview(report.value);
     shell.setOverview(overview.value); // the rail takes the same payload
-    // The chat hidden, a conversation view with no draft card would show only its back link: the address says prepare instead.
-    if (!SHOW_CHAT && view.value === "conversation" && preparing.value) return void router.replace(viewTo("prepare"));
-    // A section with a finished review is read on the review screen, never on this conversation page.
-    if (!SHOW_CHAT && view.value === "conversation" && toReview()) return;
-    const wanted = slug.value;
-    // The prepare page opens no conversation: it reads the section's readiness on its own.
-    if (wanted && !preparing.value && overview.value.sections.some((s) => s.slug === wanted && s.available)) await convo.open(wanted, period.value);
-    else convo.stop();
+    // A draft view with no draft card would show only its back link: the address says prepare instead.
+    if (view.value === "conversation" && preparing.value) return void router.replace(viewTo("prepare"));
+    // A section with a finished review is read on the review screen, never on this page.
+    if (view.value === "conversation" && toReview()) return;
   } catch (err) {
     overview.value = null; // never a report other than the one the address names
     problem.value = err instanceof Error ? err.message : String(err);
@@ -182,11 +164,10 @@ function toReview(): boolean {
   void router.replace(screenHref(report.value, { review: run.run_id }));
   return true;
 }
-/** A draft ended: its review is saved, so the page goes to the review screen (the conversation view reads its new messages first). */
+/** A draft ended: its review is saved, so the page goes to the review screen. */
 async function draftEnded() {
-  convo.refresh();
   await changed();
-  if (!SHOW_CHAT) toReview();
+  toReview();
 }
 async function changed() {
   shell.invalidate();
@@ -236,33 +217,6 @@ useDraftingPoll(
 );
 
 const openFull = (reviewId: number, index?: number | null) => (full.value = { reviewId, index: index ?? null });
-
-// A saved card is read into its own shape here, once; one that is not as expected is shown by its name only.
-const rows = computed(() =>
-  messages.value.map((m) => ({
-    m,
-    cards: (m.cards ?? []).map((c: ChatCard) => {
-      if (c.type === "readiness") return { type: c.type, readiness: parseReadiness(c.data) } as const;
-      if (c.type === "review_summary") return { type: c.type, snapshot: parseReviewSnapshot(c) } as const;
-      return { type: c.type } as const;
-    }),
-  })),
-);
-
-const draft = ref("");
-async function submit() {
-  if (off.value || !draft.value.trim()) return;
-  if (await convo.send(draft.value)) draft.value = "";
-}
-
-const end = useTemplateRef<HTMLElement>("end");
-watch(
-  () => messages.value.length,
-  async () => {
-    await nextTick();
-    end.value?.scrollIntoView({ block: "end", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  },
-);
 
 useShellRibbon(() => (config.value?.dev_mode ? config.value.dev_mode_label : null));
 useShellHere(() => (slug.value ? { view: "section", slug: slug.value } : null));
@@ -333,7 +287,7 @@ useBack((): BackTarget => (slug.value ? { kind: "go", to: "the section list", go
           </Notice>
 
           <section aria-labelledby="chat-sections" class="space-y-2">
-            <h2 id="chat-sections" :class="current ? 'text-xs font-bold text-foreground' : 'text-xl font-semibold tracking-tight text-cw-accent'">{{ current ? "Sections" : SHOW_CHAT ? "Choose what to talk about" : "Choose a section" }}</h2>
+            <h2 id="chat-sections" :class="current ? 'text-xs font-bold text-foreground' : 'text-xl font-semibold tracking-tight text-cw-accent'">{{ current ? "Sections" : "Choose a section" }}</h2>
             <ul class="flex flex-wrap gap-2.5">
               <li :class="!current && 'basis-full pb-2'">
                 <Button variant="ghost" :class="current ? SECTION_BTN : START_BTN" :disabled="!sections.some((s) => s.available)" @click="wholeReport">Whole report</Button>
@@ -383,50 +337,7 @@ useBack((): BackTarget => (slug.value ? { kind: "go", to: "the section list", go
             <h2 id="chat-title" class="text-2xl font-normal tracking-tight text-cw-accent">{{ current.title }}</h2>
             <RouterLink v-if="prepares" :to="viewTo('prepare')" :class="['inline-flex min-h-11 items-center text-sm', LINK]">Back to sources and inputs</RouterLink>
 
-            <Notice v-if="notice" tone="flag" role="alert" class="font-medium">{{ notice }}</Notice>
-            <Notice v-if="lost" tone="warn" role="alert">{{ lost }}</Notice>
-
-            <ol v-if="SHOW_CHAT" role="log" aria-label="Conversation" class="space-y-4">
-              <li v-for="{ m, cards } in rows" :key="m.seq">
-                <p v-if="m.role === 'tool'" class="pl-15 text-sm text-muted-foreground">{{ toolLine(m) }}</p>
-                <div v-else class="flex items-start gap-4">
-                  <span v-if="m.role === 'user'" class="mt-1 flex size-11 shrink-0 items-center justify-center rounded-full border" aria-hidden="true">
-                    <PhUser weight="fill" class="size-3.5" />
-                  </span>
-                  <span v-else class="mt-1" aria-hidden="true"><CytonnMark avatar :size="44" /></span>
-                  <div class="min-w-0 flex-1 space-y-2 rounded-3xl px-4 py-3.5" :class="m.role === 'user' ? 'bg-cw-bubble' : 'bg-cw-assistant'">
-                    <p class="sr-only">{{ m.role === "user" ? "You" : "Assistant" }}</p>
-                    <p v-if="m.content" class="max-w-[70ch] whitespace-pre-wrap text-base leading-7 [overflow-wrap:anywhere]">{{ m.content }}</p>
-                    <template v-for="(c, i) in cards" :key="i">
-                      <ReadinessCard v-if="c.type === 'readiness' && c.readiness" :readiness="c.readiness" :title="current.title" :at="m.created_at" />
-                      <ReviewSummaryCard v-else-if="c.type === 'review_summary' && c.snapshot" :snapshot="c.snapshot" :title="current.title" :at="m.created_at" @full="openFull" />
-                      <p v-else class="text-sm text-muted-foreground">Card: {{ c.type.replace(/_/g, " ") }}</p>
-                    </template>
-                  </div>
-                </div>
-              </li>
-            </ol>
-
-            <div v-if="SHOW_CHAT && status?.kind === 'working'" class="flex items-start gap-4">
-              <span class="mt-1" aria-hidden="true"><CytonnMark avatar :size="44" /></span>
-              <div role="status" class="flex h-[4.375rem] w-[6.875rem] items-end justify-center gap-2.5 rounded-3xl bg-cw-assistant pb-4">
-                <span class="sr-only">{{ status.text }}</span>
-                <span v-for="d in 3" :key="d" class="typing-dot size-2.5 rounded-full bg-cw-dots" :style="{ animationDelay: `${(d - 1) * 160}ms` }" aria-hidden="true" />
-              </div>
-            </div>
-            <Notice v-else-if="SHOW_CHAT && status" tone="info" role="status">
-              <span class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <span class="inline-flex items-center gap-1.5">
-                  <PhPauseCircle weight="bold" class="size-4" aria-hidden="true" />
-                  {{ status.text }}
-                </span>
-                <Button v-if="status.canRaise" variant="outline" @click="convo.raise()">Raise the budget</Button>
-              </span>
-            </Notice>
-
             <LiveCards
-              v-if="job"
-              :job="job"
               :section="current"
               :report="report"
               :drafting="drafting"
@@ -438,27 +349,6 @@ useBack((): BackTarget => (slug.value ? { kind: "go", to: "the section list", go
               @full="openFull"
               @close="choose(null)"
             />
-
-            <form v-if="SHOW_CHAT" class="space-y-2" @submit.prevent="submit">
-              <label for="chat-message" class="sr-only">Message</label>
-              <div class="rounded-[2.5rem] border border-input p-2 focus-within:ring-[3px] focus-within:ring-ring/50">
-                <div class="flex items-end gap-2 rounded-[2rem] bg-card py-1 pr-2 pl-5 shadow-sm">
-                  <textarea
-                    id="chat-message"
-                    v-model="draft"
-                    rows="2"
-                    maxlength="2000"
-                    placeholder="Ask about this section"
-                    class="min-h-13 min-w-0 flex-1 resize-none border-0 bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
-                    :aria-describedby="off ? 'chat-off' : undefined"
-                    @keydown.enter.exact.prevent="submit"
-                  />
-                  <Button type="submit" class="mb-1.5 rounded-full bg-cw-button text-cw-button-fg hover:bg-cw-button hover:opacity-90 disabled:bg-muted disabled:text-muted-foreground" :disabled="off !== null || !draft.trim()">Send</Button>
-                </div>
-              </div>
-              <p v-if="off" id="chat-off" class="text-sm text-muted-foreground">{{ off }}</p>
-            </form>
-            <div ref="end" aria-hidden="true" />
             </template>
           </section>
         </template>
@@ -471,17 +361,10 @@ useBack((): BackTarget => (slug.value ? { kind: "go", to: "the section list", go
           <dd>{{ current.title }}</dd>
           <dt class="eyebrow">Week</dt>
           <dd>{{ period }}</dd>
-          <!-- The chat assistant's own model calls and tokens (jobs.add_usage); a draft's are counted apart, in draft_usage. -->
-          <template v-if="SHOW_CHAT && job">
-            <dt class="eyebrow">Model calls</dt>
-            <dd class="font-mono">{{ job.calls_used }} of {{ job.call_budget }}</dd>
-            <dt class="eyebrow">Tokens</dt>
-            <dd class="font-mono">{{ used.toLocaleString("en-GB") }} of {{ job.token_budget.toLocaleString("en-GB") }}</dd>
-          </template>
         </dl>
         <!-- .rail-stack flattens the aside's direct children, so the tint sits one level in. -->
         <div v-else-if="overview"><div class="space-y-5 rounded-3xl bg-cw-bubble p-6">
-          <p class="text-sm text-foreground">{{ SHOW_CHAT ? "Choose a section to start. Each section is its own conversation." : "Choose a section to start." }}</p>
+          <p class="text-sm text-foreground">Choose a section to start.</p>
 
           <!-- The report in figures, counted from the overview's payload (reportCounts in lib/drafting). -->
           <dl role="group" aria-label="This report in figures" class="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border">

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { SHOW_CHAT } from "../../frontend/src/lib/features";
+const SHOW_CHAT = false;
 import { draftAnyway, reviewHeading } from "./helpers";
 
 /**

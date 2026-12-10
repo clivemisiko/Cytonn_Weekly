@@ -4,7 +4,6 @@ import ExportBar from "@/components/review/ExportBar.vue";
 import ExportNotices from "@/components/review/ExportNotices.vue";
 import Notice from "@/components/review/Notice.vue";
 import * as api from "@/lib/api";
-import type { Job } from "@/lib/chat";
 import { draftCard, hasNeeds, needsYou, parseReadiness, type Readiness } from "@/lib/chatcards";
 import { type Step, itemSteps, openingStep } from "@/lib/prepare";
 import type { AnalystForm, AppConfig, Drafting, ExportStatus, ReportChoice, Review, SectionSummary } from "@/lib/types";
@@ -16,7 +15,6 @@ import SourcesCard from "./SourcesCard.vue";
 import InputSteps from "./InputSteps.vue";
 
 const props = defineProps<{
-  job: Job;
   section: SectionSummary;
   report: ReportChoice;
   drafting: Drafting | null;
@@ -29,7 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** A button changed something: the page reads the report again so the rail and the overview never show the old state. */
   changed: [];
-  /** A draft ended: the conversation reads its new messages (the review summary card the code saved). */
+  /** A draft ended: the page reads the report again. */
   draftEnded: [];
   full: [reviewId: number, index: number | null];
   close: [];
@@ -46,7 +44,7 @@ let generation = 0;
 async function read() {
   const mine = ++generation;
   try {
-    const got = parseReadiness(((await api.getReadiness(props.job.job_id)) as { readiness: unknown }).readiness);
+    const got = parseReadiness(((await api.getSectionReadiness(props.section.slug, props.report.period)) as { readiness: unknown }).readiness);
     if (mine === generation) {
       readiness.value = got;
       readinessProblem.value = got ? null : "The readiness check came back in a shape this page does not know.";
@@ -67,7 +65,7 @@ async function read() {
   }
 }
 
-watch(() => [props.tick, props.job.job_id, props.section.latest?.run_id, props.section.latest?.decision], read, { immediate: true });
+watch(() => [props.tick, props.section.slug, props.report.period, props.section.latest?.run_id, props.section.latest?.decision], read, { immediate: true });
 onUnmounted(() => generation++);
 
 const needs = computed(() => (readiness.value ? needsYou(readiness.value) : null));
@@ -76,7 +74,7 @@ const needs = computed(() => (readiness.value ? needsYou(readiness.value) : null
 const form = shallowRef<AnalystForm | null>(null);
 const typedSteps = shallowRef<Step[] | null>(null);
 const liveTitle = ref<HTMLElement | null>(null);
-watch(() => `${props.job.job_id} ${props.section.slug} ${props.report.period}`, () => {
+watch(() => `${props.section.slug} ${props.report.period}`, () => {
   form.value = null;
   typedSteps.value = null;
 });
@@ -117,7 +115,7 @@ const done = () => {
     <NeedsYouCard v-if="!busy && needs && formNeeds" :needs="needs" :week="week" :section="section.slug" :form-to="oldPage" @changed="done" />
     <InputSteps
       v-if="!busy && weekly && typedSteps?.length"
-      :key="job.job_id"
+      :key="`${section.slug} ${report.period}`"
       :steps="typedSteps"
       :form="form"
       :week="week"

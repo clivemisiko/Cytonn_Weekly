@@ -138,14 +138,9 @@ export const PREPARE_SECTIONS = ["fixed_income", "equities", "real_estate", "dig
 export const hasDraftWork = (section: SectionSummary, mine: Drafting | null) =>
   mine !== null || (section.latest !== null && (section.latest.current ?? section.latest.this_week));
 
-/**
- * Which view a section opens on. With the chat shown: the prepare page while there is no draft, or when the address says
- * `view=prepare`. With the chat hidden: always the prepare page, unless the address asks for the conversation view and it
- * has a draft card to show (Create draft and "Follow the draft" go there).
- */
-export function openView(o: { showChat: boolean; prepares: boolean; view: string; state: string | null; work: boolean }): "prepare" | "conversation" {
+/** Which view a section opens on: the prepare page, unless the address asks for the draft view and the section has a draft to show. */
+export function openView(o: { prepares: boolean; view: string; work: boolean }): "prepare" | "conversation" {
   if (!o.prepares) return "conversation";
-  if (o.showChat) return o.view === "prepare" || (o.view !== "conversation" && o.state === "not_drafted") ? "prepare" : "conversation";
   return o.view === "conversation" && o.work ? "conversation" : "prepare";
 }
 
@@ -186,31 +181,6 @@ export function sourceRows(r: Readiness, order: string[] = []): SourceRow[] {
   const at = (k: string) => (order.includes(k) ? order.indexOf(k) : order.length);
   return rows.sort((a, b) => at(a.key) - at(b.key));
 }
-
-// ---- The review summary the code saves when a draft finishes ----
-
-export interface ReviewSnapshot {
-  reviewId: number;
-  isDev: boolean;
-  decision: string | null;
-  counts: { flagged: number; notAuto: number; clean: number };
-  items: { index: number; ref: string; status: string }[];
-}
-
-export function parseReviewSnapshot(card: Record<string, unknown>): ReviewSnapshot | null {
-  const data = card.data;
-  if (!isObject(data) || !isObject(data.counts) || typeof card.review_id !== "number") return null;
-  const c = data.counts;
-  return {
-    reviewId: card.review_id,
-    isDev: card.is_dev_draft === true,
-    decision: typeof data.decision === "string" ? data.decision : null,
-    counts: { flagged: num(c.flagged), notAuto: num(c.not_auto_verified), clean: num(c.clean) },
-    items: list(data.items).map((i) => ({ index: num(i.index), ref: text(i.ref), status: text(i.status) })),
-  };
-}
-
-export const STATUS_WORDS: Record<string, string> = { flagged: "Flagged", not_auto_verified: "Not auto-verified", clean: "Clean" };
 
 /** The flagged items of a live review, each with the first thing the checker said. */
 export function flaggedOf(review: Review): { item: ReviewItem; why: string }[] {

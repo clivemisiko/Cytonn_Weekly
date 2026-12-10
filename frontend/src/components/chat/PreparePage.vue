@@ -15,7 +15,6 @@ import * as api from "@/lib/api";
 import { type KeptFile, type Readiness, draftCard, hasDraftWork, parseReadiness, sourceRows, weekOf } from "@/lib/chatcards";
 import { useDraftStart } from "@/lib/draftstart";
 import { usePart } from "@/lib/loadpart";
-import { SHOW_CHAT } from "@/lib/features";
 import { type Folds, type Step, focusProblems, foldKeys, foldedAll, noDocumentsLine, openingStep, plural, prepareCounts, prepareSteps, readFocus, splitSteps, writeFocus } from "@/lib/prepare";
 import { MARKS } from "@/lib/railmarks";
 import type { RailState } from "@/lib/shell";
@@ -46,7 +45,6 @@ const draftReviewTo = computed(() => (props.section.latest ? screenHref(props.re
 const readiness = shallowRef<Readiness | null>(null);
 const form = shallowRef<AnalystForm | null>(null);
 const pieces = shallowRef<SourcePiece[] | null>(null);
-const talked = ref(false);
 const shapeProblem = ref<string | null>(null);
 const steps = shallowRef<Step[] | null>(null);
 /** The steps folded out of the step-through (the workbook's, the defaults in use, the optional ones), read with the steps and worked out again with them on a refold. */
@@ -75,7 +73,6 @@ async function read() {
   if (!(await readinessCall.run())) return;
   const got = readinessCall.value.value!;
   readiness.value = parseReadiness(got.readiness);
-  talked.value = got.conversation === true;
   shapeProblem.value = readiness.value ? null : "The readiness check came back in a shape this page does not know.";
   if (readiness.value?.snips && !snips.listing.value) await snips.load();
   // Read again on a refold: an upload, a removal or a fetch changes what the workbook holds, and with it what folds.
@@ -196,14 +193,11 @@ function removeFile() {
   if (asked) void act(`remove-${asked.file.storedName}`, () => api.removeInput(week.value, asked.file.storedName));
 }
 
-// ---- Card 3: create the draft. The conversation is opened first, exactly as picking the section does, so the draft's
-// review summary has a conversation to land in; then the draft card's own start, questions dialog included. ----
+// ---- Card 3: create the draft: the draft card's own start, questions dialog included. ----
 const card = computed(() => draftCard(props.section, props.drafting, props.config, true));
 const focusMissing = computed(() => (focus.value ? focusProblems(topic.value, titles.value, bedrock.value) : []));
 // Off, but still focusable: a keyboard user reaches the button and hears its caption say why.
-const blocked = computed(() => opening.value || starting.value || focusMissing.value.length > 0);
-const opening = ref(false);
-const openProblem = ref<string | null>(null);
+const blocked = computed(() => starting.value || focusMissing.value.length > 0);
 const { starting, problem, asking, start: startDraft, draft } = useDraftStart(
   { section: () => props.section, report: () => props.report, config: () => props.config, focus: () => focus.value },
   () => {
@@ -213,20 +207,10 @@ const { starting, problem, asking, start: startDraft, draft } = useDraftStart(
     emit("conversation");
   },
 );
-async function create() {
-  opening.value = true;
-  openProblem.value = null;
-  try {
-    await api.chatApi.open(props.section.slug, props.report.period);
-  } catch (err) {
-    openProblem.value = (err as Error).message;
-    return;
-  } finally {
-    opening.value = false;
-  }
-  await startDraft();
+function create() {
+  return startDraft();
 }
-/** Cancelled in the questions dialog: the conversation is open and no draft starts, as when cancelling in the chat. */
+/** Cancelled in the questions dialog: no draft starts. */
 function cancelled() {
   asking.value = null;
   emit("conversation");
@@ -252,7 +236,6 @@ const mark = computed(() => MARKS[props.state ?? "unknown"]);
         </span>
       </div>
       <p class="text-sm text-muted-foreground">Week ending {{ week }} · Prepare your sources and inputs, then create a draft.</p>
-      <RouterLink v-if="SHOW_CHAT && talked" :to="conversationTo" :class="['inline-flex min-h-11 items-center text-sm', LINK]">Open the conversation</RouterLink>
     </div>
 
     <div v-if="readProblem" class="flex flex-wrap items-center gap-3" data-part-problem="readiness">
@@ -426,17 +409,17 @@ const mark = computed(() => MARKS[props.state ?? "unknown"]);
             <h3 id="prepare-draft-title" class="text-lg font-semibold"><span class="mr-2 tabular-nums">3</span>Create draft</h3>
             <p class="text-sm text-muted-foreground">Draft this section using what’s in place. Anything still missing comes back as a named gap, never as invented text.</p>
             <p v-if="card.kind === 'blocked' || card.kind === 'none'" class="text-sm">{{ card.why }}</p>
-            <p v-else-if="card.kind === 'running' || card.kind === 'queued'" class="text-sm">This section is being drafted. <template v-if="SHOW_CHAT"><RouterLink :to="conversationTo" :class="LINK">Open the conversation</RouterLink> to follow it.</template><RouterLink v-else :to="conversationTo" :class="LINK">Follow the draft</RouterLink></p>
-            <RouterLink v-else-if="!SHOW_CHAT && hasDraftWork(section, drafting)" :to="draftReviewTo" :class="['inline-flex min-h-11 items-center text-sm', LINK]">View review</RouterLink>
+            <p v-else-if="card.kind === 'running' || card.kind === 'queued'" class="text-sm">This section is being drafted. <RouterLink :to="conversationTo" :class="LINK">Follow the draft</RouterLink></p>
+            <RouterLink v-else-if="hasDraftWork(section, drafting)" :to="draftReviewTo" :class="['inline-flex min-h-11 items-center text-sm', LINK]">View review</RouterLink>
           </div>
           <div v-if="card.kind === 'ready' || card.kind === 'failed'" class="space-y-1 text-center max-sm:w-full">
             <Button class="min-h-11 px-6 max-sm:w-full" :aria-disabled="blocked || undefined" aria-describedby="prepare-draft-caption" @click="!blocked && create()">
-              {{ opening || starting ? "Starting…" : "Create draft" }}<PhArrowRight weight="bold" data-icon="inline-end" aria-hidden="true" />
+              {{ starting ? "Starting…" : "Create draft" }}<PhArrowRight weight="bold" data-icon="inline-end" aria-hidden="true" />
             </Button>
             <p id="prepare-draft-caption" class="text-xs text-muted-foreground" data-caption>{{ caption }}</p>
           </div>
         </div>
-        <Notice v-if="openProblem || problem" role="alert" class="mt-3 font-medium">{{ openProblem || problem }}</Notice>
+        <Notice v-if="problem" role="alert" class="mt-3 font-medium">{{ problem }}</Notice>
         <RedraftDialog :open="asking !== null" title="Draft this section?" :notes="asking ?? []" confirm-label="Draft anyway" @confirm="draft" @cancel="cancelled" />
       </section>
 

@@ -3,7 +3,6 @@ import { PhCaretDown, PhChartLineUp, PhChatCircle, PhFile, PhSidebarSimple } fro
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from "reka-ui";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
-import { SHOW_CHAT } from "@/lib/features";
 import { reportName } from "@/lib/format";
 import { chatHref, mayLeave } from "@/lib/nav";
 import { MARKS } from "@/lib/railmarks";
@@ -65,7 +64,7 @@ const showProgress = computed(() => shell.held.value !== null && !atOverview.val
 // The current item is a green-tinted pill with an accent bar (and bold, and aria-current); an item that does nothing is dimmed and has no hover.
 // Only pages that exist; the chat's own sections stay in the list below.
 const PAGES = [
-  { to: "/chat", name: SHOW_CHAT ? "Chat" : "Sections", icon: PhChatCircle },
+  { to: "/chat", name: "Sections", icon: PhChatCircle },
   { to: "/mmf-ranking", name: "MMF Ranking", icon: PhChartLineUp },
   { to: "/tbond-notice", name: "T-Bond Results", icon: PhFile },
   { to: "/tbill-notice", name: "T-Bill Performance", icon: PhFile },
