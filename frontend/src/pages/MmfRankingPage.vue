@@ -313,7 +313,6 @@ watch(selectedDay, loadDay);
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-semibold text-foreground">Fund rows ({{ day.kes }} KES, {{ day.usd }} USD)</h2>
           <div class="flex gap-2">
-            <button type="button" class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="saveEdits">Save corrections</button>
             <button v-if="canGenerate" type="button" class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm hover:bg-primary/90" :disabled="!!busy" @click="generate">
               <PhFile weight="bold" class="size-3.5" aria-hidden="true" /> Generate PDF
             </button>
@@ -451,7 +450,6 @@ watch(selectedDay, loadDay);
             </div>
             <div class="flex items-center gap-3">
               <button type="button" class="text-xs text-primary hover:underline" @click="addTyped">+ Add another</button>
-              <button type="button" class="rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="saveEdits">Save corrections</button>
             </div>
           </div>
         </div>
