@@ -56,6 +56,8 @@ DEFAULT_DRAFT_READY_TIME_SAT = (12, 0)
 DEFAULT_REQUEST_TIME_FRI = (18, 0)
 DEFAULT_REMINDER_TIMES_SAT = ((9, 0), (15, 0))
 ASSIGN_STATE_FILE = "assign_emails.json"
+RESET_STATE_FILE = "assignments_reset.json"
+RESET_ASK_HOUR = 8   # Monday, EAT: the reviewers are asked to assign every section for the new week
 
 
 def _int_env(name: str, default: int, low: int, high: int) -> int:
@@ -192,6 +194,10 @@ def mark_requested(root, week: Week, slug: str, when: datetime) -> None:
     save_assign_state(root, week, state)
 
 
+def last_sunday(day: date) -> date:
+    return day - timedelta(days=(day.weekday() + 1) % 7)
+
+
 class AutoScheduler:
     """Periodic weekly auto-draft orchestrator running inside the single FastAPI process."""
 
@@ -304,6 +310,35 @@ class AutoScheduler:
         if slug == "real_estate" and not snip_store.list_snips(week.ending, self._deps.snips_dir):
             missing.append("Real Estate snips")
         return missing
+
+    def reset_assignments(self, local_now: datetime) -> None:
+        """Every Sunday at 00:00 EAT clear every section's analyst, then on Monday from 08:00 ask the reviewers to assign them.
+        The first time it runs it only records the current Sunday, so turning it on never clears this week's assignments."""
+        path = weekly_inputs.inputs_root(self._deps.root).parent / RESET_STATE_FILE
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        sunday = last_sunday(local_now.date()).isoformat()
+        if "reset_for" not in state:
+            state = {"reset_for": sunday, "asked": True}
+            atomic.write_atomic(path, json.dumps(state, indent=1))
+            return
+        if state["reset_for"] < sunday:
+            auto_store.set_assignments({spec.slug: None for spec in SECTIONS}, self._deps.db_path)
+            state = {"reset_for": sunday, "asked": False, "reset_at": local_now.isoformat(timespec="seconds")}
+            atomic.write_atomic(path, json.dumps(state, indent=1))
+            log.info("section assignments cleared for the week from %s", sunday)
+        monday = date.fromisoformat(sunday) + timedelta(days=1)
+        if state.get("asked") or local_now < datetime(monday.year, monday.month, monday.day, RESET_ASK_HOUR, 0, tzinfo=NAIROBI_TZ):
+            return
+        friday = monday + timedelta(days=4)
+        if notify_unassigned_sections(self._deps.db_path, period=f"the week ending {friday.isoformat()}",
+                                      titles=[spec.title for spec in SECTIONS], send_email=self._deps.send_email):
+            state["asked"] = True
+            atomic.write_atomic(path, json.dumps(state, indent=1))
+        else:
+            log.warning("the Monday request to assign sections could not be sent; will retry")
 
     def _request_emails(self, week: Week, period: str, local_now: datetime) -> None:
         """From the Friday request time to the end of the window: ask each assigned analyst for the files, remind them on
@@ -445,6 +480,10 @@ class AutoScheduler:
                 log.warning("inbox ingestion error for %s: %s", period, type(exc).__name__)
 
             if not force:
+                try:
+                    self.reset_assignments(local_now)
+                except Exception as exc:  # noqa: BLE001 - a reset glitch never stops drafting
+                    log.warning("weekly assignment reset error: %s", type(exc).__name__)
                 try:
                     self._request_emails(week, period, local_now)
                 except Exception as exc:  # noqa: BLE001 - a request-email glitch never stops drafting
