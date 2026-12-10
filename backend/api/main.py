@@ -53,7 +53,7 @@ import os
 import time
 from datetime import date
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Mapping, Optional, Sequence, Union
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -72,7 +72,7 @@ from cytonn_weekly.weekly import inputs as weekly_inputs
 from api.deps import Deps, configured_provider
 from api.draft_slot import DRAFT_STALE_AFTER_SECONDS
 from api.problems import ProblemError, problem_handler
-from api.routers import admin as admin_routes, assignments as assignment_routes, drafts, export, inputs, jobs, mmf_daily as mmf_daily_routes, notable, overview, reviews, sources, snips
+from api.routers import admin as admin_routes, assignments as assignment_routes, drafts, export, inputs, jobs, mmf_daily as mmf_daily_routes, notable, tbond_notice as tbond_notice_routes, overview, reviews, sources, snips
 from api import auth
 from api.runs import SSE_KEEPALIVE_SECONDS
 from api.scheduler import AutoScheduler
@@ -104,6 +104,7 @@ def create_app(
     read_fund_snip: Callable[[bytes], list] = fund_snip.read_page,
     read_mmf_page: Callable[[bytes], list] = mmf_daily.read_page,
     send_email: Optional[Callable[[list[str], str, str], bool]] = None,
+    fi_fetchers: Optional[Any] = None,
 ) -> FastAPI:
     """Build the app.  ``db_path`` defaults to data/app.db; tests pass a temp file.
 
@@ -122,6 +123,7 @@ def create_app(
     ``fetch_items`` fetches one analyst-form table from CBK (weekly/fetched_items.py; tests pass a fake, so none reaches CBK).
     ``read_fund_snip`` reads a Daily Nation page image into fund rows (weekly/fund_snip.py; OCR, so tests pass a fake).
     ``read_mmf_page`` reads a snip of any newspaper's fund table for the daily ranking (fixed_income/mmf_daily.py; OCR, so tests pass a fake).
+    ``fi_fetchers`` replaces the Fixed Income section's network fetchers for the T-bond notice (tests pass fakes; fixed_income/tbond_notice.py).
     ``chat_agent`` builds the analyst chat's model client for one answer (Bedrock by default; tests pass a scripted one).
 
     ``notable_registry`` is where the "Notable this week" detectors come from (section slug -> detectors).  Left out it is
@@ -156,14 +158,14 @@ def create_app(
                 notable_registry=notable_registry, charts_root=charts_root, sources_root=sources_root,
                 fetch_source=fetch_source, search_sources=search_sources, chat_agent=chat_agent,
                 fetch_items=fetch_items, read_fund_snip=read_fund_snip, read_mmf_page=read_mmf_page,
-                send_email=send_email)
+                send_email=send_email, fi_fetchers=fi_fetchers)
     scheduler = AutoScheduler(deps)
     app.state.auto_scheduler = scheduler
     # The order is the order the routes were first registered in; where two patterns can match one path the earlier wins
     # (/api/reviews/latest before /api/reviews/{run_id}; notes, analyst and charts before the {slot} upload), and each of
     # those pairs sits inside one module in that order (tests/test_api_routes.py locks them).
     gate = Depends(auth.make_gate(deps.db_path))   # a login on every route below when CYTONN_REQUIRE_AUTH=1 (api/auth.py)
-    for area in (overview, reviews, inputs, export, notable, sources, snips, drafts, jobs, mmf_daily_routes):
+    for area in (overview, reviews, inputs, export, notable, sources, snips, drafts, jobs, mmf_daily_routes, tbond_notice_routes):
         app.include_router(area.make_router(deps), dependencies=[gate])
     app.include_router(admin_routes.make_router(deps, scheduler))
     app.include_router(assignment_routes.make_router(deps))
