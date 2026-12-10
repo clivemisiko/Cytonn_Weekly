@@ -60,6 +60,7 @@ from cytonn_weekly.drafting.results import LINK_RE
 from cytonn_weekly.digital_payments.summary import (
     table_columns,
     TABLE_TITLE,
+    SOURCE_LINE,
     table_intro,
     year_open_label,
     _average_row,
@@ -542,7 +543,7 @@ def _add_digital_payments(doc, section: dict[str, Any]) -> None:
             if average:
                 grid.append(average)
             report_table(doc, grid, keep_last=True)
-            small_line(doc, "Source: Yahoo Finance. Forward P/E is based on analyst consensus forward earnings estimates.")
+            small_line(doc, SOURCE_LINE)
     text = outlook.get("text") or (outlook.get("text_md") or "").strip("*")
     for para in [t.strip() for t in text.split("\n\n") if t.strip()]:
         add_linked_text(doc.add_paragraph(), _plain(para))

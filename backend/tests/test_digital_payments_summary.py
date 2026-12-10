@@ -172,7 +172,7 @@ def test_table_notes_advancers_decliners_and_source(db, tmp_path):
     approved_review(db)
     lines, _ = read_docx(latest_summary(db, tmp_path))
     assert "Week over week: 2 advancers, 1 decliners." in lines
-    assert any(ln.startswith("Source: Yahoo Finance, prices as of 30 Sep 2026.") for ln in lines)
+    assert sm.SOURCE_LINE in lines and "PE* calculated using forward estimates" in sm.SOURCE_LINE
 
 
 def test_failed_price_row_shows_dashes_and_is_called_out(db, tmp_path):

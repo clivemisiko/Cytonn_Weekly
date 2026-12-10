@@ -45,6 +45,8 @@ SUMMARY_DIR = DATA_DIR / "summaries"
 
 TITLE = "Digital Payments: weekly insight summary"
 TABLE_TITLE = "Digital Payments Stock Performance"
+SOURCE_LINE = ("Source: Visa, AXP, Circle, Global Payments, Mastercard, Block and PayPal financials, NYSE, "
+               "PE* calculated using forward estimates FY\u2019" "2027 financials")
 # Column order matches the published Cytonn report: Company, Year Open, prior price,
 # current price, w/w change, YTD change, Forward P/E.  The two price columns carry
 # the actual trading date in their header ("Price 20/11/2026") instead of a generic label.
@@ -247,9 +249,7 @@ def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any], year_open
         lines.append(_small(doc, f"Price data could not be retrieved for: {', '.join(failed)}.", italic=True))
     if "advancers" in stats and "decliners" in stats:
         lines.append(_small(doc, f"Week over week: {stats['advancers']} advancers, {stats['decliners']} decliners."))
-    dates = sorted({r["current_price_date"] for r in rows if r.get("current_price_date")})
-    asof = f", prices as of {_fmt_date(dates[-1])}" if dates else ""
-    lines.append(_small(doc, f"Source: Yahoo Finance{asof}. Forward P/E is based on analyst consensus forward earnings estimates."))
+    lines.append(_small(doc, SOURCE_LINE))
     keep_together(lines)
 
 
