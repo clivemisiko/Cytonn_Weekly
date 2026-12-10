@@ -255,3 +255,15 @@ def test_tap_sale_and_buyback_files_are_not_reported(tmp_path):
     listing["tbond"] += ["https://cbk.test/TAP-SALE-RESULTS-DATED-10-12-2026.pdf", "https://cbk.test/BUYBACK-DATED-10-12-2026.pdf"]
     watcher.tick(now=datetime(2026, 12, 10, 18, 15, tzinfo=EAT))
     assert not any("not recognised" in m[1] for m in mails)
+
+
+def test_the_real_bond_look_reads_through_the_kept_files(tmp_path, monkeypatch):
+    from cytonn_weekly.fixed_income import net_borrowing
+    seen = []
+    monkeypatch.setattr(cbk_auctions, "fetch_period_tbonds",
+                        lambda start, end, get=None, post=None: seen.append(get) or {"auctions": []})
+    app = create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs")
+    watcher = NoticeWatcher(app.state.auto_scheduler._deps)
+    assert watcher._deps.fi_fetchers is None
+    watcher._published_all("tbond", datetime(2026, 12, 10, tzinfo=EAT).date(), tmp_path / "results")
+    assert seen and getattr(seen[0], "__self__", None).__class__ is net_borrowing.ResultsCache
