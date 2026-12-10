@@ -171,3 +171,19 @@ def test_the_script_names_a_file_it_cannot_open_and_exits_non_zero(tmp_path, mon
     bad.write_bytes(b"not a workbook")
     assert load_script(monkeypatch).main([str(bad), "--db", str(tmp_path / "s.db")]) == 1
     assert "cannot open" in capsys.readouterr().out
+
+
+def test_import_cover_gives_thursdays_in_usd_mn_and_leaves_other_days_and_old_rows():
+    header = ("Date", "Months of Import Cover (MIC)", "Average MIC", "Forex Reserves (USD bns)")
+    plan = importer.read_workbook(mini({"Import Cover": [
+        ("Return to Table of content",),
+        header,
+        (datetime(2026, 4, 2), 5.1, 4.9, 12.345),       # a Thursday
+        (datetime(2026, 4, 3), 5.2, 4.9, 12.5),         # a Friday: set aside
+        (datetime(2024, 8, 29), 4.0, 4.9, 9.0),         # before the bulletin backfill's start: left out
+    ]}), TODAY)
+    assert plan.errors == []
+    months, usd = points(plan, "fi.reserves.months"), points(plan, "fi.reserves.usd_mn")
+    assert [(p["as_of"], p["value"]) for p in months] == [("2026-04-02", "5.1")]
+    assert [(p["as_of"], p["value"]) for p in usd] == [("2026-04-02", "12345")]
+    assert plan.skipped[("fi.reserves.usd_mn", "not a Thursday")] == 1
