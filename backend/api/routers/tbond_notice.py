@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
@@ -17,13 +17,12 @@ def make_router(d: Deps) -> APIRouter:
     router = APIRouter()
 
     def week_of(text: str):
+        """Any day names its week: the Friday on or after a weekday, the Friday just gone for a weekend."""
         try:
-            friday = date.fromisoformat(text)
+            day = date.fromisoformat(text)
         except ValueError:
-            raise HTTPException(422, "The week must be the Friday it ends on, written like 2026-12-11.")
-        if friday.weekday() != 4:
-            raise HTTPException(422, f"{text} is not a Friday. Give the Friday the week ends on.")
-        return week_for(friday)
+            raise HTTPException(422, "The date must be written like 2026-12-10.")
+        return week_for(day + timedelta(days=4 - day.weekday()))
 
     async def notices(text: str, module=tbond_notice, what: str = "T-bond") -> dict:
         week = week_of(text)

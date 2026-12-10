@@ -143,4 +143,6 @@ def test_the_routes_list_the_notices_and_serve_the_word_file(tmp_path):
     assert r.status_code == 200 and "T-Bond results analysis 14.12.26.docx" in r.headers["content-disposition"]
     assert docx.Document(io.BytesIO(r.content)).paragraphs[0].text == "T-Bond Auction Results"
     assert client.get("/api/tbond-notice/2026-12-11/2026-12-15/docx").status_code == 404
-    assert client.get("/api/tbond-notice/2026-12-10").status_code == 422
+    assert client.get("/api/tbond-notice/2026-12-10").json()["week_ending"] == "2026-12-11"   # a Thursday names its own week
+    assert client.get("/api/tbond-notice/2026-12-13").json()["week_ending"] == "2026-12-11"   # a Sunday, the week just gone
+    assert client.get("/api/tbond-notice/not-a-date").status_code == 422

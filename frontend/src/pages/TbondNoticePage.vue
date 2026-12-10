@@ -4,12 +4,7 @@ import { computed, ref } from "vue";
 import { getTbillNotices, getTbondNotices, tbillDocxUrl, tbondDocxUrl } from "@/lib/api";
 import type { TbondNotices } from "@/lib/api";
 
-const latestFriday = () => {
-  const d = new Date();
-  d.setDate(d.getDate() - ((d.getDay() + 2) % 7));
-  return d.toISOString().slice(0, 10);
-};
-const friday = ref(latestFriday());
+const friday = ref(new Date().toISOString().slice(0, 10));
 const busy = ref(false);
 const error = ref<string | null>(null);
 const result = ref<TbondNotices | null>(null);
@@ -25,7 +20,6 @@ const groups = computed(() =>
     : [],
 );
 const HIGHLIGHT = new Set(["Amount accepted", "New Borrowing/(Net Repayment)", "Real Return"]);
-const isFriday = computed(() => new Date(`${friday.value}T00:00:00`).getDay() === 5);
 
 async function check() {
   busy.value = true;
@@ -48,18 +42,17 @@ const rowClass = (label: string, first: boolean) =>
     <div>
       <h1 class="text-lg font-semibold text-foreground">Auction results</h1>
       <p class="text-sm text-muted-foreground">
-        Checks CBK for the T-bond auctions (primary auctions and switches) and the T-bill auction held in the week, and drafts a Word file for each. Pick the Friday that week ends on, which also gives the T-bill auction that settles the following Monday.
+        Checks CBK for the T-bond auctions (primary auctions and switches) and the T-bill auction held in the week, and drafts a Word file for each.  Any day of the week works; the auctions held that week are shown.
       </p>
     </div>
     <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4 shadow-sm">
       <label class="space-y-1 text-xs font-medium text-foreground">
-        Week ending (a Friday)
+        Any day of the week
         <input v-model="friday" type="date" class="block rounded-md border bg-background px-2 py-1.5 text-sm" />
       </label>
-      <button type="button" class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-60" :disabled="busy || !isFriday" @click="check">
+      <button type="button" class="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-60" :disabled="busy || !friday" @click="check">
         <PhMagnifyingGlass weight="bold" class="size-3.5" aria-hidden="true" /> {{ busy ? "Checking CBK..." : "Check CBK" }}
       </button>
-      <p v-if="!isFriday" class="text-xs text-destructive">Pick the Friday the week ends on.</p>
     </div>
     <template v-for="group in groups" :key="group.title">
       <h2 class="pt-2 text-base font-semibold text-foreground">{{ group.title }}</h2>
