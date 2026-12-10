@@ -67,7 +67,8 @@ const showProgress = computed(() => shell.held.value !== null && !atOverview.val
 const PAGES = [
   { to: "/chat", name: SHOW_CHAT ? "Chat" : "Sections", icon: PhChatCircle },
   { to: "/mmf-ranking", name: "MMF Ranking", icon: PhChartLineUp },
-  { to: "/tbond-notice", name: "Auction Results", icon: PhFile },
+  { to: "/tbond-notice", name: "T-Bond Results", icon: PhFile },
+  { to: "/tbill-notice", name: "T-Bill Performance", icon: PhFile },
 ];
 const ITEM =
   "flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:opacity-60 aria-disabled:hover:bg-transparent aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground aria-[current=page]:hover:bg-accent aria-[current=page]:shadow-[inset_3px_0_0_var(--primary)]";

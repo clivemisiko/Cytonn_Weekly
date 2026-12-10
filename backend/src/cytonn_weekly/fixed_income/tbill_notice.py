@@ -185,7 +185,7 @@ def build_notices(week_ending: date, folder: Any, fetchers: Optional[fiw.Fetcher
                 streak_warning = f"The number of consecutive oversubscribed weeks is left out ({how})."
         except Exception as exc:  # noqa: BLE001
             streak_warning = f"The number of consecutive oversubscribed weeks is left out (earlier results could not be read: {exc})."
-    notice = build_notice(current, previous, tn.latest_cpi(fetchers, week), streak, streak_warning)
+    notice = build_notice(current, previous, tn.latest_cpi(fetchers, week, warnings), streak, streak_warning)
     return {"week_ending": week_ending.isoformat(), "notices": [notice], "warnings": warnings}
 
 

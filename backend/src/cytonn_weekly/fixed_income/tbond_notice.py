@@ -221,12 +221,14 @@ def build_notice(auction: dict[str, Any], cpi: Optional[dict[str, Any]], history
             "warnings": warnings, "source_url": auction.get("url")}
 
 
-def latest_cpi(fetchers: fiw.Fetchers, week: Any) -> Optional[dict[str, Any]]:
-    """KNBS's CPI release of the latest month out before the week, else the month before it, else None."""
+def latest_cpi(fetchers: fiw.Fetchers, week: Any, problems: Optional[list[str]] = None) -> Optional[dict[str, Any]]:
+    """KNBS's CPI release of the latest month out before the week, else the month before it, else None; why each month failed goes to ``problems``."""
     for month in fiw.cpi_months(week):
         try:
             got = fetchers.cpi(month)
-        except Exception:  # noqa: BLE001 - the month may not be out yet; the one before it is tried
+        except Exception as exc:  # noqa: BLE001 - the month may not be out yet; the one before it is tried
+            if problems is not None:
+                problems.append(f"KNBS's CPI for {month:%B %Y} could not be read: {str(exc)[:400]}")
             continue
         if got and (got.get("total") or {}).get("yy_pct") is not None:
             return got
@@ -249,7 +251,7 @@ def build_notices(week_ending: date, folder: Any, fetchers: Optional[fiw.Fetcher
             warnings.append(f"The results for value date {a['value_date']} could not be read: {a.get('error') or 'no bond row'}. Check {a.get('url')}.")
             continue
         when = date.fromisoformat(a["value_date"])
-        cpi = latest_cpi(fetchers, week)
+        cpi = latest_cpi(fetchers, week, warnings)
         history = None
         if all(r.get("years_to_maturity") is not None for r in a["rows"] if not r.get("error")):
             try:
