@@ -153,6 +153,13 @@ def fetch_tbill_history(start: date, end: date, folder: Any) -> dict[str, Any]:
     return cbk_auctions.fetch_period_tbills(start, end, get=net_borrowing.ResultsCache(folder).get)
 
 
+def fetch_tbond_history(start: date, end: date, folder: Any) -> dict[str, Any]:
+    return cbk_auctions.fetch_period_tbonds(start, end, get=net_borrowing.ResultsCache(folder).get)
+
+
+TBOND_HISTORY_DAYS = 400
+
+
 @dataclass
 class Fetchers:
     """Every network call the section makes, so tests can replace each one."""
@@ -167,6 +174,8 @@ class Fetchers:
         lambda start, end, folder: cbk_auctions.fetch_period_tbills(start, end, get=net_borrowing.ResultsCache(folder).get))
     # the same files over the weeks before, to count how many in a row were oversubscribed
     tbill_streak: Callable[[date, date, Any], dict[str, Any]] = lambda start, end, folder: fetch_tbill_history(start, end, folder)
+    # the T-bond results over the year before, to name the yield at the bond's last reopening
+    tbond_history: Callable[[date, date, Any], dict[str, Any]] = lambda start, end, folder: fetch_tbond_history(start, end, folder)
     previous_issue: Callable[[date, Optional[str]], previous_issue.Issue] = (
         lambda day, ref: previous_issue.find_previous_issue(day, reference=ref))
     # Brent crude: the close on the Friday and the last close of the month before (Yahoo Finance)
@@ -556,8 +565,44 @@ def _bond_return_sentences(figs: Figures, rows: list[dict[str, Any]], names: lis
     return out
 
 
+def last_reopening(history: Optional[dict[str, Any]], bond: str, before: str) -> Optional[dict[str, Any]]:
+    """The newest primary auction dated before ``before`` that reopened ``bond`` (CBK prints a remaining life in the tenor cell
+    of a reopened bond, and a tenor in years for a new issue), as {value_date, rate, url}, or None."""
+    found = None
+    for a in (history or {}).get("auctions", []):
+        if a.get("kind") != "primary" or a.get("error") or a["value_date"] >= before:
+            continue
+        for r in a.get("rows", []):
+            if r.get("error") or r.get("issue") != bond or r.get("years_to_maturity") is None or r.get("avg_rate_pct") is None:
+                continue
+            if found is None or a["value_date"] > found["value_date"]:
+                found = {"value_date": a["value_date"], "rate": r["avg_rate_pct"], "url": a.get("url")}
+    return found
+
+
+def _notably_sentences(figs: Figures, rows: list[dict[str, Any]], names: list[str], yields: list[str],
+                       history: Optional[dict[str, Any]], value_date: str) -> list[str]:
+    out = []
+    for i, (r, n) in enumerate(zip(rows, names)):
+        if r.get("years_to_maturity") is None:
+            continue
+        prev = last_reopening(history, n, value_date)
+        if prev is None:
+            continue
+        src = f"CBK Treasury bond auction results, value date {prev['value_date']}"
+        both = {**_inputs_of(figs, f"yield_{i}"), "last": published(prev["rate"], src, decimals=2)}
+        was = figs.add(f"last_reopening_{i}", f"{n} yield at the last reopening ({prev['value_date']})", PLAIN_PCT, 1,
+                       {"last": both["last"]})
+        now_v, was_v = round_half_up(figs.value(f"yield_{i}"), 1), round_half_up(figs.value(f"last_reopening_{i}"), 1)
+        word = "higher than" if now_v > was_v else "lower than" if now_v < was_v else "the same as"
+        month = date.fromisoformat(prev["value_date"])
+        out.append(f"Notably, the {yields[i]} yield on the {n} was {word} the {was} recorded at the last reopening in "
+                   f"{month:%B %Y}.")
+    return out
+
+
 def tbonds_blocks(results: Optional[dict[str, Any]], bulletin: Optional[cbk_bulletin.Bulletin], week: Week,
-                  problems: list[str], cpi: Optional[dict[str, Any]] = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+                  problems: list[str], cpi: Optional[dict[str, Any]] = None, history: Optional[dict[str, Any]] = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(the T-bond blocks, the week's auctioned bonds for the bidding-range context)."""
     title = "T-Bonds Primary Market"
     if results is None:
@@ -625,7 +670,8 @@ def tbonds_blocks(results: Optional[dict[str, Any]], bulletin: Optional[cbk_bull
                 f"bids worth Kshs {accepted} bn, translating to an acceptance rate of {acceptance}. The weighted average "
                 f"yield for the accepted bids for {join_names(names)} came in at {join_names(yields)}"
                 f"{' respectively' if plural else ''}.")
-        extra = _bond_return_sentences(figs, rows, names, yields, cpi, plural)
+        extra = _notably_sentences(figs, rows, names, yields, history, auction["value_date"])
+        extra += _bond_return_sentences(figs, rows, names, yields, cpi, plural)
         if extra:
             text += " " + " ".join(extra)
         blocks.append(computed_block(block_id, title, text, figs.items,
@@ -1980,7 +2026,13 @@ def build_fixed_income_review(
         if latest_cpi is not None and (latest_cpi.get("total") or {}).get("yy_pct") is None:
             problems.append(f"KNBS CPI release, {cpi_months(week)[0]:%B %Y}: the release holds no Total row to read.")
             latest_cpi = None
-    bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems, latest_cpi)
+    bond_history = None
+    if results is not None and any(a.get("kind") == "primary" and any(r.get("years_to_maturity") is not None for r in a.get("rows", []))
+                                   for a in results.get("auctions", [])):
+        bond_history = try_fetch(on_event, "CBK T-bond auction results, earlier months", fetchers.tbond_history,
+                                 week.value_date_window[0] - timedelta(days=TBOND_HISTORY_DAYS), week.value_date_window[0] - timedelta(days=1),
+                                 inputs.results_dir, problems=problems)
+    bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems, latest_cpi, bond_history)
     if results is not None and not bond_blocks:
         warnings.append(f"No Treasury bond auction settled between {week.value_date_window[0].isoformat()} and "
                         f"{week.value_date_window[1].isoformat()}, so there are no results to report.")

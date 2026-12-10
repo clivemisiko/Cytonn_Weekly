@@ -78,7 +78,8 @@ def fetchers(**over):
     base = dict(usd_rates=lambda: RATES, bulletin=lambda day: (_ for _ in ()).throw(LookupError("no bulletin")),
                 tbonds=lambda start, end: TBONDS, previous_issue=lambda day, ref: ISSUE, releases=no_releases,
                 cpi=lambda month: (_ for _ in ()).throw(LookupError("KNBS's CPI is not fetched in this test")),
-                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None)
+                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None,
+                tbond_history=lambda start, end, folder: {"auctions": []})
     return fiw.Fetchers(**{**base, **over})
 
 
@@ -338,6 +339,34 @@ def test_the_bonds_get_real_returns_and_tax_equivalent_yields_as_issue_46_words_
             "withholding tax are 13.5% for FXD3/2019/015 and 14.4% for FXD1/2019/020.") in b["body_md"]
 
 
+def _earlier_auction(value_date, bond, rate, life):
+    return {"kind": "primary", "value_date": value_date, "error": None, "url": "https://cbk.test/x.pdf",
+            "rows": [{"issue": bond, "avg_rate_pct": rate, "years_to_maturity": life, "error": None}]}
+
+
+def test_last_reopening_takes_the_newest_earlier_reopening_and_skips_original_issues():
+    history = {"auctions": [_earlier_auction("2026-10-05", "SDB1/2011/030", 13.7, 15.2),
+                            _earlier_auction("2026-07-13", "SDB1/2011/030", 13.2, 15.4),
+                            _earlier_auction("2026-09-14", "SDB1/2011/030", 12.0, None),
+                            _earlier_auction("2026-11-02", "SDB1/2011/030", 14.0, 15.1)]}
+    found = fiw.last_reopening(history, "SDB1/2011/030", "2026-11-02")
+    assert found["value_date"] == "2026-10-05" and found["rate"] == 13.7
+    assert fiw.last_reopening(history, "FXD1/2019/020", "2026-11-02") is None
+    assert fiw.last_reopening(None, "SDB1/2011/030", "2026-11-02") is None
+
+
+def test_the_reopened_bonds_get_the_notably_line_against_their_last_reopening(root):
+    first = min((a for a in TBONDS["auctions"] if a["kind"] == "primary"), key=lambda a: a["value_date"])
+    bond = first["rows"][0]["issue"]
+    prev = round(first["rows"][0]["avg_rate_pct"] + 0.5, 2)
+    history = {"auctions": [_earlier_auction("2026-08-10", bond, prev, 9.0)]}
+    b = blocks(build(root, fetchers=fetchers(tbond_history=lambda start, end, folder: history)))["tbonds"]
+    f = figures(b)
+    assert "last_reopening_0" in f and f["last_reopening_0"] == f"{fiw.round_half_up(prev, 1):.1f}%"
+    assert f"at the last reopening in August 2026." in b["body_md"]
+    assert f"Notably, the {f['yield_0']} yield on the {bond} was lower than the {f['last_reopening_0']}" in b["body_md"]
+
+
 def test_the_tax_equivalent_sentence_is_left_out_when_a_bond_is_shorter_than_ten_years_and_real_returns_when_cpi_is_down():
     figs = fiw.Figures()
     figs.add("yield_0", "yield", fiw.PLAIN_PCT, 1, {"rate": fiw.published(12.0, "CBK")})
@@ -568,7 +597,7 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     kinds = Counter(e.kind for e in log.events)
     sources = [e.label for e in log.events if e.kind == "source_finished"]
     assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
-                       "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)"]
+                       "CBK T-bond auction results, earlier months", "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)"]
     # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range and the inflation projection are skipped
     assert [e.label for e in log.events if e.kind == "source_failed"] == [
         "CBK T-bill auction results, earlier weeks", "KNBS CPI release, September 2026", "CBK Treasury bill and bond auction results"]
