@@ -722,7 +722,7 @@ export interface NoticeHistoryRow {
 export const getNoticeHistory = (kind: NoticeKind) => request<{ notices: NoticeHistoryRow[] }>(`/api/notices/${kind}/history`);
 export interface NoticeWatchCheck {
   at: string;
-  state: "waiting" | "emailed" | "email_failed" | "error";
+  state: "waiting" | "emailed" | "email_failed" | "error" | "unplaced";
   detail: string;
 }
 export const getNoticeWatchStatus = (kind: NoticeKind) => request<{ check: NoticeWatchCheck | null }>(`/api/notices/${kind}/status`);

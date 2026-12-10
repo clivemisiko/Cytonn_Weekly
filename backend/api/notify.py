@@ -345,6 +345,35 @@ def notify_cost_alert(
     sender = send_email or send_plain_email
     return bool(sender(admins, subject, body))
 
+def notify_unplaced_results(
+    db_path: Optional[Union[Path, str]],
+    *,
+    kind_title: str,
+    urls: list[str],
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Email the admins that CBK listed results files the watcher could not match to an auction it knows."""
+    admins = [u["email"] for u in auto_store.list_users_for_notification(db_path) if u["role"] == "admin"]
+    if not admins:
+        log.warning("no admins to notify about unplaced %s files", kind_title)
+        return False
+    body = "\n".join([
+        "Hi,",
+        "",
+        f"CBK has listed {len(urls)} new {kind_title} results file(s) that the automatic watch could not place, "
+        "so no notice was made or emailed for them:",
+        "",
+        *[f"  - {u}" for u in urls],
+        "",
+        "The file's name or date may have changed. Check them by hand on the notice page:",
+        f"{app_base_url()}/tbill-notice  and  {app_base_url()}/tbond-notice",
+        "",
+        "-- Cytonn Weekly",
+    ])
+    sender = send_email or send_plain_email
+    return bool(sender(admins, f"[Cytonn Weekly] CBK {kind_title} results file not recognised", body))
+
+
 def notify_auction_notice(
     db_path: Optional[Union[Path, str]],
     *,

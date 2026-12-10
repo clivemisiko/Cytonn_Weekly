@@ -92,6 +92,31 @@ def record_check(kind: str, root: Optional[Path], when: datetime, state: str, de
     atomic.write_atomic(_checks_file(root), json.dumps(checks, indent=1))
 
 
+def _links_file(root: Optional[Path]) -> Path:
+    return directory(root) / "links.json"
+
+
+def load_links(root: Optional[Path]) -> dict[str, Any]:
+    try:
+        return json.loads(_links_file(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def handled_links(kind: str, root: Optional[Path]) -> Optional[set[str]]:
+    """Result file links already dealt with for this kind, or None before the first look at CBK's list."""
+    record = load_links(root).get(kind)
+    return None if record is None else set(record.get("handled", []))
+
+
+def mark_links_handled(kind: str, urls: list[str], root: Optional[Path], when: datetime) -> None:
+    links = load_links(root)
+    record = links.get(kind) or {"at": when.isoformat(timespec="seconds"), "handled": []}
+    record["handled"] = sorted(set(record["handled"]) | set(urls))
+    links[kind] = record
+    atomic.write_atomic(_links_file(root), json.dumps(links, indent=1))
+
+
 def history(kind: str, root: Optional[Path]) -> list[dict[str, Any]]:
     """Every saved notice of one kind, newest value date first, with when and to whom it was emailed (None if never)."""
     sent = load_sent(root)

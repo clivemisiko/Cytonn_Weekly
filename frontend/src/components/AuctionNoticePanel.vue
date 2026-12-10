@@ -93,7 +93,7 @@ if (fromLink) check();
       <h1 class="text-lg font-semibold text-foreground">{{ title }}</h1>
       <p class="text-sm text-muted-foreground">{{ description }}</p>
     </div>
-    <p v-if="watchCheck" class="rounded-lg border bg-card p-3 text-xs shadow-sm" :class="watchCheck.state === 'error' || watchCheck.state === 'email_failed' ? 'text-destructive' : 'text-muted-foreground'" aria-live="polite">
+    <p v-if="watchCheck" class="rounded-lg border bg-card p-3 text-xs shadow-sm" :class="watchCheck.state !== 'waiting' && watchCheck.state !== 'emailed' ? 'text-destructive' : 'text-muted-foreground'" aria-live="polite">
       Automatic watch, last looked at {{ shortTime(watchCheck.at) }} (EAT): {{ watchCheck.detail }}
     </p>
     <p v-else class="rounded-lg border bg-card p-3 text-xs text-muted-foreground shadow-sm">The automatic watch has not looked at CBK since the app last started.</p>

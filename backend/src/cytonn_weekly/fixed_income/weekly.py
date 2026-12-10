@@ -167,6 +167,8 @@ class Fetchers:
     usd_rates: Callable[[], dict[date, float]] = cbk_rates.fetch_usd_rates
     bulletin: Callable[[date], tuple[bytes, str]] = cbk_bulletin.fetch_bulletin
     tbonds: Callable[[date, date], dict[str, Any]] = cbk_auctions.fetch_period_tbonds
+    # the newest result file links CBK lists for "tbill" or "tbond", whatever they are called (the notice watcher's safety net)
+    result_links: Callable[[str], list[str]] = lambda kind: cbk_auctions.list_result_links(kind)
     # every T-bill and T-bond result of the fiscal year so far, kept under the data folder (the net borrowing log)
     releases: Callable[[date, date, Any], dict[str, Any]] = net_borrowing.fetch_releases
     # the T-bill results files of two weeks, read through the same kept folder, when Table 4 lacks a tenor

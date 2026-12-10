@@ -164,7 +164,7 @@ def value_date_of(url: str, dotted: bool = False) -> Optional[date]:
 
 
 def results_links(listing_url: str, results_page: str, folder: str, get: Getter = http_get, post: Poster = http_post,
-                  since: Optional[date] = None) -> list[str]:
+                  since: Optional[date] = None, first_call_only: bool = False) -> list[str]:
     """Absolute URLs of the results PDFs, newest first.
 
     A page in the layout CBK used until late 2026 links them itself under ``folder`` and is read as before.  On the live
@@ -202,6 +202,8 @@ def results_links(listing_url: str, results_page: str, folder: str, get: Getter 
                     for h in _ROW_PDF.findall(str(cell)):
                         ROW_DATES[urljoin(CBK + "/", h)] = date(int(first.group(3)), int(first.group(2)), int(first.group(1)))
         out += [u for u in links if u not in out]
+        if first_call_only:
+            break
         dated = [d for d in (value_date_of(u, dotted=True) for u in links) if d]
         if len(rows) < _ROWS_PER_CALL or call * _ROWS_PER_CALL + len(rows) >= int(reply.get("recordsTotal") or 0):
             break
@@ -490,6 +492,14 @@ def fetch_period_tbills(start: date, end: date, get: Getter = http_get, dotted: 
         auctions.append(auction)
     auctions.sort(key=lambda a: a["value_date"], reverse=True)
     return {"listing_url": TBILL_LISTING, "start": start.isoformat(), "end": end.isoformat(), "auctions": auctions}
+
+
+def list_result_links(kind: str, get: Getter = http_get, post: Poster = http_post) -> list[str]:
+    """The newest results file links CBK lists for ``kind`` ("tbill" or "tbond"), newest first, with no date needed in
+    their names: the watcher uses it to notice a file whose name or date it could not place."""
+    if kind == "tbond":
+        return results_links(TBOND_LISTING, TBOND_RESULTS_PAGE, "historical_treasury_bond_results", get, post, first_call_only=True)
+    return results_links(TBILL_LISTING, TBILL_RESULTS_PAGE, "91_day_historical_treasury_bill_results", get, post, first_call_only=True)
 
 
 def fetch_latest_tbill_results(get: Getter = http_get, post: Poster = http_post) -> dict[str, Any]:
