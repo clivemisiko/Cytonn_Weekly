@@ -409,14 +409,14 @@ def test_the_settled_target_is_not_flagged_and_stays_not_auto_verified(root):
         assert item.status == "not_auto_verified"
 
 
-def test_the_borrowing_sentence_is_worked_out_and_never_says_ahead(root):
+def test_the_borrowing_sentence_is_worked_out_and_worded_as_published(root):
     b = blocks(build(root))["borrowing"]
     f = figures(b)
     # synthetic log: 14 Mondays to 5 October, each 30,000 accepted less 20,000 redeemed; target 910.0 over 96 of 364 days
     assert (f["net_borrowing"], f["prorated_target"], f["ratio"]) == ("140.0", "240.0", "58.3%")
-    assert b["body_md"] == ("The government is at 58.3% of its pro-rated net domestic borrowing target of Kshs 240.0 bn, with a "
+    assert b["body_md"] == ("The government is 58.3% ahead of its prorated net domestic borrowing target of Kshs 240.0 bn, having a "
                             "net borrowing position of Kshs 140.0 bn (inclusive of T-bills).")
-    assert "ahead" not in b["body_md"]
+    assert "ahead of its prorated" in b["body_md"]
 
 
 def test_text_is_carried_forward_from_the_previous_issue_without_its_borrowing_sentence(root):
@@ -723,8 +723,8 @@ def test_the_real_workbook_reproduces_the_published_week(tmp_path):
     liquidity = figures(by["liquidity"])
     assert (liquidity["rate_bps"], liquidity["volume_change"]) == ("0.04 bps", "34.4%")
     assert "liquidity in the money markets eased, with the average interbank rate decreasing by 0.04 bps to 8.8%" in by["liquidity"]["body_md"]
-    assert by["borrowing"]["body_md"] == ("The government is at 245.3% of its pro-rated net domestic borrowing target of Kshs 242.5 bn, "
-                                          "with a net borrowing position of Kshs 594.8 bn (inclusive of T-bills).")
+    assert by["borrowing"]["body_md"] == ("The government is 245.3% ahead of its prorated net domestic borrowing target of Kshs 242.5 bn, "
+                                          "having a net borrowing position of Kshs 594.8 bn (inclusive of T-bills).")
     table = {r["label"]: r for r in by["eurobonds_table"]["rows"]}
     assert [table["02-Jan-26"][k] for k in ("2018_10y", "2018_30y", "2019_12y", "2021_13y", "2024_7y")] == ["6.1%", "8.8%", "7.2%", "7.8%", "7.1%"]
     assert table["YTD Change"]["2018_10y"] == "1.6%"

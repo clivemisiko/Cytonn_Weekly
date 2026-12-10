@@ -302,8 +302,8 @@ def test_typing_the_real_workbooks_figures_gives_the_published_week(tmp_path):
     assert same_print(fi.build(with_books), by_form) == {}
     by = blocks(by_form)
     assert figures(by["money_market"])["top5"]["display"] == "10.77%" and len(by["mmf_table"]["rows"]) == 34
-    assert by["borrowing"]["body_md"] == ("The government is at 245.3% of its pro-rated net domestic borrowing target of Kshs 242.5 bn, "
-                                          "with a net borrowing position of Kshs 594.8 bn (inclusive of T-bills).")
+    assert by["borrowing"]["body_md"] == ("The government is 245.3% ahead of its prorated net domestic borrowing target of Kshs 242.5 bn, "
+                                          "having a net borrowing position of Kshs 594.8 bn (inclusive of T-bills).")
     equities = eq.build(typed, boxes=eq.PUBLISHED_BOXES)
     changed = same_print(eq.build(with_books, boxes=eq.PUBLISHED_BOXES), equities)
     assert set(changed) == OCR_ONLY and set(changed.values()) == {("not_auto_verified", "flagged")}
@@ -640,7 +640,7 @@ def test_a_carried_weekly_value_is_read_by_no_builder_until_it_is_confirmed(last
     from tests.test_net_borrowing import RELEASES
     settled = RELEASES + [dict(r, value_date="2026-10-12") for r in RELEASES if (r["value_date"], r["kind"]) == ("2026-10-05", "tbill")]
     with_cbk = fi.fiw.borrowing_blocks(inputs.WeeklyInputs(NEXT, last_week), NEXT, {"releases": settled, "warnings": []}, [])
-    assert with_cbk[0]["kind"] == "computed" and "of its pro-rated net domestic borrowing target" in with_cbk[0]["body_md"]
+    assert with_cbk[0]["kind"] == "computed" and "of its prorated net domestic borrowing target" in with_cbk[0]["body_md"]
     # confirming a value as it stands, or typing over it, makes it this week's
     save_week(last_week, NEXT, confirm=["pe"], fields={"placements": "9.25"})
     form = inputs.WeeklyInputs(NEXT, last_week).analyst

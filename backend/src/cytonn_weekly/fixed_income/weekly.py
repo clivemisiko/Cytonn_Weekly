@@ -1488,7 +1488,7 @@ BORROWING_TITLE = "Net domestic borrowing against the pro-rated target"
 def _borrowing_sentence(figs: Figures, flows: dict[str, dict], net_expr: list, target_cell: Any, fy_start: date, as_at: date,
                         net_flag: str = "", net_note: str = "", net_second: Optional[dict[str, Any]] = None,
                         start_note: str = "") -> str:
-    """The closing sentence's three figures, whatever the log came from; "is at X% of", never "ahead of"."""
+    """The closing sentence's three figures, whatever the log came from; worded as the published issues print it ("X% ahead of its prorated ... target", X being net over target)."""
     days = (as_at - fy_start).days
     target = {"target": typed(target_cell, WB)}
     prorated_expr = ["mul", ["div", "target", 364], days]
@@ -1500,7 +1500,7 @@ def _borrowing_sentence(figs: Figures, flows: dict[str, dict], net_expr: list, t
                              f"value date, {as_at.isoformat()}, over a 364-day year.{start_note}")
     ratio = figs.add("ratio", "Net borrowing as a share of the pro-rated target", PLAIN_PCT, 1, {**flows, **target},
                      ["mul", ["div", net_expr, prorated_expr], 100])
-    return (f"The government is at {ratio} of its pro-rated net domestic borrowing target of Kshs {prorated} bn, with a net "
+    return (f"The government is {ratio} ahead of its prorated net domestic borrowing target of Kshs {prorated} bn, having a net "
             f"borrowing position of Kshs {net} bn (inclusive of T-bills).")
 
 

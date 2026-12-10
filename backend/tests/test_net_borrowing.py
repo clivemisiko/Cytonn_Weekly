@@ -465,7 +465,7 @@ def test_without_a_workbook_or_a_typed_log_the_sentence_is_worked_out_from_cbk(t
     by = blocks(review)
     assert list(by)[-2:] == ["borrowing", "borrowing_log"]
     b = by["borrowing"]
-    assert b["body_md"] == ("The government is at 236.0% of its pro-rated net domestic borrowing target of Kshs 242.5 bn, with a "
+    assert b["body_md"] == ("The government is 236.0% ahead of its prorated net domestic borrowing target of Kshs 242.5 bn, having a "
                             "net borrowing position of Kshs 572.3 bn (inclusive of T-bills).")
     f = figures(b)
     assert (f["net_borrowing"], f["prorated_target"], f["ratio"]) == ("572.3", "242.5", "236.0%")
@@ -489,12 +489,12 @@ def test_without_a_workbook_or_a_typed_log_the_sentence_is_worked_out_from_cbk(t
     assert len(rows) == 24 and [i.ref for i in rows if i.status == "flagged"] == ["Net domestic borrowing log: 2026-08-24 T-bills"]
     assert {i.status for i in rows} == {"clean", "flagged"}
     assert any("not CBK's printed total for 06-07-2026" in w for w in review.section["warnings"])
-    assert "ahead" not in b["body_md"]
+    assert "ahead of its prorated" in b["body_md"]
 
 
 def test_the_week_before_is_worked_out_to_its_own_latest_value_date(tmp_path):
     b = blocks(cbk_build(with_target(tmp_path, EARLIER), EARLIER, tbonds=lambda start, end: {"auctions": []}))["borrowing"]
-    assert b["body_md"] == ("The government is at 225.8% of its pro-rated net domestic borrowing target of Kshs 224.8 bn, with a "
+    assert b["body_md"] == ("The government is 225.8% ahead of its prorated net domestic borrowing target of Kshs 224.8 bn, having a "
                             "net borrowing position of Kshs 507.5 bn (inclusive of T-bills).")
     assert "89 days from 2026-07-01 to the latest auction's value date, 2026-09-28" in b["figures"][1]["note"]
 
@@ -519,7 +519,7 @@ def test_the_real_workbooks_log_differs_from_cbk_only_on_the_switch(tmp_path):
     inputs.store(WEEK, "fi_workbook", wh.sample("FI_MASTERSHEET_05.10.2026.v1.xlsx"), "FI.xlsx", tmp_path)
     inputs.store(WEEK, "cbk_bulletin", BULLETIN, "b.pdf", tmp_path)
     review = cbk_build(tmp_path)
-    assert blocks(review)["borrowing"]["body_md"].startswith("The government is at 236.0% of its pro-rated")
+    assert blocks(review)["borrowing"]["body_md"].startswith("The government is 236.0% ahead of its prorated")
     flagged = {i.ref.split(": ", 1)[1]: i for i in items(review, "Net domestic borrowing log:") if i.status == "flagged"}
     assert sorted(flagged) == ["2026-07-06 T-bills", "2026-08-24 T-bills", "2026-08-26 T-bond switch"]
     switch = flagged["2026-08-26 T-bond switch"].detail[0]
