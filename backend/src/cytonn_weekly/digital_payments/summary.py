@@ -329,7 +329,7 @@ def build_draft_document(review: CoordinatorReview):
             names = [r["company"] for r in rows]
             covering = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
             if covering:
-                doc.add_paragraph(f"The table below presents a snapshot of digital payments stocks, covering {covering}:")
+                doc.add_paragraph(f"The table below presents a snapshot of US-listed digital payments stocks, covering {covering}:")
             _add_table(doc, rows, sec["outlook"].get("stats") or {}, year_open_label=f"Year Open {sec['week_end'][:4]}")
 
     outlook = sec["outlook"]
