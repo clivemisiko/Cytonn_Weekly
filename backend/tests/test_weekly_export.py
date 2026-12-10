@@ -246,7 +246,7 @@ def test_computed_paragraphs_tables_charts_and_marked_text_are_all_in_the_file(w
     assert "The average interbank volumes traded decreased by 34.4% to Kshs 9.5 bn from Kshs 14.5 bn" in body
     assert "increasing the most by 75.6 bps to 7.6% from 6.9% recorded the previous week" in body
     assert "the Kenya Shilling depreciated against the US Dollar by 10.8 bps, to close the week at Kshs 129.8" in body
-    assert "is at 58.3% of its pro-rated net domestic borrowing target" in body and "ahead of its" not in body
+    assert "is 58.3% ahead of its prorated net domestic borrowing target" in body 
     # charts the tool does not draw are placeholders, where the issue puts them; the two it drew are pictures (test_weekly_export_charts.py)
     tbills = text.index("Money Markets, T-Bills Primary Auction")
     charts = [t for t in text if t.startswith("[Chart to add: ")]
@@ -377,17 +377,17 @@ def test_a_rewritten_carried_paragraph_is_exported_as_plain_text_with_no_red_lin
     [paragraph] = [t for t in text if t.startswith(REWRITTEN)]
     assert "Rates and outlook (closing paragraph)" not in text                              # the issue prints no label
     assert text[text.index(paragraph) - 1] != NOTE                                          # no red line before it
-    assert "is at 58.3% of its pro-rated net domestic borrowing target" in paragraph[len(REWRITTEN):]   # the borrowing sentence follows, in the same paragraph
+    assert "is 58.3% ahead of its prorated net domestic borrowing target" in paragraph[len(REWRITTEN):]   # the borrowing sentence follows, in the same paragraph
 
 
 def test_the_borrowing_sentence_is_printed_in_the_outlooks_paragraph_under_one_heading(week, tmp_path):
     _, text = _text(export.write_weekly_report(week, PERIOD, tmp_path / "out"))
     assert "Rates and outlook (closing paragraph)" not in text and "Equities outlook (closing paragraph)" not in text
     assert "Kenya Shilling: what pressures the shilling" not in text   # the issue prints these paragraphs with no label
-    paragraph = next(t for t in text if "is at 58.3% of its pro-rated" in t)
+    paragraph = next(t for t in text if "is 58.3% ahead of its prorated" in t)
     assert text[text.index(paragraph) - 1] == NOTE        # the red line stays until the analyst edits the paragraph
-    assert "is at 58.3% of its pro-rated net domestic borrowing target" in paragraph
-    assert sum("is at 58.3% of its pro-rated" in t for t in text) == 1      # printed once, and under no heading of its own
+    assert "is 58.3% ahead of its prorated net domestic borrowing target" in paragraph
+    assert sum("is 58.3% ahead of its prorated" in t for t in text) == 1      # printed once, and under no heading of its own
 
 
 def test_a_re_edited_paragraph_exports_the_same_way(week, tmp_path):
@@ -396,7 +396,7 @@ def test_a_re_edited_paragraph_exports_the_same_way(week, tmp_path):
     _, text = _text(export.write_weekly_report(week, PERIOD, tmp_path / "out"))
     assert text.count(NOTE) == 3 and not any(REWRITTEN in t for t in text)
     [paragraph] = [t for t in text if t.startswith("Rates eased again.")]
-    assert "is at 58.3% of its pro-rated net domestic borrowing target" in paragraph[len("Rates eased again."):]
+    assert "is 58.3% ahead of its prorated net domestic borrowing target" in paragraph[len("Rates eased again."):]
 
 
 # --- the published look (common/word_layout.py) --------------------------------------------------

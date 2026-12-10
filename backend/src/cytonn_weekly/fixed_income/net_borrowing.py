@@ -1,7 +1,7 @@
 """The government's net domestic borrowing for the fiscal year, built from CBK's own auction results.
 
-The weekly Fixed Income section closes with "The government is at X% of its pro-rated net
-domestic borrowing target of Kshs Y bn, with a net borrowing position of Kshs Z bn (inclusive of
+The weekly Fixed Income section closes with "The government is X% ahead of its prorated net
+domestic borrowing target of Kshs Y bn, having a net borrowing position of Kshs Z bn (inclusive of
 T-bills)."  The net position used to be read from the borrowing log the fixed income team keeps
 in its workbook.  Every row of that log is a figure CBK publishes, so the log is built here from
 CBK's result files and the workbook's log, when one is uploaded, is only its second reading.
@@ -385,7 +385,7 @@ class Log:
         return _d(target_bn) / 364 * (self.days or 0)
 
     def share_pct(self, target_bn: Any) -> Decimal:
-        """Net borrowing as a percentage OF the pro-rated target (never "ahead of" it)."""
+        """Net borrowing as a percentage OF the pro-rated target (the published issues print it as "X% ahead of" the target)."""
         return self.net_bn / self.prorated_bn(target_bn) * 100
 
     def workbook_difference(self) -> Optional[str]:
