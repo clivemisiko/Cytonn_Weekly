@@ -1,7 +1,10 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from cytonn_weekly import db as database
+from cytonn_weekly.fixed_income import cbk_auctions
 from cytonn_weekly.fixed_income import notice_store
 from cytonn_weekly.fixed_income import weekly as fiw
 from cytonn_weekly.fixed_income.notice_progress import Progress
@@ -12,6 +15,11 @@ from test_tbill_notice import NOW as TBILL_NOW, PREV as TBILL_PREV
 from test_tbond_notice import CPI_NOV, DEC, HISTORY
 
 EAT = ZoneInfo("Africa/Nairobi")
+
+
+@pytest.fixture(autouse=True)
+def no_listing_calls(monkeypatch):
+    monkeypatch.setattr(cbk_auctions, "list_result_links", lambda kind, *a, **k: [])
 
 
 def _user(db_path):
@@ -186,3 +194,64 @@ def test_a_failed_look_is_recorded_with_its_reason(tmp_path):
     watcher.tick(now=datetime(2026, 12, 10, 18, 0, tzinfo=EAT))
     check = notice_store.load_checks(tmp_path / "inputs")["tbill"]
     assert check["state"] == "error" and "CBK did not answer" in check["detail"]
+
+
+def _admin(db_path):
+    conn = database.open_db(db_path)
+    try:
+        with conn.transaction():
+            conn.insert("INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?)",
+                        ("admin@cytonn.test", "Ada", "admin", "2026-12-01T00:00:00"), "user_id")
+    finally:
+        conn.close()
+
+
+def _link_watcher(tmp_path, listing, mails, *, tbills=None):
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": []}, cpi=lambda month: CPI_NOV,
+                            tbill_results=lambda start, end, folder: {"auctions": tbills or []},
+                            result_links=lambda kind: list(listing[kind]), tbill_streak=lambda start, end, folder: {"auctions": []})
+    watcher, app = _watcher(tmp_path, fetchers, mails)
+    _admin(tmp_path / "app.db")
+    return watcher
+
+
+def test_a_new_results_file_the_date_look_cannot_place_is_reported_to_the_admins_once(tmp_path):
+    listing = {"tbill": ["https://cbk.test/old.pdf"], "tbond": []}
+    mails = []
+    watcher = _link_watcher(tmp_path, listing, mails)
+    root = tmp_path / "inputs"
+    when = datetime(2026, 12, 10, 18, 0, tzinfo=EAT)
+
+    assert watcher.tick(now=when) == [] and mails == []
+    assert notice_store.handled_links("tbill", root) == {"https://cbk.test/old.pdf"}
+
+    listing["tbill"].insert(0, "https://cbk.test/0001_9999.pdf")
+    watcher.tick(now=when.replace(minute=15))
+    assert len(mails) == 1 and mails[0][0] == ["admin@cytonn.test"] and "0001_9999.pdf" in mails[0][2]
+    assert notice_store.load_checks(root)["tbill"]["state"] == "unplaced"
+
+    watcher.tick(now=when.replace(minute=30))
+    assert len(mails) == 1
+
+
+def test_a_new_file_the_date_look_did_find_is_not_reported_as_unplaced(tmp_path):
+    from datetime import date
+    auction = {**TBILL_NOW, "value_date": "2026-12-10", "url": "https://cbk.test/DATED-10-12-2026.pdf"}
+    listing = {"tbill": [], "tbond": []}
+    mails = []
+    watcher = _link_watcher(tmp_path, listing, mails, tbills=[auction, {**TBILL_PREV, "value_date": "2026-12-03"}])
+    notice_store.bootstrap_kind("tbill", ["2026-12-03"], tmp_path / "inputs", datetime(2026, 12, 9, tzinfo=EAT))
+    watcher.tick(now=datetime(2026, 12, 10, 18, 0, tzinfo=EAT))
+    listing["tbill"].insert(0, auction["url"])
+    watcher.tick(now=datetime(2026, 12, 10, 18, 15, tzinfo=EAT))
+    assert not any("not recognised" in m[1] for m in mails)
+
+
+def test_tap_sale_and_buyback_files_are_not_reported(tmp_path):
+    listing = {"tbill": [], "tbond": []}
+    mails = []
+    watcher = _link_watcher(tmp_path, listing, mails)
+    watcher.tick(now=datetime(2026, 12, 10, 18, 0, tzinfo=EAT))
+    listing["tbond"] += ["https://cbk.test/TAP-SALE-RESULTS-DATED-10-12-2026.pdf", "https://cbk.test/BUYBACK-DATED-10-12-2026.pdf"]
+    watcher.tick(now=datetime(2026, 12, 10, 18, 15, tzinfo=EAT))
+    assert not any("not recognised" in m[1] for m in mails)
