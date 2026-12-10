@@ -315,6 +315,37 @@ def notify_cost_alert(
     sender = send_email or send_plain_email
     return bool(sender(admins, subject, body))
 
+def notify_auction_notice(
+    db_path: Optional[Union[Path, str]],
+    *,
+    kind: str,
+    notice: dict,
+    docx_path: Path,
+    warnings: Optional[list[str]] = None,
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """Tell the Fixed Income analyst that a T-bond or T-bill notice is ready, with the Word file attached and a link to the page."""
+    recipients = auto_store.section_recipients("fixed_income", db_path)
+    if not recipients:
+        log.warning("no recipient for the %s notice of %s", kind, notice.get("value_date"))
+        return False
+    title, page = ("T-bond results", "tbond-notice") if kind == "tbond" else ("T-bill performance", "tbill-notice")
+    value_date = notice["value_date"]
+    what = ", ".join(notice["bonds"]) if kind == "tbond" and notice.get("bonds") else f"value date {value_date}"
+    subject = f"[Cytonn Weekly] {title} notice ready: {what} (value date {value_date})"
+    lines = [_greeting(recipients), "", f"CBK has published the {title.lower()} for value date {value_date}, and the Word notice is drafted and attached.", ""]
+    if warnings:
+        lines.append("Please check before it goes out:")
+        lines.extend(f"  - {w}" for w in warnings)
+        lines.append("")
+    lines.append(f"It can also be downloaded in the app: {app_base_url()}/{page}?day={quote(value_date)}")
+    lines.extend(["", "-- Cytonn Weekly"])
+    to = [r["email"] for r in recipients]
+    if send_email is not None:
+        return bool(send_email(to, subject, "\n".join(lines)))
+    return send_plain_email(to, subject, "\n".join(lines), attachments=[docx_path])
+
+
 def notify_section_assigned(
     *,
     analyst: dict[str, str],

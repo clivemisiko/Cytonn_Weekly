@@ -1,3 +1,4 @@
+from urllib.parse import unquote
 import io
 from datetime import date
 
@@ -131,21 +132,23 @@ def test_the_parser_reads_the_extra_rows_of_a_real_switch_and_a_reopening():
     assert tn.due_date("1-Nov-2032") == "1-Nov-32"
 
 
-def test_the_routes_list_the_notices_and_serve_the_word_file(tmp_path):
+def test_the_job_routes_show_the_steps_and_serve_the_word_file(tmp_path):
+    from notice_helpers import run_job
     from fastapi.testclient import TestClient
     from api.main import create_app
     fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": [DEC]}, cpi=lambda month: CPI_NOV,
                             tbond_history=lambda start, end, folder: HISTORY)
     client = TestClient(create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs", fi_fetchers=fetchers))
-    got = client.get("/api/tbond-notice/2026-12-11").json()
-    assert [n["value_date"] for n in got["notices"]] == ["2026-12-14"]
-    r = client.get("/api/tbond-notice/2026-12-11/2026-12-14/docx")
-    assert r.status_code == 200 and "T-Bond results analysis 14.12.26.docx" in r.headers["content-disposition"]
+    job = run_job(client, "tbond", "2026-12-10")
+    assert job["status"] == "done" and [n["value_date"] for n in job["result"]["notices"]] == ["2026-12-14"]
+    assert [s["label"] for s in job["steps"]][0] == "Looking up CBK's T-bond results" and all(s["status"] != "running" for s in job["steps"])
+    r = client.get(job["result"]["notices"][0]["docx_url"])
+    assert r.status_code == 200 and "T-Bond results analysis 14.12.26.docx" in unquote(r.headers["content-disposition"])
     assert docx.Document(io.BytesIO(r.content)).paragraphs[0].text == "T-Bond Auction Results"
-    assert client.get("/api/tbond-notice/2026-12-11/2026-12-15/docx").status_code == 404
-    assert client.get("/api/tbond-notice/2026-12-10").json()["week_ending"] == "2026-12-11"   # a Thursday names its own week
-    assert client.get("/api/tbond-notice/2026-12-13").json()["week_ending"] == "2026-12-11"   # a Sunday, the week just gone
-    assert client.get("/api/tbond-notice/not-a-date").status_code == 422
+    assert client.get("/api/notice-files/tbond/2026-12-15.docx").status_code == 404
+    assert client.get("/api/notice-files/nothing/2026-12-14.docx").status_code == 404
+    assert client.post("/api/notices/tbond/jobs?day=not-a-date").status_code == 422
+    assert client.get("/api/notices/jobs/unknown").status_code == 404
 
 
 def test_when_knbs_cannot_be_read_the_page_says_why(tmp_path):

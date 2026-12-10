@@ -686,13 +686,30 @@ export interface TbondNotice {
   grid: string[][];
   warnings: string[];
   source_url: string | null;
+  docx_url?: string;
 }
 export interface TbondNotices {
-  week_ending: string;
+  day: string;
   notices: TbondNotice[];
   warnings: string[];
 }
-export const getTbondNotices = (friday: string) => request<TbondNotices>(`/api/tbond-notice/${friday}`, undefined, 180_000);
-export const getTbillNotices = (friday: string) => request<TbondNotices>(`/api/tbill-notice/${friday}`, undefined, 600_000);
-export const tbillDocxUrl = (friday: string, valueDate: string) => `${API_BASE}/api/tbill-notice/${friday}/${valueDate}/docx`;
-export const tbondDocxUrl = (friday: string, valueDate: string) => `${API_BASE}/api/tbond-notice/${friday}/${valueDate}/docx`;
+export type NoticeKind = "tbond" | "tbill";
+export interface NoticeStep {
+  label: string;
+  status: "running" | "done" | "failed" | "skipped";
+  detail: string;
+  seconds: number;
+}
+export interface NoticeJob {
+  job_id: string;
+  kind: NoticeKind;
+  day: string;
+  status: "running" | "done" | "failed";
+  steps: NoticeStep[];
+  result: TbondNotices | null;
+  error: string | null;
+}
+export const startNoticeJob = (kind: NoticeKind, day: string) =>
+  request<{ job_id: string }>(`/api/notices/${kind}/jobs?day=${encodeURIComponent(day)}`, { method: "POST" });
+export const getNoticeJob = (jobId: string) => request<NoticeJob>(`/api/notices/jobs/${jobId}`);
+export const noticeFileUrl = (path: string) => `${API_BASE}${path}`;

@@ -1,0 +1,84 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from cytonn_weekly import db as database
+from cytonn_weekly.fixed_income import notice_store
+from cytonn_weekly.fixed_income import weekly as fiw
+from cytonn_weekly.fixed_income.notice_progress import Progress
+
+from api.main import create_app
+from api.notice_watch import NoticeWatcher
+from test_tbill_notice import NOW as TBILL_NOW, PREV as TBILL_PREV
+from test_tbond_notice import CPI_NOV, DEC, HISTORY
+
+EAT = ZoneInfo("Africa/Nairobi")
+
+
+def _user(db_path):
+    conn = database.open_db(db_path)
+    try:
+        with conn.transaction():
+            conn.insert("INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?)",
+                        ("fi@cytonn.test", "Fiona", "analyst", "2026-12-01T00:00:00"), "user_id")
+    finally:
+        conn.close()
+
+
+def _watcher(tmp_path, fetchers, mails):
+    app = create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs", fi_fetchers=fetchers,
+                     send_email=lambda to, subject, body: mails.append((to, subject, body)) or True)
+    _user(tmp_path / "app.db")
+    return NoticeWatcher(app.state.auto_scheduler._deps), app
+
+
+def test_progress_records_each_step_with_its_outcome():
+    seen = []
+    p = Progress(lambda steps: seen.append([s["status"] for s in steps]))
+    with p.step("one") as s:
+        s["detail"] = "fine"
+    try:
+        with p.step("two"):
+            raise ValueError("boom")
+    except ValueError:
+        pass
+    p.note("three", "skipped")
+    assert [s["status"] for s in p.steps] == ["done", "failed", "skipped"] and p.steps[1]["detail"] == "boom"
+    assert seen[0] == ["running"] and seen[1] == ["done"]
+
+
+def test_a_new_bond_result_is_emailed_once_with_the_word_file(tmp_path):
+    mails = []
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": [DEC]}, cpi=lambda month: CPI_NOV,
+                            tbill_results=lambda start, end, folder: {"auctions": []},
+                            tbond_history=lambda start, end, folder: HISTORY)
+    watcher, app = _watcher(tmp_path, fetchers, mails)
+    got = watcher.tick(now=datetime(2026, 12, 14, 20, 30, tzinfo=EAT))
+    assert got == ["tbond:2026-12-14"] and len(mails) == 1
+    assert "2026-12-14" in mails[0][1] and "/tbond-notice?day=2026-12-14" in mails[0][2]
+    assert notice_store.docx_path("tbond", "2026-12-14", watcher._deps.root).is_file()
+    assert watcher.tick(now=datetime(2026, 12, 14, 21, 0, tzinfo=EAT)) == [] and len(mails) == 1
+
+
+def test_the_watcher_stays_quiet_at_weekends_and_in_the_small_hours(tmp_path):
+    mails = []
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": [DEC]}, cpi=lambda month: CPI_NOV,
+                            tbill_results=lambda start, end, folder: {"auctions": []}, tbond_history=lambda start, end, folder: HISTORY)
+    watcher, _ = _watcher(tmp_path, fetchers, mails)
+    assert watcher.tick(now=datetime(2026, 12, 13, 12, 0, tzinfo=EAT)) == []
+    assert watcher.tick(now=datetime(2026, 12, 14, 3, 0, tzinfo=EAT)) == []
+    assert mails == []
+
+
+def test_a_failed_email_is_tried_again_and_a_t_bill_result_is_announced(tmp_path):
+    results = iter([False, True, True])
+    mails = []
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": []}, cpi=lambda month: CPI_NOV,
+                            tbill_results=lambda start, end, folder: {"auctions": [TBILL_NOW, TBILL_PREV]},
+                            tbill_streak=lambda start, end, folder: {"auctions": []})
+    app = create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs", fi_fetchers=fetchers,
+                     send_email=lambda to, subject, body: mails.append(subject) or next(results))
+    _user(tmp_path / "app.db")
+    watcher = NoticeWatcher(app.state.auto_scheduler._deps)
+    assert watcher.tick(now=datetime(2026, 12, 8, 18, 0, tzinfo=EAT)) == []
+    assert watcher.tick(now=datetime(2026, 12, 8, 18, 15, tzinfo=EAT)) == ["tbill:2026-12-07"]
+    assert len(mails) == 2 and "T-bill performance" in mails[1]
