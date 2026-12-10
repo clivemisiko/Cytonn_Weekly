@@ -74,6 +74,7 @@ from cytonn_weekly.weekly.prose import (
     direction,
     fetch_week_bulletin,
     join_names,
+    ordinal_word,
     source_notice,
     published,
     second_reading,
@@ -148,6 +149,10 @@ BRIEFS: list[NarrativeBrief] = [
 ]
 
 
+def fetch_tbill_history(start: date, end: date, folder: Any) -> dict[str, Any]:
+    return cbk_auctions.fetch_period_tbills(start, end, get=net_borrowing.ResultsCache(folder).get)
+
+
 @dataclass
 class Fetchers:
     """Every network call the section makes, so tests can replace each one."""
@@ -160,6 +165,8 @@ class Fetchers:
     # the T-bill results files of two weeks, read through the same kept folder, when Table 4 lacks a tenor
     tbill_results: Callable[[date, date, Any], dict[str, Any]] = (
         lambda start, end, folder: cbk_auctions.fetch_period_tbills(start, end, get=net_borrowing.ResultsCache(folder).get))
+    # the same files over the weeks before, to count how many in a row were oversubscribed
+    tbill_streak: Callable[[date, date, Any], dict[str, Any]] = lambda start, end, folder: fetch_tbill_history(start, end, folder)
     previous_issue: Callable[[date, Optional[str]], previous_issue.Issue] = (
         lambda day, ref: previous_issue.find_previous_issue(day, reference=ref))
     # Brent crude: the close on the Friday and the last close of the month before (Yahoo Finance)
@@ -391,7 +398,36 @@ def _mm_yields_sentence(figs: Figures, inputs: dict[str, dict]) -> str:
             f"recorded the previous week, while the yields on the {second['tenor']} papers {verb} {tail}.")
 
 
-def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulletin.Bulletin]) -> dict[str, Any]:
+STREAK_LOOKBACK_WEEKS = 60
+
+
+def oversubscribed_weeks(fetched: Optional[dict[str, Any]], week: Week) -> tuple[Optional[int], str]:
+    """How many weeks in a row, ending with ``week``, CBK's T-bill auction was oversubscribed overall (bids over the amount
+    offered, the three tenors together), and a note of what was counted.
+
+    Counted back from this week's own auction, one auction for each week by its value date, until a week that was not
+    oversubscribed. A week with no readable auction before that, or none found within the lookback, gives (None, why):
+    a run that cannot be counted to its start is never stated."""
+    auctions = [a for a in (fetched or {}).get("auctions") or []]
+    count, w, weeks = 0, week, []
+    for _ in range(STREAK_LOOKBACK_WEEKS):
+        found = next((a for a in auctions if w.value_date_window[0] <= date.fromisoformat(a["value_date"]) <= w.value_date_window[1]), None)
+        if found is None or found.get("error"):
+            return None, f"no readable T-bill result for the week ending {w.ending.isoformat()}"
+        rows = found.get("rows") or []
+        if len(rows) != len(TENORS) or any(r.get("error") or r.get("bids_kes_bn") is None or r.get("offered_kes_bn") is None for r in rows):
+            return None, f"the T-bill result of {found['value_date']} could not be read for every tenor"
+        bids, offered = sum(r["bids_kes_bn"] for r in rows), sum(r["offered_kes_bn"] for r in rows)
+        weeks.append(f"{found['value_date']}: {bids / offered * 100:.1f}%")
+        if bids <= offered:
+            return count, "; ".join(weeks)
+        count += 1
+        w = w.previous
+    return None, f"the run was still going {STREAK_LOOKBACK_WEEKS} weeks back"
+
+
+def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulletin.Bulletin],
+                 streak: Optional[int] = None, streak_note: Optional[str] = None) -> dict[str, Any]:
     title = "Money Markets, T-Bills Primary Auction"
     if bulletin is None:
         return _missing("tbills", title, NEED_BULLETIN)
@@ -409,7 +445,8 @@ def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulle
                     _pick(inputs, *pbids, *poffered), ["mul", ["div", ["sum", *pbids], ["sum", *poffered]], 100])
     sub_v, psub_v = figs.value("subscription"), figs.value("prev_subscription")
     moved = direction(sub_v - psub_v, "increasing to", "decreasing to", "coming in at")
-    text = [f"This week, T-bills were {'oversubscribed' if sub_v > 100 else 'undersubscribed'}, with the overall "
+    run = f" for the {ordinal_word(streak)} consecutive week" if sub_v > 100 and streak and streak > 1 else ""
+    text = [f"This week, T-bills were {'oversubscribed' if sub_v > 100 else 'undersubscribed'}{run}, with the overall "
             f"subscription rate {moved} {sub}, {direction(sub_v - psub_v, 'higher than', 'lower than', 'unchanged from')} "
             f"the subscription rate of {psub} recorded the previous week."]
     tenor_text = {}
@@ -448,7 +485,8 @@ def tbills_block(inputs: Optional[dict[str, dict]], bulletin: Optional[cbk_bulle
     text.append(f"The government accepted a total of Kshs {acc} bn worth of bids out of Kshs {tot} bn bids received, "
                 f"translating to an acceptance rate of {rate}.")
     text.append(_yields_sentence(figs, inputs))
-    return computed_block("tbills", title, " ".join(text), figs.items, sources=_tbill_sources(inputs))
+    return computed_block("tbills", title, " ".join(text), figs.items, sources=_tbill_sources(inputs),
+                          **({"notes": [streak_note]} if streak_note else {}))
 
 
 # ---------------------------------------------------------------------------
@@ -1863,7 +1901,20 @@ def build_fixed_income_review(
                 warnings.append(f"The interbank history store was not updated with this week's bulletin: {exc}")
         chart_blocks, chart_files = store_chart_blocks(history_db, week.ending, on_event, closed=bool(week.closed_days))
 
-    blocks: list[dict[str, Any]] = [tbills_block(tbill_inputs, bulletin), *chart_blocks]
+    streak, streak_note = None, None
+    if tbill_inputs is not None:
+        bids_now = sum(tbill_inputs[f"bids_{t.split('-')[0]}"]["value"] for t in TENORS)
+        offered_now = sum(tbill_inputs[f"offered_{t.split('-')[0]}"]["value"] for t in TENORS)
+        if bids_now > offered_now:
+            week_start = week.value_date_window[0] - timedelta(weeks=STREAK_LOOKBACK_WEEKS)
+            history = try_fetch(on_event, "CBK T-bill auction results, earlier weeks", fetchers.tbill_streak, week_start,
+                                week.value_date_window[1], inputs.results_dir, problems=problems)
+            streak, how = oversubscribed_weeks(history, week)
+            if streak is None:
+                warnings.append(f"T-bills: the number of consecutive oversubscribed weeks is left out ({how}).")
+            else:
+                streak_note = f"Consecutive oversubscribed weeks counted from CBK's results, newest first: {how}."
+    blocks: list[dict[str, Any]] = [tbills_block(tbill_inputs, bulletin, streak, streak_note), *chart_blocks]
     bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems)
     if results is not None and not bond_blocks:
         warnings.append(f"No Treasury bond auction settled between {week.value_date_window[0].isoformat()} and "

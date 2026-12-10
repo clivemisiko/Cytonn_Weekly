@@ -279,6 +279,40 @@ def test_money_market_yields_name_the_364_and_91_day_papers_as_issue_46_prints_t
                     "0.3 bps to remain relatively unchanged from the 8.74% recorded the previous week.")
 
 
+def _auction_on(week, bids, offered=100.0):
+    day = week.value_date_window[0].isoformat()
+    return {"value_date": day, "error": None,
+            "rows": [{"tenor": t, "bids_kes_bn": bids / 3, "offered_kes_bn": offered / 3, "error": None} for t in fiw.TENORS]}
+
+
+def test_oversubscribed_weeks_counts_back_to_the_first_week_that_was_not():
+    weeks = [WEEK, WEEK.previous, WEEK.previous.previous, WEEK.previous.previous.previous]
+    fetched = {"auctions": [_auction_on(weeks[0], 150), _auction_on(weeks[1], 250), _auction_on(weeks[2], 120),
+                            _auction_on(weeks[3], 90)]}
+    count, how = fiw.oversubscribed_weeks(fetched, WEEK)
+    assert count == 3 and how.endswith(": 90.0%")
+
+
+def test_oversubscribed_weeks_is_not_stated_when_a_week_cannot_be_read_before_the_break():
+    fetched = {"auctions": [_auction_on(WEEK, 150), _auction_on(WEEK.previous.previous, 90)]}
+    count, how = fiw.oversubscribed_weeks(fetched, WEEK)
+    assert count is None and WEEK.previous.ending.isoformat() in how
+    assert fiw.oversubscribed_weeks(None, WEEK)[0] is None
+
+
+def test_the_tbill_opening_names_the_consecutive_week_as_issue_46_does():
+    inputs = _yield_inputs((8.74, 8.83, 8.99), (8.743, 8.8391, 9.0060))
+    for n, bids, offered in (("91", 22700, 8000), ("182", 11000, 12400), ("364", 10400, 8300)):
+        inputs[f"bids_{n}"] = an_input(bids, SOURCE, "test", decimals=0)
+        inputs[f"offered_{n}"] = an_input(offered, SOURCE, "test", decimals=0)
+        inputs[f"prev_bids_{n}"] = an_input(bids / 2, SOURCE, "test", decimals=0)
+        inputs[f"prev_offered_{n}"] = an_input(offered, SOURCE, "test", decimals=0)
+        inputs[f"accepted_{n}"] = an_input(bids / 2, SOURCE, "test", decimals=0)
+    block = fiw.tbills_block(inputs, object(), 16)
+    assert block["body_md"].startswith("This week, T-bills were oversubscribed for the sixteenth consecutive week, with the overall")
+    assert "consecutive week" not in fiw.tbills_block(inputs, object(), 1)["body_md"]
+
+
 def test_tbonds_reproduce_cbks_results_for_the_week(root):
     b = blocks(build(root))["tbonds"]
     f = figures(b)
@@ -517,8 +551,8 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
                        "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)"]
     # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range and the inflation projection are skipped
-    assert [e.label for e in log.events if e.kind == "source_failed"] == ["KNBS CPI release, September 2026",
-                                                                          "CBK Treasury bill and bond auction results"]
+    assert [e.label for e in log.events if e.kind == "source_failed"] == [
+        "CBK T-bill auction results, earlier weeks", "KNBS CPI release, September 2026", "CBK Treasury bill and bond auction results"]
     assert kinds["part_skipped"] == 2
     counted = Counter()
     for e in log.events:

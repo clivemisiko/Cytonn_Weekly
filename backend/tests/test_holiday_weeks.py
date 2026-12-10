@@ -293,23 +293,19 @@ def test_the_bulletin_is_asked_for_by_the_friday_then_the_as_at_day():
 def test_the_digital_payments_table_is_fetched_as_at_the_last_trading_day(monkeypatch, tmp_path, friday, as_at):
     seen = {}
     from cytonn_weekly.digital_payments import review_run
-    from cytonn_weekly.weekly.previous_issue import find_previous_issue
 
     monkeypatch.setattr(review_run, "build_digital_payments_review", lambda **kw: seen.update(kw))
     ctx = report_sections.DraftContext(week_ending=date.fromisoformat(friday), inputs_root=tmp_path)
     report_sections.spec_for("weekly", "digital_payments").build(ctx)
-    assert seen.pop("previous_issue") is find_previous_issue   # the outlook's week-on-week P/E comes from the previous issue
     assert seen == {"today": date.fromisoformat(friday), "as_at": date.fromisoformat(as_at)}   # the news window still ends on the Friday
 
 
 def test_a_normal_week_calls_the_digital_payments_builder_as_before(monkeypatch, tmp_path):
     seen = {}
     from cytonn_weekly.digital_payments import review_run
-    from cytonn_weekly.weekly.previous_issue import find_previous_issue
 
     monkeypatch.setattr(review_run, "build_digital_payments_review", lambda **kw: seen.update(kw))
     report_sections.spec_for("weekly", "digital_payments").build(report_sections.DraftContext(week_ending=NORMAL.ending, inputs_root=tmp_path))
-    assert seen.pop("previous_issue") is find_previous_issue
     assert seen == {"today": NORMAL.ending}
 
 
