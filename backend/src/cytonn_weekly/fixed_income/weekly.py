@@ -615,7 +615,9 @@ def tbonds_blocks(results: Optional[dict[str, Any]], bulletin: Optional[cbk_bull
         if all(coupons):
             detail.append(f"{'fixed coupon rates' if plural else 'a fixed coupon rate'} of {join_names(coupons)}"
                           f"{' respectively' if plural else ''}")
-        text = (f"During the week, the Central Bank of Kenya released the auction results for the treasury bond"
+        # CBK prints a remaining life in the tenor cell of a bond that is being reopened, and a tenor in years for a new issue
+        reopened = "re-opened " if all(r.get("years_to_maturity") is not None for r in rows) else ""
+        text = (f"During the week, the Central Bank of Kenya released the auction results for the {reopened}treasury bond"
                 f"{'s' if plural else ''} {join_names(names)}{' with ' + ' and '.join(detail) if detail else ''}. "
                 f"The bond{'s were' if plural else ' was'} "
                 f"{'oversubscribed' if sub_v > 100 else 'undersubscribed'}, with the overall subscription rate coming in at "

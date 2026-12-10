@@ -320,6 +320,7 @@ def test_tbonds_reproduce_cbks_results_for_the_week(root):
         "161.1%", "80.6", "50.0", "57.5", "71.4%")
     assert (f["yield_0"], f["yield_1"], f["tenor_0"], f["tenor_1"], f["coupon_0"], f["coupon_1"]) == (
         "12.7%", "13.6%", "7.8", "12.5", "12.3%", "12.9%")
+    assert "released the auction results for the re-opened treasury bonds FXD3/2019/015 and FXD1/2019/020" in b["body_md"]
     assert ("FXD3/2019/015 and FXD1/2019/020 with tenors to maturity of 7.8 years and 12.5 years respectively and fixed "
             "coupon rates of 12.3% and 12.9% respectively. The bonds were oversubscribed") in b["body_md"]
     assert "The weighted average yield for the accepted bids for FXD3/2019/015 and FXD1/2019/020 came in at 12.7% and 13.6% respectively" in b["body_md"]
