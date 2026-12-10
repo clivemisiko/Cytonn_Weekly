@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import smtplib
@@ -139,6 +140,7 @@ def notify_section_finished(
     period_label = period or "Weekly"
     prefix = "[DEV MODE] " if is_dev else ""
     subject = f"{prefix}[Cytonn Weekly] {section_title} ready for review ({period_label})"
+    draft_file = _draft_attachment(section_slug, review, counts, is_dev)
     review_url = f"{app_base_url()}/reviews/{review.run_id}"
 
     lines = [
@@ -154,12 +156,40 @@ def notify_section_finished(
         f"Check summary: {counts['clean']} clean, {counts['flagged']} flagged, "
         f"{counts['not_auto_verified']} not auto-verified.",
         "",
+    ])
+    if draft_file is not None:
+        lines.extend(["The draft is attached as a Word file. It is not approved yet: check it, then approve it in the app.", ""])
+    lines.extend([
         f"Review and approve here:\n{review_url}",
         "",
         "-- Cytonn Weekly",
     ])
     sender = send_email or send_plain_email
-    return bool(sender([r["email"] for r in recipients], subject, "\n".join(lines)))
+    to_addrs = [r["email"] for r in recipients]
+    body = "\n".join(lines)
+    if draft_file is not None and _takes_attachments(sender):
+        return bool(sender(to_addrs, subject, body, attachments=[draft_file]))
+    return bool(sender(to_addrs, subject, body))
+
+
+def _takes_attachments(sender: Callable) -> bool:
+    try:
+        params = inspect.signature(sender).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "attachments" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
+
+
+def _draft_attachment(section_slug: str, review: CoordinatorReview, counts: dict, is_dev: bool) -> Optional[Path]:
+    """The Word draft to attach to the "ready" email: Digital Payments only, with nothing flagged and not a dev draft."""
+    if section_slug != "digital_payments" or is_dev or counts.get("flagged"):
+        return None
+    try:
+        from cytonn_weekly.digital_payments import summary
+        return summary.write_draft(review)
+    except Exception as exc:  # noqa: BLE001 - a missing attachment never stops the email
+        log.warning("could not write the Digital Payments draft file: %s", type(exc).__name__)
+        return None
 
 
 def notify_section_failed(

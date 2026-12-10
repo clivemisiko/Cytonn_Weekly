@@ -205,8 +205,10 @@ def _small(doc, text: str, *, color: RGBColor = _GREY, italic: bool = False, bol
     return p
 
 
-def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any]) -> None:
+def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any], year_open_label: Optional[str] = None) -> None:
     cols = table_columns(rows)
+    if year_open_label:
+        cols = [(k, year_open_label if k == "ytd_open" else label, num) for k, label, num in cols]
     shown = format_table_rows(rows)
     grid = [[label for _, label, _ in cols]] + [[r[k] for k, _, _ in cols] for r in shown]
     avg = _average_row(stats, cols)
@@ -280,6 +282,71 @@ def build_summary_document(review: CoordinatorReview):
     p = doc.add_paragraph()
     p.add_run(outlook.get("text") or outlook["text_md"].strip("*")).italic = True
     return doc
+
+
+def build_draft_document(review: CoordinatorReview):
+    """The Document for a weekly Digital Payments draft, laid out as #45.2026 prints the section.
+
+    Unlike the approved summary it needs no approval: it is the analyst's own working copy, marked as a draft.
+    Dev-mode drafts are refused. Raises SummaryNotAllowed otherwise only for a non-weekly or empty review.
+    """
+    require_weekly(review)
+    if not review.is_approvable:
+        raise SummaryNotAllowed(f"review run {review.run_id} holds no draft")
+    sec = review.section
+    drafted_by = {i.get("drafted_by") for i in sec["items"] if i.get("kind") == "highlight"}
+    drafted_by.add(sec["outlook"].get("drafted_by"))
+    if any(str(d).startswith("local:") for d in drafted_by):
+        raise SummaryNotAllowed(f"review run {review.run_id} was drafted by the local dev-mode model")
+
+    doc = Document()
+    _style_document(doc)
+    doc.core_properties.title = "Digital Payments Weekly Highlights (draft)"
+    doc.core_properties.author = "Cytonn Weekly tool"
+
+    p = doc.add_paragraph()
+    r = p.add_run("Digital Payments Weekly Highlights")
+    r.bold, r.font.size, r.font.color.rgb = True, Pt(20), _INK
+    p.paragraph_format.space_after = Pt(2)
+    _small(doc, f"Report week {_fmt_date(sec['week_start'])} to {_fmt_date(sec['week_end'])}", bold=True)
+    _small(doc, "DRAFT: not yet reviewed or approved by the analyst. Check every figure and link before using it.",
+           color=_RED, bold=True)
+
+    for it in sec["items"]:
+        if it["kind"] == "highlight":
+            doc.add_heading(it["headline"], level=2)
+            text, sources = footnote_links(it.get("body_md") or it["body"])
+            doc.add_paragraph(text)
+            if sources:
+                p = _small(doc, "Sources:")
+                for n, anchor, url in sources:
+                    p.add_run().add_break()
+                    r = p.add_run(f"[{n}] {anchor}: {url}")
+                    r.font.size, r.font.color.rgb = Pt(9), _GREY
+        elif it["kind"] == "stock_table":
+            rows = it["rows"]
+            doc.add_heading("Digital Payments Stock Performance", level=2)
+            names = [r["company"] for r in rows]
+            covering = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
+            if covering:
+                doc.add_paragraph(f"The table below presents a snapshot of digital payments stocks, covering {covering}:")
+            _add_table(doc, rows, sec["outlook"].get("stats") or {}, year_open_label=f"Year Open {sec['week_end'][:4]}")
+
+    outlook = sec["outlook"]
+    text = outlook.get("text") or (outlook.get("text_md") or "").strip("*")
+    for para in [t.strip() for t in text.split("\n\n") if t.strip()]:
+        doc.add_paragraph(para)
+    return doc
+
+
+def write_draft(review: CoordinatorReview, out_dir: Optional[Union[Path, str]] = None) -> Path:
+    """Write the draft .docx for ``review`` (any decision state) and return its path."""
+    doc = build_draft_document(review)
+    folder = Path(out_dir) if out_dir is not None else SUMMARY_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"digital_payments_draft_{review.section['week_end']}_run{review.run_id}.docx"
+    doc.save(path)
+    return path
 
 
 # ---------------------------------------------------------------------------
