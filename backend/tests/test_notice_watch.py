@@ -147,3 +147,42 @@ def test_a_new_auction_after_bootstrap_is_still_emailed(tmp_path):
     auctions["tbond"] = [DEC, later_bond]
     got = watcher.tick(now=datetime(2026, 12, 16, 20, 30, tzinfo=EAT))
     assert got == ["tbond:2026-12-16"] and len(mails) == 1
+
+
+def test_a_result_dated_after_today_is_found_and_the_look_is_recorded(tmp_path):
+    from datetime import date
+    now_auction = {**TBILL_NOW, "value_date": "2026-12-14"}
+    prev_auction = {**TBILL_PREV, "value_date": "2026-12-07"}
+    asked = []
+
+    def results(start, end, folder):
+        asked.append((start, end))
+        return {"auctions": [a for a in (now_auction, prev_auction) if start <= date.fromisoformat(a["value_date"]) <= end]}
+
+    mails = []
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": []}, cpi=lambda month: CPI_NOV, tbill_results=results,
+                            tbill_streak=lambda start, end, folder: {"auctions": []})
+    watcher, app = _watcher(tmp_path, fetchers, mails)
+    root = tmp_path / "inputs"
+    notice_store.bootstrap_kind("tbill", ["2026-12-07"], root, datetime(2026, 12, 9, tzinfo=EAT))
+
+    assert watcher.tick(now=datetime(2026, 12, 10, 18, 0, tzinfo=EAT)) == ["tbill:2026-12-14"]
+    assert asked[0][1] >= date(2026, 12, 14)
+    checks = notice_store.load_checks(root)
+    assert checks["tbill"]["state"] == "emailed" and "2026-12-14" in checks["tbill"]["detail"]
+    assert checks["tbond"]["state"] == "waiting"
+
+    from fastapi.testclient import TestClient
+    body = TestClient(app).get("/api/notices/tbill/status").json()
+    assert body["check"]["state"] == "emailed" and TestClient(app).get("/api/notices/other/status").status_code == 404
+
+
+def test_a_failed_look_is_recorded_with_its_reason(tmp_path):
+    def broken(start, end, folder):
+        raise RuntimeError("CBK did not answer")
+
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": []}, cpi=lambda month: CPI_NOV, tbill_results=broken)
+    watcher, _ = _watcher(tmp_path, fetchers, [])
+    watcher.tick(now=datetime(2026, 12, 10, 18, 0, tzinfo=EAT))
+    check = notice_store.load_checks(tmp_path / "inputs")["tbill"]
+    assert check["state"] == "error" and "CBK did not answer" in check["detail"]

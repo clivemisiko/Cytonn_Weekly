@@ -13,7 +13,7 @@ from cytonn_weekly.fixed_income.notice_progress import Progress
 from cytonn_weekly.weekly.inputs import WeeklyInputs
 from cytonn_weekly.weekly.week import week_for
 
-from api.deps import Deps
+from api.deps import Deps, failure_message
 from api.notify import notify_auction_notice
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 NAIROBI_TZ = ZoneInfo("Africa/Nairobi")
 FIRST_HOUR, LAST_HOUR = 7, 23   # CBK posts results at varying times, some late in the evening
 LOOKBACK_DAYS = 3               # an auction older than this is not announced by the watcher; the page still makes it on request
+LOOKAHEAD_DAYS = 7              # a result file is named by its value date, which falls days after the auction (Thursday's T-bills settle on Monday)
 
 
 class NoticeWatcher:
@@ -34,13 +35,19 @@ class NoticeWatcher:
     def _fetchers(self) -> fiw.Fetchers:
         return self._deps.fi_fetchers or fiw.Fetchers()
 
+    def _record(self, kind: str, when: datetime, state: str, detail: str) -> None:
+        try:
+            notice_store.record_check(kind, self._deps.root, when, state, detail)
+        except Exception as exc:  # noqa: BLE001 - a status that cannot be written never stops the watch
+            log.warning("could not record the %s watch status: %s", kind, type(exc).__name__)
+
     def _published_all(self, kind: str, today: date, folder: Any) -> list[str]:
         """Every value date CBK has published in the last few days, whether emailed or not."""
-        fetchers, start = self._fetchers(), today - timedelta(days=LOOKBACK_DAYS)
+        fetchers, start, end = self._fetchers(), today - timedelta(days=LOOKBACK_DAYS), today + timedelta(days=LOOKAHEAD_DAYS)
         if kind == "tbond":
-            auctions = [a for a in fetchers.tbonds(start, today).get("auctions", []) if a.get("kind") in ("primary", "switch")]
+            auctions = [a for a in fetchers.tbonds(start, end).get("auctions", []) if a.get("kind") in ("primary", "switch")]
         else:
-            auctions = fetchers.tbill_results(start, today, folder).get("auctions", [])
+            auctions = fetchers.tbill_results(start, end, folder).get("auctions", [])
         return sorted({a["value_date"] for a in auctions if not a.get("error")})
 
     def _published(self, kind: str, today: date, folder: Any) -> list[str]:
@@ -62,13 +69,16 @@ class NoticeWatcher:
                         found = self._published_all(kind, today, folder)
                         notice_store.bootstrap_kind(kind, found, self._deps.root, local)
                         log.info("notice bootstrap for %s: %d existing auction(s) marked as seen, not emailed", kind, len(found))
+                        self._record(kind, local, "waiting", f"First look after start: {len(found)} result(s) already on CBK were marked as seen.")
                         continue
                     fresh = self._published(kind, today, folder)
                     if not fresh:
+                        self._record(kind, local, "waiting", "Nothing new on CBK.")
                         continue
                     result = module.build_notices(today, folder, self._fetchers(), Progress())
                 except Exception as exc:  # noqa: BLE001 - tried again on the next tick
                     log.warning("%s notice check failed: %s", kind, type(exc).__name__)
+                    self._record(kind, local, "error", failure_message(exc))
                     continue
                 for notice in result["notices"]:
                     value_date = notice["value_date"]
@@ -83,6 +93,9 @@ class NoticeWatcher:
                     if ok:
                         notice_store.mark_sent(kind, value_date, to, self._deps.root, local)
                         sent.append(f"{kind}:{value_date}")
+                        self._record(kind, local, "emailed", f"Result for {value_date} found and emailed.")
                     else:
                         log.warning("%s notice for %s could not be emailed; will retry", kind, value_date)
+                        self._record(kind, local, "email_failed",
+                                     f"Result for {value_date} found and the Word file made, but the email could not be sent. It is tried again at the next look.")
             return sent

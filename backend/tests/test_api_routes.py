@@ -48,6 +48,7 @@ ROUTES = [
     "GET /api/jobs/{job_id}/readiness",
     "GET /api/notable/{section}",
     "GET /api/notices/{kind}/history",
+    "GET /api/notices/{kind}/status",
     "GET /api/notice-files/{kind}/{value_date}.docx",
     "GET /api/notices/jobs/{job_id}",
     "POST /api/notices/{kind}/jobs",

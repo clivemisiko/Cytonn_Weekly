@@ -720,4 +720,10 @@ export interface NoticeHistoryRow {
   docx_url: string;
 }
 export const getNoticeHistory = (kind: NoticeKind) => request<{ notices: NoticeHistoryRow[] }>(`/api/notices/${kind}/history`);
+export interface NoticeWatchCheck {
+  at: string;
+  state: "waiting" | "emailed" | "email_failed" | "error";
+  detail: string;
+}
+export const getNoticeWatchStatus = (kind: NoticeKind) => request<{ check: NoticeWatchCheck | null }>(`/api/notices/${kind}/status`);
 export const noticeFileUrl = (path: string) => `${API_BASE}${path}`;

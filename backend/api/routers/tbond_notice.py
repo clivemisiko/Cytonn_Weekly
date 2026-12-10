@@ -69,6 +69,12 @@ def make_router(d: Deps) -> APIRouter:
                 raise HTTPException(404, "That check is no longer kept. Start it again.")
             return dict(job)
 
+    @router.get("/api/notices/{kind}/status")
+    def watch_status(kind: str) -> dict:
+        """What the automatic watcher did at its latest look at CBK for this kind (null before its first look)."""
+        kind = kind_of(kind)
+        return {"check": notice_store.load_checks(d.root).get(kind)}
+
     @router.get("/api/notices/{kind}/history")
     def history(kind: str) -> dict:
         kind = kind_of(kind)
