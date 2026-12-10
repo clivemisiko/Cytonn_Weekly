@@ -74,6 +74,24 @@ def bootstrap_kind(kind: str, value_dates: list[str], root: Optional[Path], when
     atomic.write_atomic(_bootstrap_file(root), json.dumps(boot, indent=1))
 
 
+def _checks_file(root: Optional[Path]) -> Path:
+    return directory(root) / "watch_status.json"
+
+
+def load_checks(root: Optional[Path]) -> dict[str, Any]:
+    try:
+        return json.loads(_checks_file(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def record_check(kind: str, root: Optional[Path], when: datetime, state: str, detail: str) -> None:
+    """The outcome of the watcher's latest look at CBK for one kind, shown on the notice page."""
+    checks = load_checks(root)
+    checks[kind] = {"at": when.isoformat(timespec="seconds"), "state": state, "detail": detail[:300]}
+    atomic.write_atomic(_checks_file(root), json.dumps(checks, indent=1))
+
+
 def history(kind: str, root: Optional[Path]) -> list[dict[str, Any]]:
     """Every saved notice of one kind, newest value date first, with when and to whom it was emailed (None if never)."""
     sent = load_sent(root)

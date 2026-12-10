@@ -2,7 +2,7 @@
 import { PhCheckCircle, PhCircleNotch, PhDownloadSimple, PhMagnifyingGlass, PhMinusCircle, PhWarning, PhXCircle } from "@phosphor-icons/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { getNoticeHistory, getNoticeJob, noticeFileUrl, startNoticeJob, type NoticeHistoryRow, type NoticeJob, type NoticeKind } from "@/lib/api";
+import { getNoticeHistory, getNoticeJob, getNoticeWatchStatus, noticeFileUrl, startNoticeJob, type NoticeHistoryRow, type NoticeJob, type NoticeKind, type NoticeWatchCheck } from "@/lib/api";
 
 const props = defineProps<{ kind: NoticeKind; title: string; description: string }>();
 
@@ -62,7 +62,20 @@ async function loadHistory() {
   }
 }
 
-onMounted(loadHistory);
+const watchCheck = ref<NoticeWatchCheck | null>(null);
+
+async function loadWatch() {
+  try {
+    watchCheck.value = (await getNoticeWatchStatus(props.kind)).check;
+  } catch {
+    watchCheck.value = null;
+  }
+}
+
+onMounted(() => {
+  loadHistory();
+  loadWatch();
+});
 watch(() => job.value?.status, (status) => {
   if (status === "done") loadHistory();
 });
@@ -80,6 +93,10 @@ if (fromLink) check();
       <h1 class="text-lg font-semibold text-foreground">{{ title }}</h1>
       <p class="text-sm text-muted-foreground">{{ description }}</p>
     </div>
+    <p v-if="watchCheck" class="rounded-lg border bg-card p-3 text-xs shadow-sm" :class="watchCheck.state === 'error' || watchCheck.state === 'email_failed' ? 'text-destructive' : 'text-muted-foreground'" aria-live="polite">
+      Automatic watch, last looked at {{ shortTime(watchCheck.at) }} (EAT): {{ watchCheck.detail }}
+    </p>
+    <p v-else class="rounded-lg border bg-card p-3 text-xs text-muted-foreground shadow-sm">The automatic watch has not looked at CBK since the app last started.</p>
     <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4 shadow-sm">
       <label class="space-y-1 text-xs font-medium text-foreground">
         Any day of the week
