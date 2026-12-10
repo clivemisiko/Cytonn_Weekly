@@ -505,8 +505,59 @@ def _bulletin_bond(bulletin: Optional[cbk_bulletin.Bulletin], code: str, key: st
     return second_reading(values[index] / 1000, _bulletin_src(5))
 
 
+# Withholding tax on a bond's interest, as #46.2026 prints it: 10% on the bonds it names (original tenor of ten years or
+# more) and 15% on shorter-term bonds. Inferred from that issue and Kenya's rule by tenor; the team has not confirmed it.
+WHT_LONG, WHT_SHORT, WHT_LONG_YEARS = 10.0, 15.0, 10.0
+WHT_SOURCE = "Withholding tax on bond interest: 10% for bonds of ten years or more, 15% for shorter-term bonds"
+INFLATION_RATE_SOURCE_NAME = "Kenya National Bureau of Statistics, Consumer Price Indices and Inflation Rates"
+
+
+def _original_tenor_years(issue: str) -> Optional[float]:
+    """The years in a bond code's last part: FXD1/2019/015 is a 15-year bond, SDB1/2011/030 a 30-year one."""
+    m = re.search(r"/(\d{1,3}(?:\.\d)?)$", issue.strip())
+    return float(m.group(1)) if m else None
+
+
+def _inputs_of(figs: Figures, key: str) -> dict[str, Any]:
+    return next(f for f in figs.items if f["key"] == key)["inputs"]
+
+
+def _bond_return_sentences(figs: Figures, rows: list[dict[str, Any]], names: list[str], yields: list[str],
+                           cpi: Optional[dict[str, Any]], plural: bool) -> list[str]:
+    """"With the inflation rate at 7.3% as of October 2026, the real returns of A and B are 5.3% and 6.3% respectively." and
+    the tax equivalent yields sentence, both only from figures that trace: KNBS's rate, CBK's yields, the withholding tax rule."""
+    out: list[str] = []
+    nm = join_names(names)
+    resp = " respectively" if plural else ""
+    if cpi is not None:
+        month = date.fromisoformat(cpi["month"])
+        src = f"{INFLATION_RATE_SOURCE_NAME}, {month:%B %Y}"
+        infl = {"inflation": published(cpi["total"]["yy_pct"], src, decimals=1)}
+        rate = figs.add("bond_inflation", f"Inflation, {month:%B %Y} (y/y)", PLAIN_PCT, 1, infl)
+        real = [figs.add(f"real_return_{i}", f"{n} real return", PLAIN_PCT, 1,
+                         {**_inputs_of(figs, f'yield_{i}'), **infl},
+                         ["sub", "rate", "inflation"]) for i, n in enumerate(names)]
+        out.append(f"With the inflation rate at {rate} as of {month:%B %Y}, the real return{'s' if plural else ''} of {nm} "
+                   f"{'are' if plural else 'is'} {join_names(real)}{resp}.")
+    tenors = [_original_tenor_years(n) for n in names]
+    if all(t is not None and t >= WHT_LONG_YEARS for t in tenors):
+        low = figs.add("wht_long", "Withholding tax on the bonds", PLAIN_PCT, 1,
+                       {"wht": {**published(None, WHT_SOURCE), "value": WHT_LONG}})
+        high = figs.add("wht_short", "Withholding tax on shorter-term bonds", PLAIN_PCT, 1,
+                        {"wht": {**published(None, WHT_SOURCE), "value": WHT_SHORT}})
+        both = {"wht_long": {**published(None, WHT_SOURCE), "value": WHT_LONG},
+                "wht_short": {**published(None, WHT_SOURCE), "value": WHT_SHORT}}
+        tax = [figs.add(f"tax_equivalent_{i}", f"{n} tax equivalent yield", PLAIN_PCT, 1,
+                        {**_inputs_of(figs, f'yield_{i}'), **both},
+                        ["div", ["mul", "rate", ["sub", 100, "wht_long"]], ["sub", 100, "wht_short"]]) for i, n in enumerate(names)]
+        pairs = [f"{t} for {n}" for t, n in zip(tax, names)]
+        out.append(f"Given the {low} withholding tax on the bonds, the tax equivalent yields for shorter term bonds with "
+                   f"{high} withholding tax are {join_names(pairs)}.")
+    return out
+
+
 def tbonds_blocks(results: Optional[dict[str, Any]], bulletin: Optional[cbk_bulletin.Bulletin], week: Week,
-                  problems: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+                  problems: list[str], cpi: Optional[dict[str, Any]] = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(the T-bond blocks, the week's auctioned bonds for the bidding-range context)."""
     title = "T-Bonds Primary Market"
     if results is None:
@@ -572,6 +623,9 @@ def tbonds_blocks(results: Optional[dict[str, Any]], bulletin: Optional[cbk_bull
                 f"bids worth Kshs {accepted} bn, translating to an acceptance rate of {acceptance}. The weighted average "
                 f"yield for the accepted bids for {join_names(names)} came in at {join_names(yields)}"
                 f"{' respectively' if plural else ''}.")
+        extra = _bond_return_sentences(figs, rows, names, yields, cpi, plural)
+        if extra:
+            text += " " + " ".join(extra)
         blocks.append(computed_block(block_id, title, text, figs.items,
                                      sources=[{"name": src, "url": auction.get("url") or results.get("listing_url")}]))
     return blocks, bonds
@@ -1915,7 +1969,16 @@ def build_fixed_income_review(
             else:
                 streak_note = f"Consecutive oversubscribed weeks counted from CBK's results, newest first: {how}."
     blocks: list[dict[str, Any]] = [tbills_block(tbill_inputs, bulletin, streak, streak_note), *chart_blocks]
-    bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems)
+    inflation_issue = inflation_week(week)
+    cpi = inflation_inputs(week, fetchers, on_event, problems) if inflation_issue else None
+    latest_cpi = cpi[0] if cpi is not None else None
+    if not inflation_issue and results is not None and any(a.get("kind") == "primary" for a in results.get("auctions", [])):
+        latest_cpi = try_fetch(on_event, f"KNBS CPI release, {cpi_months(week)[0]:%B %Y}", fetchers.cpi, cpi_months(week)[0],
+                               problems=problems)
+        if latest_cpi is not None and (latest_cpi.get("total") or {}).get("yy_pct") is None:
+            problems.append(f"KNBS CPI release, {cpi_months(week)[0]:%B %Y}: the release holds no Total row to read.")
+            latest_cpi = None
+    bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems, latest_cpi)
     if results is not None and not bond_blocks:
         warnings.append(f"No Treasury bond auction settled between {week.value_date_window[0].isoformat()} and "
                         f"{week.value_date_window[1].isoformat()}, so there are no results to report.")
@@ -1927,7 +1990,6 @@ def build_fixed_income_review(
     blocks.append(liquidity_block(inputs, bulletin, week, warnings))
     blocks += eurobond_blocks(inputs, bulletin, week, warnings, history_db)
     blocks += shilling_blocks(inputs, bulletin, rates, week, issue, warnings)
-    inflation_issue = inflation_week(week)
     drivers = inflation_drivers_block(try_fetch(on_event, brent_prices.SOURCE_NAME, fetchers.brent, week.ending, problems=problems),
                                       inputs.analyst, week) if inflation_issue else None
     if drivers is not None:
@@ -1940,7 +2002,6 @@ def build_fixed_income_review(
                                       window=(week.ending - timedelta(days=6), week.ending), on_event=on_event,
                                       earlier=previous_issue.digest(issue, "fixed-income"))
     blocks += [narrative_block(f"highlight_{p['brief_id']}", p) for p in drafted["pieces"]]
-    cpi = inflation_inputs(week, fetchers, on_event, problems) if inflation_issue else None
     inflation = inflation_block(*cpi) if cpi is not None else None
     blocks.append(_carried(issue, "outlook", "Rates and outlook (closing paragraph)",
                            lambda paragraphs: outlook_text(paragraphs, drop_inflation=inflation is not None or not inflation_issue)))

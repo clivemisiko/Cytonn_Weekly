@@ -326,6 +326,24 @@ def test_tbonds_reproduce_cbks_results_for_the_week(root):
     assert "FXD3/2019/015" in b["body_md"] and "FXD1/2019/020" in b["body_md"] and "FXD1/2018/015" not in b["body_md"]  # the switch is not a primary auction
 
 
+def test_the_bonds_get_real_returns_and_tax_equivalent_yields_as_issue_46_words_them(root):
+    b = blocks(build(root, fetchers=fetchers(cpi=_cpi_fetcher({"2026-09": 7.3, "2026-08": 7.1}))))["tbonds"]
+    f = figures(b)
+    assert (f["bond_inflation"], f["real_return_0"], f["real_return_1"]) == ("7.3%", "5.4%", "6.3%")
+    assert ("With the inflation rate at 7.3% as of September 2026, the real returns of FXD3/2019/015 and FXD1/2019/020 are "
+            "5.4% and 6.3% respectively.") in b["body_md"]
+    assert (f["wht_long"], f["wht_short"], f["tax_equivalent_0"], f["tax_equivalent_1"]) == ("10.0%", "15.0%", "13.5%", "14.4%")
+    assert ("Given the 10.0% withholding tax on the bonds, the tax equivalent yields for shorter term bonds with 15.0% "
+            "withholding tax are 13.5% for FXD3/2019/015 and 14.4% for FXD1/2019/020.") in b["body_md"]
+
+
+def test_the_tax_equivalent_sentence_is_left_out_when_a_bond_is_shorter_than_ten_years_and_real_returns_when_cpi_is_down():
+    figs = fiw.Figures()
+    figs.add("yield_0", "yield", fiw.PLAIN_PCT, 1, {"rate": fiw.published(12.0, "CBK")})
+    assert fiw._bond_return_sentences(figs, [], ["IFB1/2023/006.5"], ["12.0%"], None, False) == []
+    assert fiw._original_tenor_years("FXD1/2019/015") == 15.0 and fiw._original_tenor_years("IFB1/2023/006.5") == 6.5
+
+
 @pytest.mark.parametrize("bps, printed", [("-0.04", "0.04 bps"), ("0.04", "0.04 bps"), ("0.05", "0.1 bps"), ("0.3", "0.3 bps"),
                                           ("-0.34", "0.3 bps"), ("12.26", "12.3 bps"), ("0.049", "0.05 bps"),
                                           ("0.0", None), ("-0.0004", None)])
