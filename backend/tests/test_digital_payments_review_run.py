@@ -63,64 +63,15 @@ def test_claim_items_carry_their_source_for_hand_checking():
     assert next(i for i in review.review_items if i.kind == cr.TABLE_ROW).context == {}
 
 
-# ---------------------------------------------------------------------------
-# The previous issue's average forward P/E, for the outlook's week-on-week comparison
-# ---------------------------------------------------------------------------
-
-from cytonn_weekly.weekly import previous_issue as pi
-
-CLOSING = ("<p>The average forward P/E of the digital payment stocks tracked (AXP, Visa, Mastercard, Circle, "
-           "Block, PayPal) was 24.5x (23.1x in #46).</p>")
-HEADER_ROW = "<table><tr><th>Company</th><th>Forward P/E</th></tr><tr><td>Visa</td><td>27.5</td></tr></table>"
-
-
-def _issue(body, slug="digital-payments", issue_id=893):
-    issue = pi.Issue(issue_id, None)
-    issue.sections[slug] = {"name": "Digital Payments", "body": body, "summary": ""}
-    return issue
+def test_the_outlook_is_the_two_published_paragraphs_with_the_tables_average():
+    review = review_run.build_digital_payments_review(provider=FakeProvider(), today=TODAY, fetch_table=lambda d: ROWS)
+    outlook = review.section["outlook"]
+    pe = f"{outlook['stats']['avg_forward_pe']:.1f}x"
+    first, second = outlook["text"].split("\n\n")
+    assert first.startswith(f"The stocks are currently trading at an average P/E multiple of {pe}, indicating that investors")
+    assert second.startswith("We expect the global digital payments sector to continue shifting toward greater payment sovereignty")
+    assert f"trading at an average forward P/E of {pe}, suggesting that much of the expected growth" in second
+    assert outlook["drafted_by"].startswith("template:")
+    assert any("carried from Cytonn Weekly #46.2026" in w for w in outlook["warnings"])
 
 
-def test_the_prior_average_is_the_first_multiple_after_forward_pe_in_the_closing_sentence():
-    assert review_run.prior_avg_pe_from(_issue(HEADER_ROW + "<p>Other news.</p>" + CLOSING)) == 24.5
-
-
-def test_the_prior_average_is_none_when_nothing_can_be_read():
-    assert review_run.prior_avg_pe_from(None) is None
-    assert review_run.prior_avg_pe_from(_issue(CLOSING, slug="equities")) is None
-    assert review_run.prior_avg_pe_from(_issue(HEADER_ROW + "<p>No multiple here.</p>")) is None
-    assert review_run.prior_avg_pe_from(_issue("<p>The forward P/E was 900x.</p>")) is None
-
-
-class _Spy(FakeProvider):
-    def draft_outlook(self, table_stats, highlights, **context):
-        self.context = context
-        return super().draft_outlook(table_stats, highlights, **context)
-
-
-def test_the_outlook_is_given_the_previous_issues_average():
-    spy = _Spy()
-    review = review_run.build_digital_payments_review(
-        provider=spy, today=TODAY, fetch_table=lambda d: ROWS, previous_issue=lambda day: _issue(CLOSING))
-    assert spy.context["prior_avg_pe"] == 24.5
-    assert not any("previous week" in w or "Previous issue" in w for w in review.section["outlook"]["warnings"])
-
-
-def test_an_unreadable_previous_issue_leaves_no_comparison_and_says_why():
-    def down(day):
-        raise pi.PreviousIssueError("cytonnreport.com is down")
-
-    spy = _Spy()
-    review = review_run.build_digital_payments_review(
-        provider=spy, today=TODAY, fetch_table=lambda d: ROWS, previous_issue=down)
-    warnings = review.section["outlook"]["warnings"]
-    assert spy.context["prior_avg_pe"] is None
-    assert any("no week-on-week comparison" in w for w in warnings)
-    assert any("cytonnreport.com is down" in w for w in warnings)
-
-
-def test_a_previous_issue_without_the_sentence_says_so():
-    spy = _Spy()
-    review = review_run.build_digital_payments_review(
-        provider=spy, today=TODAY, fetch_table=lambda d: ROWS, previous_issue=lambda day: _issue("<p>Nothing.</p>"))
-    assert spy.context["prior_avg_pe"] is None
-    assert any("no average forward P/E sentence" in w for w in review.section["outlook"]["warnings"])

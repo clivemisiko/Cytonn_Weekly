@@ -53,7 +53,7 @@ def make_review(provider=None, tamper=False):
     provider = provider or FakeProvider()
     rows = [dict(r) for r in ROWS]   # a copy: a test that edits a review's rows (a summary test does) must not edit the shared ROWS
     draft = draft_highlights(provider=provider, today=TODAY)
-    outlook = draft_outlook(draft, rows, provider=provider)
+    outlook = draft_outlook(draft, rows)
     section = compose_section(draft, rows, outlook)
     drafted = format_table_rows(rows)
     if tamper:

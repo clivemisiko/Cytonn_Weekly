@@ -232,44 +232,26 @@ def test_table_stats_average_forward_pe_when_present():
     assert s["avg_forward_pe"] == 25.0
 
 
-def test_outlook_is_bold_italic_uncited_and_uses_stats_without_search():
-    d = full_draft()
-    p = FakeProvider({})
-    o = dh.draft_outlook(d, TABLE, provider=p)
-    assert o["text_md"] == f"***{o['text']}***"
-    stats, highlights = p.outlook_calls[0]
-    assert stats["avg_wow_pct"] == 1.0
-    assert [h["headline"] for h in highlights] == [h["headline"] for h in d["highlights"]]
-    assert any("forward P/E not available" in w for w in o["warnings"])
-    assert any("1 table row(s) failed" in w for w in o["warnings"])
-    assert not any("words, outside" in w for w in o["warnings"])
-
-
-def test_outlook_gets_the_prior_week_average_and_the_companies_averaged():
+def test_outlook_is_the_two_published_paragraphs_with_the_average_forward_pe():
     rows = [row("V", 1, 1, pe=20.0), row("MA", 1, 1, pe=30.0)]
-    p = FakeProvider({})
-    o = dh.draft_outlook(full_draft(), rows, provider=p, prior_avg_pe=23.1)
-    ctx = p.outlook_context[0]
-    assert ctx["prior_avg_pe"] == 23.1
-    assert ctx["companies"] == [r["company"] for r in rows]
-    assert not any("previous week" in w for w in o["warnings"])
+    o = dh.draft_outlook(full_draft(), rows)
+    assert o["text_md"] == o["text"] and o["stats"]["avg_forward_pe"] == 25.0
+    first, second = o["text"].split("\n\n")
+    assert first.startswith("The stocks are currently trading at an average P/E multiple of 25.0x, indicating that investors")
+    assert "trading at an average forward P/E of 25.0x, suggesting" in second
+    assert o["drafted_by"].startswith("template:")
+    assert any("carried from Cytonn Weekly #46.2026" in w for w in o["warnings"])
 
 
-def test_outlook_without_a_prior_week_average_warns_of_no_comparison():
-    p = FakeProvider({})
-    o = dh.draft_outlook(full_draft(), [row("V", 1, 1, pe=20.0)], provider=p)
-    assert p.outlook_context[0]["prior_avg_pe"] is None
-    assert any("no week-on-week comparison" in w for w in o["warnings"])
-
-
-def test_outlook_word_count_warning():
-    o = dh.draft_outlook(full_draft(), TABLE, provider=FakeProvider({}, outlook="Too short."))
-    assert any("outside 20-50" in w for w in o["warnings"])
+def test_outlook_without_a_forward_pe_is_left_out_with_a_warning():
+    o = dh.draft_outlook(full_draft(), TABLE)
+    assert o["text"] == "" and any("forward P/E not available" in w for w in o["warnings"])
+    assert any("1 table row(s) failed" in w for w in o["warnings"])
 
 
 def test_compose_section_numbers_highlights_table_then_outlook():
     d = full_draft()
-    o = dh.draft_outlook(d, TABLE, provider=FakeProvider({}, outlook=words(30)))
+    o = dh.draft_outlook(d, TABLE)
     sec = dh.compose_section(d, TABLE, o)
     assert [i["numeral"] for i in sec["items"]] == ["I", "II", "III", "IV", "V"]
     assert [i["kind"] for i in sec["items"]] == ["highlight"] * 4 + ["stock_table"]
@@ -279,7 +261,7 @@ def test_compose_section_numbers_highlights_table_then_outlook():
 
 def test_compose_section_with_shortfall_renumbers_table_and_carries_warnings():
     d = dh.draft_highlights(provider=FakeProvider(news_for(["Visa"])), today=TODAY)
-    o = dh.draft_outlook(d, TABLE, provider=FakeProvider({}, outlook=words(30)))
+    o = dh.draft_outlook(d, TABLE)
     sec = dh.compose_section(d, TABLE, o)
     assert [i["numeral"] for i in sec["items"]] == ["I", "II"]
     assert sec["items"][1]["kind"] == "stock_table"

@@ -181,8 +181,7 @@ def test_weekly_digital_payments_reports_its_real_steps_in_order():
     # the headline is only known once drafted, so it rides in the finished event's detail
     assert of(log, ev.PIECE_FINISHED)[0].detail == review.section["items"][0]["headline"]
     after = steps[len(drafted):]
-    assert after[:5] == [(ev.SOURCE_STARTED, "Yahoo Finance"), (ev.SOURCE_FINISHED, "Yahoo Finance"),
-                         (ev.PIECE_STARTED, "Outlook paragraph"), (ev.PIECE_FINISHED, "Outlook paragraph"),
+    assert after[:3] == [(ev.SOURCE_STARTED, "Yahoo Finance"), (ev.SOURCE_FINISHED, "Yahoo Finance"),
                          (ev.PIECE_FINISHED, dp_checks.TABLE_TITLE)]
     checks = [label for k, label in after if k == ev.CHECK_STARTED]
     assert checks == [dp_checks.TABLE_TITLE, dp_checks.OUTLOOK_STATS_LABEL] + [

@@ -58,15 +58,16 @@ class Clock:
 
 
 class GatedProvider(FakeProvider):
-    """Drafts the highlights, then waits at the outlook until released: a run caught mid-flight."""
+    """Drafts the first three highlights, then waits while looking for the fourth until released: a run caught mid-flight."""
 
     def __init__(self):
         self.entered, self.release = threading.Event(), threading.Event()
 
-    def draft_outlook(self, table_stats, highlights, **context):
-        self.entered.set()
-        assert self.release.wait(timeout=10)
-        return super().draft_outlook(table_stats, highlights, **context)
+    def find_highlight(self, company, *args, **kwargs):
+        if company == "PayPal":
+            self.entered.set()
+            assert self.release.wait(timeout=10)
+        return super().find_highlight(company, *args, **kwargs)
 
 
 def dp_pipeline(monkeypatch, provider=None):
@@ -504,7 +505,7 @@ def test_the_stream_replays_then_follows_then_closes(app, client, monkeypatch):
     try:
         assert provider.entered.wait(timeout=10)
         before = client.get(f"/api/runs/{run_id}").json()["events"]
-        assert before and before[-1]["kind"] == "piece_started" and before[-1]["label"] == "Outlook paragraph"
+        assert before and before[-1]["kind"] == "piece_started" and before[-1]["label"] == "PayPal"
         # opened mid-run: the response only completes once the stream closes, so read it from another thread
         reader = threading.Thread(target=lambda: result.update(r=TestClient(app).get(f"/api/runs/{run_id}/events")))
         reader.start()
