@@ -680,7 +680,7 @@ export const runAutoDraftNow = () =>
 // --- T-bond results notice (Fixed Income; a Word file per auction, from CBK's results) ---
 export interface TbondNotice {
   value_date: string;
-  kind: "primary" | "switch";
+  kind: "primary" | "switch" | "tbill";
   bonds: string[];
   paragraphs: string[];
   grid: string[][];
@@ -693,4 +693,6 @@ export interface TbondNotices {
   warnings: string[];
 }
 export const getTbondNotices = (friday: string) => request<TbondNotices>(`/api/tbond-notice/${friday}`, undefined, 180_000);
+export const getTbillNotices = (friday: string) => request<TbondNotices>(`/api/tbill-notice/${friday}`, undefined, 600_000);
+export const tbillDocxUrl = (friday: string, valueDate: string) => `${API_BASE}/api/tbill-notice/${friday}/${valueDate}/docx`;
 export const tbondDocxUrl = (friday: string, valueDate: string) => `${API_BASE}/api/tbond-notice/${friday}/${valueDate}/docx`;
