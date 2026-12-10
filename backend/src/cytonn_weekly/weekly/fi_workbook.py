@@ -45,6 +45,7 @@ RESERVES_SHEET = "Import Cover"
 DIASPORA_SHEET = "Diaspora Remittances"
 BORROWING_SHEET = "Government Borrowing"
 YIELD_CURVE_SHEET = "NSE Yield Curve"
+IMPORT_COVER_SHEET = "Import Cover"
 
 TENORS = ("91-day", "182-day", "364-day")
 

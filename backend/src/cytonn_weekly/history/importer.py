@@ -66,7 +66,8 @@ class Plan:
     def skip(self, key: str, reason: str, n: int = 1) -> None:
         self.skipped[(key, reason)] += n
 
-    def add(self, key: str, cell: Cell, day: date, *, subject: str = "", week_ending: Optional[date] = None, weekend_ok: bool = False) -> None:
+    def add(self, key: str, cell: Cell, day: date, *, subject: str = "", week_ending: Optional[date] = None, weekend_ok: bool = False,
+            factor: Optional[int] = None) -> None:
         self.seen[key] += 1
         number = cell.number
         if day.weekday() > 4 and not weekend_ok:
@@ -75,7 +76,7 @@ class Plan:
             return self.skip(key, "dated after today")
         if number is None or not math.isfinite(number):
             return self.skip(key, "no number in the cell")
-        self._found[(key, subject, day)].append((round_half_up(Decimal(repr(number)) * CATALOG[key][4], DECIMALS), cell, week_ending or friday_of(day)))
+        self._found[(key, subject, day)].append((round_half_up(Decimal(repr(number)) * (CATALOG[key][4] if factor is None else factor), DECIMALS), cell, week_ending or friday_of(day)))
 
     def finish(self) -> "Plan":
         self.points = []
@@ -140,6 +141,31 @@ def _eurobonds(plan: Plan, book: Workbook) -> None:
             plan.add("fi.eurobond.yield", cell, day, subject=series.key)
 
 
+IMPORT_COVER_FROM = date(2024, 9, 1)   # as far back as the bulletin backfill reads; older rows are left for the bulletins
+
+
+def _import_cover(plan: Plan, book: Workbook) -> None:
+    """The 'Import Cover' sheet's Thursdays: months of import cover (column B) and reserves, which the sheet holds in USD bn (column D) and the
+    store in USD mn.  Only Thursdays, the day CBK's Table 2 prints: another day would sit beside the bulletin's Thursday as a second point of
+    the same week.  Existing points are never replaced, so this only fills the weeks the bulletins could not be read for."""
+    sheet = book.sheet(fi.IMPORT_COVER_SHEET)
+    for r in range(3, sheet.max_row + 1):
+        value = sheet.value(r, 1)
+        if not isinstance(value, datetime):
+            continue
+        day = value.date()
+        if day < IMPORT_COVER_FROM:
+            continue
+        if day.weekday() != 3:
+            plan.seen["fi.reserves.months"] += 1
+            plan.skip("fi.reserves.months", "not a Thursday")
+            plan.seen["fi.reserves.usd_mn"] += 1
+            plan.skip("fi.reserves.usd_mn", "not a Thursday")
+            continue
+        plan.add("fi.reserves.months", sheet.cell(r, 2), day)
+        plan.add("fi.reserves.usd_mn", sheet.cell(r, 4), day, factor=1000)
+
+
 # (the sheet that tells which workbook this is, what is read from it)
 READERS: list[tuple[str, Callable[[Plan, Workbook], None]]] = [
     (eq.TURNOVER_SHEET, lambda p, b: _daily_and_weekly(p, b, eq.TURNOVER_SHEET, "eq.turnover", 6)),
@@ -148,6 +174,7 @@ READERS: list[tuple[str, Callable[[Plan, Workbook], None]]] = [
     (eq.UNIVERSE_SHEET, _prices),
     (fi.LIQUIDITY_SHEET, _interbank),
     (fi.EUROBOND_SHEET, _eurobonds),
+    (fi.IMPORT_COVER_SHEET, _import_cover),
 ]
 
 
