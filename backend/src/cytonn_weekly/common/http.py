@@ -119,9 +119,36 @@ def _check_sucuri(client: httpx.Client, url: str, status: int, body: bytes) -> b
     return True
 
 
-def _client() -> httpx.Client:
+# knbs.or.ke sends its certificate without the intermediate that signed it (Let's Encrypt YE2), so httpx fails with "unable
+# to get local issuer certificate" where a browser, which fetches the intermediate itself, passes.  The two certificates
+# below (YE2, and Root YE cross-signed by ISRG Root X2, both from letsencrypt.org/certificates, checked against certifi's
+# ISRG Root X2) complete the chain for that host only.  Verification stays on everywhere, KNBS included.
+_EXTRA_CHAINS = {"www.knbs.or.ke": "knbs_chain.pem", "knbs.or.ke": "knbs_chain.pem"}
+_chain_contexts: dict[str, Any] = {}
+
+
+def _verify_for(url: str) -> Any:
+    from urllib.parse import urlsplit
+
+    name = _EXTRA_CHAINS.get(urlsplit(url).hostname or "")
+    if name is None:
+        return True
+    if name not in _chain_contexts:
+        import ssl
+        from pathlib import Path
+
+        import certifi
+
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        ctx.load_verify_locations(cafile=str(Path(__file__).with_name("certs") / name))
+        _chain_contexts[name] = ctx
+    return _chain_contexts[name]
+
+
+def _client(url: str = "") -> httpx.Client:
     # httpx times each phase, and each address a host resolves to, on its own (afx's four addresses took 4 x 60 s)
-    return httpx.Client(timeout=httpx.Timeout(TIMEOUT, connect=8), follow_redirects=True, headers={"User-Agent": USER_AGENT})
+    return httpx.Client(timeout=httpx.Timeout(TIMEOUT, connect=8), follow_redirects=True, headers={"User-Agent": USER_AGENT},
+                        verify=_verify_for(url))
 
 
 def _capped(url: str, call: Callable[[], Any]) -> Any:
@@ -155,7 +182,7 @@ def _get(client: httpx.Client, url: str) -> bytes:
 def http_get(url: str) -> bytes:
     """GET ``url`` and return the body; NotFound on 404, httpx errors for anything else."""
     def once() -> bytes:
-        with _client() as client:
+        with _client(url) as client:
             return _get(client, url)
 
     return _capped(url, once)
@@ -164,7 +191,7 @@ def http_get(url: str) -> bytes:
 def http_post(url: str, data: dict[str, str]) -> bytes:
     """POST a form to ``url`` and return the body: the same limits as http_get (CBK's results lists are read this way)."""
     def once() -> bytes:
-        with _client() as client:
+        with _client(url) as client:
             _apply_sucuri(client, url)
             resp = client.post(safe_url(url), data=data)
             if _check_sucuri(client, url, resp.status_code, resp.content):
@@ -180,7 +207,7 @@ def http_post(url: str, data: dict[str, str]) -> bytes:
 def http_head(url: str) -> dict[str, str]:
     """HEAD ``url``: its response headers, names in lower case (size and modification time, without the body)."""
     def once() -> dict[str, str]:
-        with _client() as client:
+        with _client(url) as client:
             _apply_sucuri(client, url)
             resp = client.head(safe_url(url))
             if resp.status_code == 307:
