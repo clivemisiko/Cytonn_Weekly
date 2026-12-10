@@ -34,15 +34,18 @@ class NoticeWatcher:
     def _fetchers(self) -> fiw.Fetchers:
         return self._deps.fi_fetchers or fiw.Fetchers()
 
-    def _published(self, kind: str, today: date, folder: Any) -> list[str]:
-        """Value dates of the auctions CBK has published in the last few days that nobody has been emailed about."""
+    def _published_all(self, kind: str, today: date, folder: Any) -> list[str]:
+        """Every value date CBK has published in the last few days, whether emailed or not."""
         fetchers, start = self._fetchers(), today - timedelta(days=LOOKBACK_DAYS)
         if kind == "tbond":
             auctions = [a for a in fetchers.tbonds(start, today).get("auctions", []) if a.get("kind") in ("primary", "switch")]
         else:
             auctions = fetchers.tbill_results(start, today, folder).get("auctions", [])
-        found = sorted({a["value_date"] for a in auctions if not a.get("error")})
-        return [v for v in found if not notice_store.was_sent(kind, v, self._deps.root)]
+        return sorted({a["value_date"] for a in auctions if not a.get("error")})
+
+    def _published(self, kind: str, today: date, folder: Any) -> list[str]:
+        """Value dates of the auctions nobody has been emailed about yet."""
+        return [v for v in self._published_all(kind, today, folder) if not notice_store.was_sent(kind, v, self._deps.root)]
 
     def tick(self, *, now: Optional[datetime] = None) -> list[str]:
         """One look at CBK for each notice; returns what was emailed, as ``kind:value_date``."""
@@ -55,6 +58,11 @@ class NoticeWatcher:
             sent: list[str] = []
             for kind, module in notice_store.MODULES.items():
                 try:
+                    if not notice_store.bootstrap_done(kind, self._deps.root):
+                        found = self._published_all(kind, today, folder)
+                        notice_store.bootstrap_kind(kind, found, self._deps.root, local)
+                        log.info("notice bootstrap for %s: %d existing auction(s) marked as seen, not emailed", kind, len(found))
+                        continue
                     fresh = self._published(kind, today, folder)
                     if not fresh:
                         continue

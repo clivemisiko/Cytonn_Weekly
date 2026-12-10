@@ -24,10 +24,15 @@ def _user(db_path):
         conn.close()
 
 
-def _watcher(tmp_path, fetchers, mails):
+def _watcher(tmp_path, fetchers, mails, *, skip_bootstrap=True):
     app = create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs", fi_fetchers=fetchers,
                      send_email=lambda to, subject, body: mails.append((to, subject, body)) or True)
     _user(tmp_path / "app.db")
+    root = tmp_path / "inputs"
+    if skip_bootstrap:
+        notice_store.directory(root).mkdir(parents=True, exist_ok=True)
+        for kind in notice_store.MODULES:
+            notice_store.bootstrap_kind(kind, [], root, datetime(2026, 11, 1, tzinfo=EAT))
     return NoticeWatcher(app.state.auto_scheduler._deps), app
 
 
@@ -78,6 +83,10 @@ def test_a_failed_email_is_tried_again_and_a_t_bill_result_is_announced(tmp_path
     app = create_app(db_path=tmp_path / "app.db", inputs_root=tmp_path / "inputs", fi_fetchers=fetchers,
                      send_email=lambda to, subject, body: mails.append(subject) or next(results))
     _user(tmp_path / "app.db")
+    root = tmp_path / "inputs"
+    notice_store.directory(root).mkdir(parents=True, exist_ok=True)
+    for kind in notice_store.MODULES:
+        notice_store.bootstrap_kind(kind, [], root, datetime(2026, 11, 1, tzinfo=EAT))
     watcher = NoticeWatcher(app.state.auto_scheduler._deps)
     assert watcher.tick(now=datetime(2026, 12, 8, 18, 0, tzinfo=EAT)) == []
     assert watcher.tick(now=datetime(2026, 12, 8, 18, 15, tzinfo=EAT)) == ["tbill:2026-12-07"]
@@ -105,3 +114,36 @@ def test_the_history_lists_saved_notices_newest_first_with_what_was_emailed(tmp_
     assert client.get(rows[1]["docx_url"]).status_code == 200
     assert [r["value_date"] for r in client.get("/api/notices/tbond/history").json()["notices"]] == ["2026-12-09"]
     assert client.get("/api/notices/other/history").status_code == 404
+
+
+def test_first_run_marks_already_published_auctions_as_seen_without_emailing(tmp_path):
+    mails = []
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": [DEC]}, cpi=lambda month: CPI_NOV,
+                            tbill_results=lambda start, end, folder: {"auctions": [TBILL_NOW, TBILL_PREV]},
+                            tbill_streak=lambda start, end, folder: {"auctions": []},
+                            tbond_history=lambda start, end, folder: HISTORY)
+    watcher, _ = _watcher(tmp_path, fetchers, mails, skip_bootstrap=False)
+    first = watcher.tick(now=datetime(2026, 12, 14, 20, 30, tzinfo=EAT))
+    assert first == [] and mails == []
+    assert notice_store.bootstrap_done("tbond", watcher._deps.root)
+    assert notice_store.bootstrap_done("tbill", watcher._deps.root)
+    boot = notice_store.load_bootstrap(watcher._deps.root)
+    assert "2026-12-14" in boot["tbond"]["seen"]
+    assert "2026-12-07" in boot["tbill"]["seen"]
+    second = watcher.tick(now=datetime(2026, 12, 14, 20, 45, tzinfo=EAT))
+    assert second == [] and mails == []
+
+
+def test_a_new_auction_after_bootstrap_is_still_emailed(tmp_path):
+    auctions = {"tbond": [DEC]}
+    mails = []
+    fetchers = fiw.Fetchers(tbonds=lambda start, end: {"auctions": auctions["tbond"]}, cpi=lambda month: CPI_NOV,
+                            tbill_results=lambda start, end, folder: {"auctions": []},
+                            tbond_history=lambda start, end, folder: HISTORY)
+    watcher, _ = _watcher(tmp_path, fetchers, mails, skip_bootstrap=False)
+    watcher.tick(now=datetime(2026, 12, 14, 20, 30, tzinfo=EAT))
+    assert mails == []
+    later_bond = {**DEC, "value_date": "2026-12-16", "url": "https://cbk.test/d16.pdf"}
+    auctions["tbond"] = [DEC, later_bond]
+    got = watcher.tick(now=datetime(2026, 12, 16, 20, 30, tzinfo=EAT))
+    assert got == ["tbond:2026-12-16"] and len(mails) == 1
