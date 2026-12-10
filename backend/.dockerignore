@@ -17,3 +17,5 @@ e2e
 # Key files never reach an image.
 *.pem
 *.key
+# The one public certificate chain the code needs (knbs.or.ke omits its intermediate); no private key.
+!src/cytonn_weekly/common/certs/knbs_chain.pem
