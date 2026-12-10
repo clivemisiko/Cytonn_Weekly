@@ -4,11 +4,13 @@ import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from cytonn_weekly.common import atomic
 from cytonn_weekly.fixed_income import tbill_notice, tbond_notice
 from cytonn_weekly.weekly.inputs import inputs_root
 
+NAIROBI_TZ = ZoneInfo("Africa/Nairobi")
 MODULES = {"tbond": tbond_notice, "tbill": tbill_notice}
 TITLES = {"tbond": "T-bond results", "tbill": "T-bill performance"}
 
@@ -46,3 +48,19 @@ def mark_sent(kind: str, value_date: str, recipients: list[str], root: Optional[
 
 def was_sent(kind: str, value_date: str, root: Optional[Path]) -> bool:
     return f"{kind}:{value_date}" in load_sent(root)
+
+
+def history(kind: str, root: Optional[Path]) -> list[dict[str, Any]]:
+    """Every saved notice of one kind, newest value date first, with when and to whom it was emailed (None if never)."""
+    sent = load_sent(root)
+    rows = []
+    for path in directory(root).glob(f"{kind}_*.docx"):
+        value_date = path.stem[len(kind) + 1:]
+        record = sent.get(f"{kind}:{value_date}") or {}
+        rows.append({
+            "value_date": value_date,
+            "saved_at": datetime.fromtimestamp(path.stat().st_mtime, NAIROBI_TZ).isoformat(timespec="seconds"),
+            "emailed_at": record.get("sent_at"),
+            "emailed_to": record.get("to") or [],
+        })
+    return sorted(rows, key=lambda r: r["value_date"], reverse=True)

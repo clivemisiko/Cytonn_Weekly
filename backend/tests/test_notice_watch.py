@@ -82,3 +82,26 @@ def test_a_failed_email_is_tried_again_and_a_t_bill_result_is_announced(tmp_path
     assert watcher.tick(now=datetime(2026, 12, 8, 18, 0, tzinfo=EAT)) == []
     assert watcher.tick(now=datetime(2026, 12, 8, 18, 15, tzinfo=EAT)) == ["tbill:2026-12-07"]
     assert len(mails) == 2 and "T-bill performance" in mails[1]
+
+
+def test_the_history_lists_saved_notices_newest_first_with_what_was_emailed(tmp_path):
+    from datetime import datetime
+    from fastapi.testclient import TestClient
+    from api.main import create_app
+    from cytonn_weekly.fixed_income import notice_store
+
+    root = tmp_path / "inputs"
+    folder = notice_store.directory(root)
+    folder.mkdir(parents=True)
+    for kind, day in (("tbill", "2026-12-03"), ("tbill", "2026-12-10"), ("tbond", "2026-12-09")):
+        (folder / f"{kind}_{day}.docx").write_bytes(b"x")
+    notice_store.mark_sent("tbill", "2026-12-03", ["c.otieno@cytonn.com"], root, datetime(2026, 12, 3, 16, 0))
+    client = TestClient(create_app(db_path=tmp_path / "app.db", inputs_root=root))
+
+    rows = client.get("/api/notices/tbill/history").json()["notices"]
+    assert [r["value_date"] for r in rows] == ["2026-12-10", "2026-12-03"]
+    assert rows[0]["emailed_at"] is None and rows[0]["emailed_to"] == []
+    assert rows[1]["emailed_to"] == ["c.otieno@cytonn.com"]
+    assert client.get(rows[1]["docx_url"]).status_code == 200
+    assert [r["value_date"] for r in client.get("/api/notices/tbond/history").json()["notices"]] == ["2026-12-09"]
+    assert client.get("/api/notices/other/history").status_code == 404
