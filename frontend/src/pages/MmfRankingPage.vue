@@ -34,6 +34,7 @@ const fmtDay = (iso: string) => {
 const hasImage = computed(() => !!day.value?.image);
 const hasRead = computed(() => !!day.value?.read);
 const hasRanking = computed(() => !!day.value?.ranking);
+const newRows = computed(() => (day.value?.rows ?? []).filter((r) => r.group === "new" || r.group === "new_usd"));
 const canGenerate = computed(() => hasRead.value && day.value && day.value.unresolved === 0 && day.value.newCount === 0 && day.value.duplicates.length === 0);
 
 // Collect inline fixes from the rows table
@@ -153,6 +154,24 @@ async function saveEdits() {
     }
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : "Save failed";
+  } finally {
+    busy.value = null;
+  }
+}
+
+/** Save what is typed on the page, then put every fund the page carries that is not on the list onto the list of its own currency. */
+async function includeAllNew() {
+  if (busy.value || !newRows.value.length) return;
+  await saveEdits();
+  if (error.value) return;
+  busy.value = "Putting the new funds on the list...";
+  try {
+    for (const row of newRows.value) {
+      await decideFund(row.listName || row.name, "include", row.currency === "USD" ? "USD" : "KES");
+    }
+    await loadDay();
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : "The funds could not be put on the list";
   } finally {
     busy.value = null;
   }
@@ -369,6 +388,13 @@ watch(selectedDay, loadDay);
           </table>
         </div>
 
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <button v-if="newRows.length" type="button" class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="includeAllNew">
+            Put all {{ newRows.length }} new fund{{ newRows.length !== 1 ? "s" : "" }} on the list
+          </button>
+          <button type="button" class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="saveEdits">Save corrections</button>
+        </div>
+
         <!-- Left out / ignored -->
         <details v-if="day.leftOut.length || day.ignored.length" class="text-xs text-muted-foreground">
           <summary class="cursor-pointer">{{ day.leftOut.length + day.ignored.length }} row{{ day.leftOut.length + day.ignored.length !== 1 ? "s" : "" }} left out or ignored</summary>
@@ -423,7 +449,10 @@ watch(selectedDay, loadDay);
               </select>
               <button type="button" class="text-muted-foreground hover:text-destructive" @click="removeTyped(i)"><PhX weight="bold" class="size-4" /></button>
             </div>
-            <button type="button" class="text-xs text-primary hover:underline" @click="addTyped">+ Add another</button>
+            <div class="flex items-center gap-3">
+              <button type="button" class="text-xs text-primary hover:underline" @click="addTyped">+ Add another</button>
+              <button type="button" class="rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted" :disabled="!!busy" @click="saveEdits">Save corrections</button>
+            </div>
           </div>
         </div>
       </section>
