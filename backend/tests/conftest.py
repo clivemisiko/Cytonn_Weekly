@@ -231,6 +231,7 @@ def _refuse_tbill_history():
         raise LookupError("CBK's T-bill history is not fetched in tests")
 
     weekly.fetch_tbill_history = refuse
+    weekly.fetch_tbond_history = refuse
 
 
 _refuse_tbill_history()
