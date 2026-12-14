@@ -44,17 +44,17 @@ def test_every_weekly_section_has_a_summary_composed_from_its_own_text():
     equities = sh.equities_review().section          # block-shaped, with drafted pieces
     summary = section_summary(equities)
     first = next(b for b in equities["blocks"] if b["kind"] == "narrative")
-    assert summary.startswith(" ".join(first["body_md"].split("\n\n")[0].split())) and len(summary) <= LIMIT
+    assert summary.startswith(" ".join(first["body_md"].split("\n\n")[0].split()).rstrip(".") + ";") and len(summary) <= LIMIT
     dp = make_review().section                       # the weekly Digital Payments shape: highlights as items
     highlights = [i for i in dp["items"] if i["kind"] == "highlight"]
-    assert section_summary(dp).split("\n\n")[0] == " ".join(highlights[0]["body_md"].split("\n\n")[0].split())
+    assert section_summary(dp).split("\n\n")[0] == " ".join(highlights[0]["body_md"].split("\n\n")[0].split()).rstrip(".") + ";"
     assert section_summary(sh.focus_review(topic="SSA Eurobonds").section) == ""   # the analyst writes the Focus: no summary
-    assert section_summary({"blocks": [], "summary": "Already composed."}) == "Already composed."
+    assert section_summary({"blocks": [], "summary": "One. Two.\n\nThree;\n\n"}) == "One. Two;\n\nThree;"
     assert section_summary({"blocks": [{"kind": "unavailable", "id": "x", "title": "X", "reason": "r", "unblock": "u"}]}) == ""
     # never cut inside a paragraph: a paragraph that does not fit is left out whole
     long = {"blocks": [{"kind": "narrative", "body_md": "a" * 2000}, {"kind": "narrative", "body_md": "b" * 2000},
                        {"kind": "narrative", "body_md": "c" * 900}]}
-    assert section_summary(long) == "a" * 2000 + "\n\n" + "c" * 900
+    assert section_summary(long) == "a" * 2000 + ";\n\n" + "c" * 900 + ";"
 
 
 def test_computed_and_carried_blocks_reach_the_screen_with_their_figures_and_the_summary(tmp_path):

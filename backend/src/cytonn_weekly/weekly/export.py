@@ -572,10 +572,11 @@ def _watermark(doc) -> None:
 
 
 def summary_text(section: dict[str, Any]) -> str:
-    """The section's summary as one plain paragraph: links keep their words only (their sources are listed under the
-    section's own pieces), bullets and paragraph breaks become spaces."""
+    """The section's summary as plain text, one item to a line: links keep their words only (their sources are listed
+    under the section's own pieces), and bullets and line breaks inside an item become spaces."""
     text = LINK_RE.sub(r"\1", section_summary(section))
-    return " ".join(_plain(line.strip().removeprefix("- ")) for line in text.split("\n") if line.strip())
+    return "\n".join(" ".join(_plain(line.strip().removeprefix("- ")) for line in item.split("\n") if line.strip())
+                     for item in text.split("\n\n"))
 
 
 def report_title(period: str) -> str:

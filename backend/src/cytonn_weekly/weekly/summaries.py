@@ -10,6 +10,9 @@ So a summary here is composed, never drafted: no model is called.  Fixed Income 
 Equities compose theirs when they are built (their lead paragraphs are computed).  For the
 drafted sections it is the opening paragraph of each drafted piece, in order, up to the
 limit, never cut inside a paragraph.
+
+Each paragraph is one item of the Executive Summary and ends with ";", as the published
+issues print every section's items (checked on #47 to #49.2026).
 """
 
 from __future__ import annotations
@@ -31,8 +34,17 @@ def _fit(paragraphs: list[str], limit: int = LIMIT) -> str:
     return "\n\n".join(out)
 
 
+def as_items(text: str) -> str:
+    """Every paragraph ending with ";" in place of its full stop."""
+    return "\n\n".join(p.rstrip(" .;") + ";" for p in (x.strip() for x in text.split("\n\n")) if p.strip(" .;"))
+
+
 def section_summary(section: dict[str, Any]) -> str:
-    """The section content's summary text ("" when it has none)."""
+    """The section content's summary text ("" when it has none), one item to a paragraph."""
+    return as_items(_composed(section))
+
+
+def _composed(section: dict[str, Any]) -> str:
     if isinstance(section.get("summary"), str):
         return section["summary"]
     if "blocks" in section:

@@ -30,10 +30,10 @@ def test_the_shared_module_imports_no_report_type_package_and_holds_no_weekly_wo
 
 def test_the_executive_summary_leaves_out_a_section_with_no_summary():
     doc = Document()
-    wl.executive_summary(doc, "Summary:", [("One", "First text."), ("Two", "  "), ("Three", "Third text.")])
+    wl.executive_summary(doc, "Summary:", [("One", "First text;\nIts second item;"), ("Two", "  "), ("Three", "Third text;")])
     paras = doc.paragraphs
     assert paras[0].text == "Summary:" and paras[0].style.name == "Heading 1"
-    assert [p.text for p in paras[1:]] == ["One: First text.", "Three: Third text."]
+    assert [p.text for p in paras[1:]] == ["One: First text;", "Its second item;", "Three: Third text;"]
     assert paras[1].runs[0].text == "One:" and paras[1].runs[0].bold and not paras[1].runs[1].bold
 
 
