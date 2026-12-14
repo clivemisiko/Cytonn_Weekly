@@ -66,6 +66,7 @@ SLOT_MAP: dict[str, tuple[Entry, ...]] = {
         Entry("large_caps", (wi.KCB_WEEKLY, wi.EQUITIES_WORKBOOK), True),
         Entry("turnover", (), False, "CBK's daily dollar rates are fetched"),
         Entry("foreign", (), False, "CBK's daily dollar rates are fetched"),
+        Entry("etf", (), False, "the fund manager's daily prices are fetched"),
         Entry("valuation", (wi.EQUITIES_WORKBOOK,), True),
         Entry("chart", (), False, "the charts are kept as drawn; drawing them again is not part of a re-check"),
         Entry("universe_of_coverage", (wi.EQUITIES_WORKBOOK, wi.KCB_WEEKLY), True),

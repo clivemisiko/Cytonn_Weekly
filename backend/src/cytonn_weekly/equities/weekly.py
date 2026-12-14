@@ -54,8 +54,9 @@ from cytonn_weekly.review.blocks import (
 )
 from cytonn_weekly.common.run_events import Observer, report_blocks
 from cytonn_weekly.review.model import CoordinatorReview
-from cytonn_weekly.equities import companies
+from cytonn_weekly.equities import companies, etf_prices
 from cytonn_weekly.equities import fetcher as afx
+from cytonn_weekly.equities.printed import PastIssues
 from cytonn_weekly.equities.review_run import BRIEFS
 from cytonn_weekly.history import reads as history_reads
 from cytonn_weekly.history import weekly as history_weekly
@@ -65,6 +66,7 @@ from cytonn_weekly.drafting.drafter import draft_pieces
 from cytonn_weekly.weekly import analyst, cbk_bulletin, cbk_rates, equities_workbook, fi_workbook, kcb, nse_price_list, previous_issue
 from cytonn_weekly.weekly import inputs as wi
 from cytonn_weekly.weekly.inputs import WeeklyInputs
+from cytonn_weekly.weekly.kcb_prices import LARGE_CAPS
 from cytonn_weekly.weekly.prose import (
     Fallbacks,
     Figures,
@@ -81,7 +83,7 @@ from cytonn_weekly.weekly.prose import (
     typed_second,
     typed_source,
 )
-from cytonn_weekly.weekly.week import Week, week_for
+from cytonn_weekly.weekly.week import Week, ordinal, week_for
 from cytonn_weekly.weekly.workbook import WorkbookError
 
 SECTION = "equities"
@@ -169,6 +171,7 @@ class Fetchers:
     bulletin: Callable[[date], tuple[bytes, str]] = cbk_bulletin.fetch_bulletin
     previous_issue: Callable[[date, Optional[str]], previous_issue.Issue] = (
         lambda day, ref: previous_issue.find_previous_issue(day, reference=ref))
+    etf_prices: Callable[[], dict[date, dict[str, float]]] = etf_prices.fetch_prices
 
 
 OCR_NAMES = {"nse_10": "NSE 10 Share Index", "nse_20": "NSE 20 Share Index", "nse_25": "NSE 25 Share Index",
@@ -220,6 +223,7 @@ class Market:
     afx: Optional[dict[str, dict[str, float]]]       # afx's own week and year changes, only when its page is for the Friday
     typed_indices: Optional[dict[str, dict[str, Any]]]
     fallbacks: Fallbacks = field(default_factory=dict)   # CBK figures that came from another source, for the notices
+    past: Optional[PastIssues] = None                # what the last published issues print, read only when a figure needs them
 
 
 TABLE_6_NAMES = {"nasi": "NASI close", "nse_20": "NSE 20 close", "nse_25": "NSE 25 close"}
@@ -430,16 +434,20 @@ def banking_block(m: Market) -> dict[str, Any]:
     text = (f"During the week, the banking sector index {direction(moved, 'increased', 'decreased', 'was unchanged')} by {change} to "
             f"{now} from the {was} recorded the previous week.")
     notes = []
-    gainers, losers = [], []
+    movers, why = [], ""
     if m.inputs.equities_book is None:
-        absent = m.inputs.analyst.unread(analyst.EQ) or "the workbook is not among this week's inputs"
-        notes.append(f"No stocks are named: they come from the {WB.lower()}'s '{equities_workbook.GAINERS_SHEET}' sheet, and "
-                     f"{absent}.")
+        why = m.inputs.analyst.unread(analyst.EQ) or "the workbook is not among this week's inputs"
     else:
         try:
-            gainers, losers = ranked([x for x in sheet_movers(m) if x.ticker in BANKS])
+            movers = sheet_movers(m)
         except WorkbookError as exc:
-            notes.append(f"No stocks are named: {exc}.")
+            why = str(exc)
+    if why:
+        movers = price_list_movers(m)
+        notes += _price_list_notes(m, movers, why) if movers else [
+            f"No stocks are named: {why}." if m.inputs.equities_book is not None else
+            f"No stocks are named: they come from the {WB.lower()}'s '{equities_workbook.GAINERS_SHEET}' sheet, and {why}."]
+    gainers, losers = ranked([x for x in movers if x.ticker in BANKS])
     if gainers or losers:
         down = moved < 0 if moved else len(losers) >= len(gainers)
         lead_word, (a, b), other_word, other = attribution(figs, gainers, losers, down, "bank_move")
@@ -470,6 +478,38 @@ def sheet_movers(m: Market) -> list[Mover]:
         second = second_reading(stock["change_pct"], src) if stock else None
         out.append(Mover(ticker, SHEET_NAMES.get(ticker, ticker), evaluate(expr, inputs), inputs, expr, second))
     return out
+
+
+def price_list_movers(m: Market) -> list[Mover]:
+    """The same twelve large caps' weeks from the NSE daily price lists of the two Fridays; a stock either list does not
+    give is left out, and the KCB IB daily report of the day, when uploaded, is each price's second reading."""
+    week = m.week
+
+    def price(ticker: str, day: date) -> Optional[dict[str, Any]]:
+        value = m.boxes[day].prices.get(ticker) if day in m.boxes else None
+        if value is None:
+            return None
+        report = m.inputs.kcb_daily.get(day)
+        stock = report.securities.get(KCB_TICKERS.get(ticker, ticker)) if report else None
+        return scanned(value, f"NSE daily price list of {day.isoformat()}, VWAP", decimals=2,
+                       second=second_reading(stock["price"], f"{kcb.SOURCE_NAME} daily report, {day.isoformat()}") if stock else None,
+                       check=_ocr_check(day, f"{SHEET_NAMES.get(ticker, ticker)}'s VWAP"))
+
+    out = []
+    for ticker in LARGE_CAPS.values():
+        now, last = price(ticker, week.as_at), price(ticker, week.previous_as_at)
+        if now is None or last is None:
+            continue
+        inputs, expr = {"now": now, "last_week": last}, pct_change("now", "last_week")
+        out.append(Mover(ticker, SHEET_NAMES.get(ticker, ticker), evaluate(expr, inputs), inputs, expr))
+    return out
+
+
+def _price_list_notes(m: Market, movers: list[Mover], why: str) -> list[str]:
+    absent = [SHEET_NAMES.get(t, t) for t in LARGE_CAPS.values() if t not in {x.ticker for x in movers}]
+    return [f"{why[0].upper()}{why[1:].rstrip('.')}. The twelve large caps' prices are therefore read from the NSE daily price lists of the two "
+            "Fridays (the VWAP, the close NSE prints): the same rule, up to three rises and up to three falls."] + (
+            [f"Left out, because a price list did not give its price on both days: {join_names(absent)}."] if absent else [])
 
 
 def ranked(movers: list[Mover]) -> tuple[list[Mover], list[Mover]]:
@@ -511,14 +551,24 @@ def large_caps_block(m: Market) -> dict[str, Any]:
     report = m.inputs.kcb_weekly
     names: list[Any] = []
     unknown: list[str] = []
+    flag = ""
+    movers: list[Mover] = []
+    stale = ""
     if m.inputs.equities_book is not None:
         try:
             movers = sheet_movers(m)
         except WorkbookError as exc:
-            return unavailable_block("large_caps", title, f"{WB}: {exc}.",
-                                     f"The {WB.lower()} with its '{equities_workbook.GAINERS_SHEET}' sheet updated for the "
-                                     f"week. {UPLOAD}")
-        flag = ""
+            stale = str(exc)
+    listed = price_list_movers(m) if stale or (m.inputs.equities_book is None and report is None) else []
+    if listed:
+        movers = listed
+        sources = [{"name": nse_price_list.SOURCE_NAME, "url": _price_list_url(day)} for day in (m.week.as_at, m.week.previous_as_at)]
+        notes = _price_list_notes(m, movers, stale or form.unread(analyst.EQ) or "the equities workbook is not among this week's inputs")
+    elif stale:
+        return unavailable_block("large_caps", title, f"{WB}: {stale}.",
+                                 f"The {WB.lower()} with its '{equities_workbook.GAINERS_SHEET}' sheet updated for the "
+                                 f"week. {UPLOAD}")
+    elif m.inputs.equities_book is not None:
         sources = [{"name": f"{WB}, '{equities_workbook.GAINERS_SHEET}'"}]
         notes = [f"The large caps and their prices are read from the {WB.lower()}'s '{equities_workbook.GAINERS_SHEET}' "
                  "sheet (the investments team's rule): up to three rises and up to three falls."]
@@ -557,9 +607,9 @@ def large_caps_block(m: Market) -> dict[str, Any]:
     nasi = next((f["value"] for f in (indices_block(m).get("figures") or []) if f["key"] == "nasi_wow"), None)
     down = (nasi < 0) if nasi is not None else len(losers) >= len(gainers)
     lead_word, (a, b), other_word, other = attribution(figs, gainers, losers, down, "move", flag)
-    text = (f"The equities market performance was mainly driven by {lead_word} recorded by large-cap stocks such as {a} of {b}.")
+    text = (f"The week-on-week equities market performance was mainly driven by {lead_word} recorded by large-cap stocks such as {a} of {b}.")
     if other:
-        text += (f" However, the performance was {'supported' if lead_word == 'losses' else 'weighed down'} by {other_word} "
+        text += (f" The performance was however {'supported' if lead_word == 'losses' else 'weighed down'} by {other_word} "
                  f"recorded by large-cap stocks such as {other[0]} of {other[1]}.")
     if unknown:
         notes.append(f"Not matched to a ticker in KCB's report and left out: {join_names(unknown)}.")
@@ -633,6 +683,20 @@ def _days(days: list[date]) -> str:
     return join_names([d.strftime("%A %d %B") for d in days])
 
 
+def _ytd_from_issues(m: Market, figs: Figures, key: str, label: str, week_figure: str, inputs: dict[str, dict], expr: Any) -> str:
+    """The running total last week's published issue carries plus this week's figure, recorded and flagged; "" when there is none."""
+    if m.past is None or m.week.previous_as_at.year != m.week.as_at.year:
+        return ""   # the running totals restart with the year
+    parts, doubt = m.past.total_before(key, week_figure)
+    if not parts:
+        return ""
+    before = {f"printed_{n}": published(value, where) for n, (value, where) in enumerate(parts)}
+    flag = ("worked out from the total last week's issue prints to 1 dp plus this week's figure, so it can be 0.1 away from the "
+            "team's running total: check it against theirs" + (f". {doubt}" if doubt else ""))
+    return figs.add(key, label, PLAIN, 1, {**before, **inputs}, ["sum", *before, expr if expr is not None else next(iter(inputs))],
+                    flag=flag)
+
+
 def turnover_block(m: Market) -> dict[str, Any]:
     title = "Market Performance: equities turnover"
     week = m.week
@@ -666,12 +730,17 @@ def turnover_block(m: Market) -> dict[str, Any]:
         text = (f"During the week, equities turnover {direction(moved, 'increased', 'decreased', 'was unchanged')} by {change} to USD "
                 f"{now} mn from USD {was} mn recorded the previous week")
     running = form.field("turnover_ytd")
+    worked = None
     if running is not None:
         ytd = figs.add("turnover_ytd", "Year-to-date equities turnover (USD mn)", PLAIN, 1, {"ytd": typed(running, WB)})
         text += f", taking the YTD total turnover to USD {ytd} mn"
+    else:
+        worked = _ytd_from_issues(m, figs, "turnover_ytd", "Year-to-date equities turnover (USD mn)", "turnover", inputs, expr)
+        if worked:
+            text += f", taking the YTD total turnover to USD {worked} mn"
     text += "."
     notes = [f"Each day's equities turnover in KES is divided by that day's CBK rate; {week.days_note()}.", *rate_notes]
-    if running is None:
+    if running is None and not worked:
         notes.append(f"The year-to-date total is left out: it is the analysts' running total, which is neither typed under "
                      f"\"{analyst.FORM}\" nor in an {WB.lower()} updated for this week.")
     return computed_block("turnover", title, text, figs.items,
@@ -712,6 +781,13 @@ def _count_word(n: int) -> str:
     return words[n] if n < len(words) else str(n)
 
 
+def _streak_lead(value: float, same: bool, count: int) -> str:
+    """"remained" for a run that goes on, "became" for a change of direction, as #47 to #49.2026 print them."""
+    who = f"{_position(value)[:-3]}ers"
+    return (f"Foreign investors remained {who} for the {_ordinal_word(count)} consecutive week" if same else
+            f"Foreign investors became {who} for the first time in {_count_word(count)} weeks")
+
+
 def foreign_block(m: Market) -> dict[str, Any]:
     title = "Market Performance: foreign investors"
     week = m.week
@@ -743,7 +819,21 @@ def foreign_block(m: Market) -> dict[str, Any]:
     earlier = form.foreign_history()   # the analysts' weekly sums before this week: (the Friday, USD mn, its cell)
     on_form = any(analyst.is_typed(c) for _, _, c in earlier)
     previous = earlier[-1] if earlier and earlier[-1][0] in week.previous.report_dates else None
-    if previous is None:
+    last = m.past.at(0) if previous is None and not earlier and m.past is not None else None
+    if last is not None and last.net is not None:
+        was = figs.add("previous_net_flow", "Foreign investors' net position, previous week (USD mn)", PLAIN, 1,
+                       {"last_week": published(last.net, last.name)})
+        weeks = m.past.streak()
+        same = (last.net > 0) == (value > 0)
+        if weeks is None:
+            lead = f"During the week, foreign investors recorded a {_position(value)} position of USD {net} mn"
+            notes.append("The streak is left out: the last published issues do not say how long it is.")
+        else:
+            lead = _streak_lead(value, same, weeks + 1) + f" with a {_position(value)} position of USD {net} mn"
+            notes.append(f"Streak: the published issues give {weeks} {'week' if weeks == 1 else 'weeks'} of {_position(last.net)} up to last week; "
+                         "check it against the team's own sheet.")
+        text = f"{lead}, from a {_position(last.net)} position of USD {was} mn recorded the previous week"
+    elif previous is None:
         text = f"During the week, foreign investors recorded a {_position(value)} position of USD {net} mn"
         notes.append(f"The previous week and the streak are left out: they come from the analysts' weekly sums, typed under "
                      f"\"{analyst.FORM}\" or in the {WB.lower()}.")
@@ -767,10 +857,10 @@ def foreign_block(m: Market) -> dict[str, Any]:
                          "last change of direction. Add earlier weeks to state it.")
         else:
             if same:
-                lead = f"Foreign investors became {_position(value)[:-3]}ers for the {_ordinal_word(count)} consecutive week"
+                lead = _streak_lead(value, True, count)
                 notes.append(f"Streak: {count} consecutive weeks of {_position(value)}, counted from the analysts' weekly sums.")
             else:
-                lead = f"Foreign investors became {_position(value)[:-3]}ers for the first time in {_count_word(count)} weeks"
+                lead = _streak_lead(value, False, count)
                 notes.append(f"The last week of {_position(value)} before this one was {count} weeks ago, counted from the "
                              "analysts' weekly sums.")
             text = (f"{lead} with a {_position(value)} position of USD {net} mn, from a {_position(previous[1])} position of USD {was} mn "
@@ -786,10 +876,60 @@ def foreign_block(m: Market) -> dict[str, Any]:
                                 note=("Typed on the weekly form." if analyst.is_typed(prior) else
                                       "The running total on the last weekly row before the workbook's count restarted for this year."))
             text += f", compared to a {_position(prior.number)} position of USD {was_year} mn recorded in {week.as_at.year - 1}"
+    else:
+        worked = _ytd_from_issues(m, figs, "net_flow_ytd", "Year-to-date foreign net position (USD mn)", "net", inputs, expr)
+        if worked:
+            text += f", taking the YTD foreign {_position(figs.value('net_flow_ytd'))} position to USD {worked} mn"
+            total, where, doubt = m.past.prior_year()
+            if total is not None:
+                was_year = figs.add("net_flow_prior_year", f"Foreign net position recorded in {week.as_at.year - 1} (USD mn)", PLAIN, 1,
+                                    {"prior_year": published(total, where)}, flag=doubt)
+                text += f", compared to a {_position(total)} position of USD {was_year} mn recorded in {week.as_at.year - 1}"
     text += "."
     sources = [] if from_sum else [{"name": f"{kcb.SOURCE_NAME} weekly report"}, {"name": cbk_rates.SOURCE_NAME, "url": cbk_rates.PAGE}]
     return computed_block("foreign", title, text, figs.items,
                           sources=sources + _typed_sources(m.inputs, running, *(c for _, _, c in earlier)), notes=notes)
+
+
+# ---------------------------------------------------------------------------
+# The banking ETF
+# ---------------------------------------------------------------------------
+
+def etf_block(m: Market, prices: dict[date, dict[str, float]]) -> Optional[dict[str, Any]]:
+    """The WSA Banking Index ETF's VWAP against its NAV on the week's last day and on the Friday before (its first trading day
+    in the week it listed), as #49.2026 prints them.  None when the manager has no figures for both days."""
+    days = [d for d in prices if d <= m.week.as_at]
+    start = m.week.previous_as_at if m.week.previous_as_at in prices else next((d for d in days if d > m.week.previous_as_at), None)
+    if m.week.as_at not in prices or start is None or start == m.week.as_at:
+        return None
+    figs = Figures()
+
+    def on(day: date, when: str, label: str) -> tuple[str, str, str]:
+        seen = m.boxes[day].prices.get("WSAB") if day in m.boxes else None
+        vwap = {"vwap": published(prices[day]["vwap"], etf_prices.SOURCE_NAME, decimals=2,
+                                  second=second_reading(seen, f"{nse_price_list.SOURCE_NAME} of {day.isoformat()}") if seen else None)}
+        nav = {"nav": published(prices[day]["nav"], etf_prices.SOURCE_NAME)}
+        return (figs.add(f"{when}_vwap", f"WSA Banking Index ETF VWAP, {label}", PLAIN, 1, vwap),
+                figs.add(f"{when}_nav", f"WSA Banking Index ETF NAV per unit, {label}", PLAIN, 2, nav),
+                figs.add(f"{when}_premium", f"WSA Banking Index ETF VWAP against NAV, {label}", PLAIN_PCT, 1, {**vwap, **nav},
+                         pct_change("vwap", "nav")))
+
+    then, now = ordinal(start), ordinal(m.week.as_at)
+    a_vwap, a_nav, a_gap = on(start, "start", then)
+    b_vwap, b_nav, b_gap = on(m.week.as_at, "end", now)
+    was, is_ = figs.value("start_premium"), figs.value("end_premium")
+    side = lambda v: "discount" if v < 0 else "premium"   # noqa: E731
+    moved = direction(prices[m.week.as_at]["vwap"] - prices[start]["vwap"], "risen to", "declined to", "remained at")
+    if side(was) != side(is_):
+        tail = f"a {side(is_)} of {b_gap}"
+    else:
+        tail = f"{direction(abs(is_) - abs(was), 'widening', 'narrowing', 'leaving')} the {side(is_)} {'at' if abs(is_) == abs(was) else 'to'} {b_gap}"
+    text = (f"On {then}, the units of the WSA Banking Index ETF (WSAB.E0000) recorded a volume-weighted average price (VWAP) of "
+            f"Kshs {a_vwap} against a Net Asset Value (NAV) of Kshs {a_nav}, representing a {side(was)} of {a_gap}. By {now}, the VWAP "
+            f"had {moved} Kshs {b_vwap}, while NAV stood at Kshs {b_nav}, {tail}.")
+    return computed_block("etf", "WSA Banking Index ETF: price against NAV", text, figs.items,
+                          sources=[{"name": etf_prices.SOURCE_NAME, "url": etf_prices.PAGE}],
+                          notes=["The premium is worked out from the NAV as the fund manager publishes it (4 decimals), not the 2 printed."])
 
 
 # ---------------------------------------------------------------------------
@@ -1016,7 +1156,10 @@ def equities_outlook_text(paragraphs: list[str]) -> Optional[str]:
 
 
 def compose_summary(blocks: list[dict[str, Any]], limit: int = 3000) -> str:
-    lead = [b["body_md"] for b in blocks if b["kind"] == "computed" and b["id"] in ("indices", "large_caps", "banking")]
+    by = {b["id"]: b["body_md"] for b in blocks if b["kind"] == "computed"}
+    # one item each, as #49.2026's summary pairs them
+    lead = [" ".join(by[i] for i in item if by.get(i))
+            for item in (("indices", "large_caps"), ("banking",), ("turnover", "foreign"), ("etf",))]
     first_piece = next((b for b in blocks if b["kind"] == "narrative" and not b.get("part")), None)
     if first_piece is not None:
         lead.append(first_piece.get("body_md", "").split("\n\n")[0])
@@ -1090,6 +1233,10 @@ def build_equities_weekly_review(
     issue = try_fetch(on_event, "Previous issue on cytonnreport.com", fetchers.previous_issue, week.ending,
                       inputs.notes.get("previous_issue"), problems=problems)
 
+    market.past = PastIssues(week.previous_friday, issue, lambda day: try_fetch(
+        on_event, f"Published issue of the week before {day.isoformat()}", fetchers.previous_issue, day, None))
+    etf = etf_block(market, try_fetch(on_event, etf_prices.SOURCE_NAME, fetchers.etf_prices, problems=problems) or {})
+
     valuation = valuation_block(market)
     quoted = {f["key"]: f["display"] for f in valuation.get("figures", [])}   # what the draft prints beside the charts
     unread = inputs.analyst.unread(analyst.EQ)
@@ -1098,7 +1245,7 @@ def build_equities_weekly_review(
     charts, chart_files = chart_blocks(inputs.equities_book, WB, week.as_at, quoted, need, on_event)
     blocks: list[dict[str, Any]] = [indices_block(market), large_caps_block(market), banking_block(market),
                                     turnover_block(market), foreign_block(market), valuation, *charts,
-                                    universe_block(market, warnings)]
+                                    universe_block(market, warnings)] + ([etf] if etf else [])
     notices += fallback_notices(market.fallbacks)
     drafted = (draft or draft_pieces)(BRIEFS, N_HIGHLIGHTS, provider=provider, today=today,
                                       window=(week.ending - timedelta(days=6), week.ending), on_event=on_event,

@@ -193,7 +193,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
                                    "Weekly analyst inputs, or read from the equities workbook if it is uploaded. A missing "
                                    "input leaves its part marked unavailable; nothing is filled in."),
             ("Fetch", "The NSE daily price list for the two Fridays and the year's first trading day (read by OCR, for the "
-                      "NSE 10 and the Banking index), and CBK's daily US dollar rates."),
+                      "NSE 10, the Banking index and, without the workbook, the large caps' prices), CBK's daily US "
+                      "dollar rates, the last published issues and the banking ETF's daily prices."),
             ("Work out", "Index moves, large-cap movers, turnover and foreign flows in USD, valuation, and the Universe "
                          "of Coverage table."),
             ("Draft highlights", "Up to three NSE company and regulatory stories from the week, each with its source."),
