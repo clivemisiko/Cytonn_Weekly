@@ -91,6 +91,7 @@ export const JOB_AIDS: Record<PageKey, JobAid> = {
       "Not auto-verified is not a failure. It is a figure nobody could check mechanically, usually one you typed.",
       "In a week the Monetary Policy Committee met, Fixed Income adds CBK's decision from its press release. Add the release's detailed points and Cytonn's own view yourself.",
       "With no equities workbook, gainers and losers come from the NSE price lists, and the year-to-date totals go on from last week's published issue. Both are flagged: check them against the team's own sheet. The week's foreign position still needs KCB's five daily reports.",
+      "Real Estate's summary ends with the REIT prices line. News you did not upload as a snip is not in the draft: add it yourself.",
       "Nothing in a draft is recalled from memory. Every figure traces to a document listed under Source documents.",
       "Approve only once you have read every flagged item: the tool asks you to acknowledge how many there were.",
       "A draft made in dev mode is marked DEV MODE and can never be emailed or published.",
