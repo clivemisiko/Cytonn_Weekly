@@ -207,12 +207,14 @@ def reits_prices_block(reits: dict[str, Any]) -> Optional[dict[str, Any]]:
     acorn = [r for r in rows if r["reit"].startswith("ACORN")]
     others = [r for r in rows if not r["reit"].startswith("ACORN")]
     text: list[str] = []
+    short: list[str] = []   # the section summary's REIT item, as #48 and #49.2026 word it: no volumes, no Acorn gains
     if acorn:
         got = [figures(r) for r in acorn]
         names = " and ".join(r["name"] for r in acorn)
         prices = " and ".join(f"Kshs {g[0]}" for g in got)
         text.append(f"On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), {names} traded at {prices} per "
                     f"unit, respectively, as at {as_at}.")
+        short.append(text[0])
         for n, (r, (price, change, word, ytd)) in enumerate(zip(acorn, got)):
             if ytd is None:
                 text.append(f"{r['name']} represents a {change} {word} from its Kshs {inception:.1f} inception price.")
@@ -226,6 +228,8 @@ def reits_prices_block(reits: dict[str, Any]) -> Optional[dict[str, Any]]:
     for r in others:
         price, change, word, ytd = figures(r)
         lead = "Meanwhile, " if acorn else ""
+        short.append(f"{'Additionally, ' if acorn else ''}{r['name']} traded at Kshs {price} per unit{'' if acorn else f' as at {as_at}'}, "
+                     f"a {change} {word} from its Kshs {inception:.1f} inception price.")
         if ytd is None:
             text.append(f"{lead}{r['name']} closed at Kshs {price} per unit as at {as_at}, representing a {change} {word} from "
                         f"its Kshs {inception:.1f} inception price.")
@@ -235,7 +239,8 @@ def reits_prices_block(reits: dict[str, Any]) -> Optional[dict[str, Any]]:
                     f"from its Kshs {inception:.1f} inception price, its unit price {verb} by {move} YTD to Kshs {price} as at "
                     f"{as_at} from Kshs {was} as at {base_at}.")
     return {**computed_block("reits_prices", "REITs weekly performance", " ".join(text), figs.items,
-                             sources=[{"name": fetcher.SOURCE_NAME, "url": reits["source_url"]}]), "sector": "reits"}
+                             sources=[{"name": fetcher.SOURCE_NAME, "url": reits["source_url"]}]),
+            "sector": "reits", "summary": " ".join(short)}
 
 
 def standing_text(paragraphs: list[str]) -> Optional[str]:

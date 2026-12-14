@@ -11,6 +11,7 @@ from cytonn_weekly.real_estate.review_run import build_real_estate_review, indus
 from cytonn_weekly.report_sections import BY_SLUG
 from cytonn_weekly.weekly import export, sentence_edit
 from cytonn_weekly.weekly.previous_issue import Issue
+from cytonn_weekly.weekly.summaries import section_summary
 from tests import section_helpers as sh
 
 PERIOD = "Week ending 2026-09-25"
@@ -43,6 +44,27 @@ def test_the_reit_prices_are_a_computed_paragraph_whose_figures_check_clean():
         "Kshs 20.0 inception price.")
     figures = [i for i in review.review_items if i.kind == COMPUTED_FIGURE and "REIT" in i.ref]
     assert len(figures) == 6 and all(i.status == CLEAN for i in figures)
+
+
+def test_the_summary_ends_with_the_reit_item_as_issue_49_prints_it():
+    review = _build(fetch_previous_issue=lambda _day: None)
+    items = section_summary(review.section).split("\n\n")
+    assert len(items) > 1 and items[-1] == (
+        "On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), Acorn D-REIT and Acorn I-REIT traded at "
+        "Kshs 29.7 and Kshs 24.4 per unit, respectively, as at 25th September 2026. Additionally, ILAM Fahari I-REIT traded at "
+        "Kshs 13.8 per unit, a 31.0% loss from its Kshs 20.0 inception price;")
+    # the section's own paragraph keeps the Acorn gains, which #49.2026 prints there
+    assert "48.3% gain" in _block(review, "reits_prices")["body_md"]
+
+
+def test_the_reit_item_names_only_the_reits_with_a_price():
+    from cytonn_weekly.real_estate import review_run
+    reits = sh.reits()
+    reits["rows"] = [r for r in reits["rows"] if r["reit"] == "FAHARI"]
+    assert review_run.reits_prices_block(reits)["summary"] == (
+        "ILAM Fahari I-REIT traded at Kshs 13.8 per unit as at 25th September 2026, a 31.0% loss from its Kshs 20.0 inception price.")
+    reits["rows"] = [dict(r, price=None) for r in reits["rows"]]
+    assert review_run.reits_prices_block(reits) is None
 
 
 
