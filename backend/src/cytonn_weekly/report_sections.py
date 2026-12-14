@@ -177,7 +177,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
             ("This week's inputs", "The CBK Weekly Bulletin (fetched from CBK if you have not uploaded it) and the analysts' own "
                                    "figures: typed under Weekly analyst inputs, or read from the fixed income workbook if it "
                                    "is uploaded. A missing input leaves its part marked unavailable; nothing is filled in."),
-            ("Fetch", "CBK's Treasury bond results and daily US dollar rates, and the previous issue for the carried-forward text."),
+            ("Fetch", "CBK's Treasury bond results, its Monetary Policy Committee decision in a week it met, its daily US dollar "
+                      "rates, and the previous issue for the carried-forward text."),
             ("Work out", "T-bills, T-bonds, money markets, liquidity, Eurobonds, the shilling and net domestic borrowing, "
                          "each figure with the inputs it was made from."),
             ("Draft highlights", "Up to two monetary, fiscal and market stories from the week, each with its source."),
