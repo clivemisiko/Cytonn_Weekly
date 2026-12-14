@@ -89,6 +89,7 @@ export const JOB_AIDS: Record<PageKey, JobAid> = {
     watch: [
       "Flagged means the draft does not equal its own source after rounding. Check the figure against the source, not the wording.",
       "Not auto-verified is not a failure. It is a figure nobody could check mechanically, usually one you typed.",
+      "In a week the Monetary Policy Committee met, Fixed Income adds CBK's decision from its press release. Add the release's detailed points and Cytonn's own view yourself.",
       "Nothing in a draft is recalled from memory. Every figure traces to a document listed under Source documents.",
       "Approve only once you have read every flagged item: the tool asks you to acknowledge how many there were.",
       "A draft made in dev mode is marked DEV MODE and can never be emailed or published.",
