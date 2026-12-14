@@ -214,8 +214,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
                            "Mixed-use developments and Infrastructure, read each, fix its text and confirm it. Nothing is "
                            "searched for this section."),
             ("Draft sectors", "Each sector with a confirmed snip is written from that sector's snips alone; one without is left out and named."),
-            ("Fetch REITs", "Acorn D-REIT, Acorn I-REIT and ILAM Fahari prices from the NSE Ibuka weekly PDF; the standing REITs "
-                            "text is carried from the last saved review."),
+            ("Fetch REITs", "Acorn D-REIT, Acorn I-REIT and ILAM Fahari prices and volumes from the NSE Ibuka weekly PDF; the standing "
+                            "REITs text is carried from the last saved review."),
             ("Check", "REIT figures exact-matched to the PDF; every claim's quote found word for word in its snip; every outlook "
                       "sentence must rest on a claim."),
             _YOUR_REVIEW,

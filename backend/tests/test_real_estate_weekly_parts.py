@@ -38,10 +38,10 @@ def test_the_reit_prices_are_a_computed_paragraph_whose_figures_check_clean():
     assert block["kind"] == "computed" and block["sector"] == "reits"
     assert block["body_md"] == (
         "On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), Acorn D-REIT and Acorn I-REIT traded at "
-        "Kshs 29.7 and Kshs 24.4 per unit, respectively, as at 25th September 2026. Acorn D-REIT represents a 48.3% gain from "
-        "its Kshs 20.0 inception price. Acorn I-REIT represents a 22.2% gain from its Kshs 20.0 inception price. Meanwhile, "
-        "ILAM Fahari I-REIT closed at Kshs 13.8 per unit as at 25th September 2026, representing a 31.0% loss from its "
-        "Kshs 20.0 inception price.")
+        "Kshs 29.7 and Kshs 24.4 per unit, respectively, as at 25th September 2026. Since its inception, Acorn D-REIT has recorded a "
+        "48.3% gain from its initial price of Kshs 20.0 per unit.\n\nSince its inception, Acorn I-REIT has recorded a 22.2% gain from "
+        "its initial price of Kshs 20.0 per unit.\n\nMeanwhile, ILAM Fahari I-REIT closed at Kshs 13.8 per unit as at 25th September "
+        "2026, representing a 31.0% decline from its inception price of Kshs 20.0.")
     figures = [i for i in review.review_items if i.kind == COMPUTED_FIGURE and "REIT" in i.ref]
     assert len(figures) == 6 and all(i.status == CLEAN for i in figures)
 
@@ -133,17 +133,81 @@ def test_an_approved_review_comes_before_the_previous_issue_and_an_unapproved_on
     assert "approved Real Estate review" in block["carried_from"]["note"] and block["body_md"].startswith(BENEFITS)
 
 
-def test_the_reit_paragraph_adds_the_year_to_date_clause_as_issue_46_words_it_when_the_year_end_summary_is_known():
-    from cytonn_weekly.real_estate import review_run
-    reits = sh.reits()
-    reits["ytd_base_as_of"] = "2025-12-31"
-    block = review_run.reits_prices_block(reits)
-    assert block["body_md"] == (
-        "On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), Acorn D-REIT and Acorn I-REIT traded at "
-        "Kshs 29.7 and Kshs 24.4 per unit, respectively, as at 25th September 2026. On a Year-to-Date (YTD) basis, Acorn D-REIT "
-        "unit prices increased by 18.6% to Kshs 29.7 as at 25th September 2026 from Kshs 25.0 as at 31st December 2025, "
-        "representing a cumulative 48.3% gain from its Kshs 20.0 inception price. Similarly, Acorn I-REIT unit prices increased "
-        "by 11.1% YTD to Kshs 24.4 as at 25th September 2026 from Kshs 22.0 as at 31st December 2025, reflecting a 22.2% gain "
-        "from its Kshs 20.0 inception price. Meanwhile, ILAM Fahari I-REIT closed at Kshs 13.8 per unit as at 25th September "
-        "2026; although this represents a 31.0% loss from its Kshs 20.0 inception price, its unit price increased by 25.5% YTD "
-        "to Kshs 13.8 as at 25th September 2026 from Kshs 11.0 as at 31st December 2025.")
+def _prices_of_27_november():
+    """NSE's summaries of 27 November 2026, 5 December 2025 (the last of that year) and 21 November 2025, as read on 2026-12-14."""
+    rows = [{"reit": k, "name": n, "price": p, "ytd_base_price": b, "year_ago_price": b, "volume": 0.0}
+            for k, n, p, b in (("ACORN_D", "Acorn D-REIT", 29.65, 27.36), ("ACORN_I", "Acorn I-REIT", 24.44, 23.24),
+                               ("FAHARI", "ILAM Fahari I-REIT", 13.8, 11.0))]
+    return {"as_of": "2026-11-27", "source_url": "https://www.nse.co.ke/x.pdf", "ytd_base_as_of": "2025-12-05",
+            "year_ago_as_of": "2025-11-21", "prior_as_of": "2026-11-20", "rows": rows, "warnings": []}
+
+
+def _issue(day, d, i, f):
+    """The REIT sentences of #49.2026 that carry the totals, its doubled "th" included."""
+    return Issue(issue_id=902, published=date(2026, 12, 6), sections={"real-estate": {"name": "Real Estate", "body": (
+        f"<p>Acorn D-REIT and Acorn I-REIT traded at Kshs 29.7 and Kshs 24.4 per unit, respectively, as at {day}. On a Year-to-Date (YTD) "
+        f"basis, it rose.</p><p>In terms of cumulative trading activity, ACORN I-REIT, ACORN D-REIT and ILAM Fahari I-REIT have recorded total "
+        f"traded volumes of {i} mn, {d} mn and {f} mn units, respectively. Notably, there were no units traded.</p>")}})
+
+
+LAST = _issue("27<sup>th</sup> th November 2026", "13.8", "46.5", "1.2")
+
+
+def test_the_reit_paragraphs_print_the_changes_and_volumes_in_issue_49s_order():
+    block = review_run.reits_prices_block(_prices_of_27_november(), date(2026, 12, 11), review_run.printed_totals(LAST))
+    assert block["body_md"].split("\n\n") == [
+        "On the Nairobi Securities Exchange (NSE) Unquoted Securities Platform (USP), Acorn D-REIT and Acorn I-REIT traded at Kshs 29.7 and "
+        "Kshs 24.4 per unit, respectively, as at 27th November 2026. On a Year-to-Date (YTD) basis, Acorn D-REIT's unit price increased by "
+        "8.4% from Kshs 27.36 as at 5th December 2025. On a year-on-year (y/y) basis, the unit price gained 8.4% from Kshs 27.36 recorded on "
+        "21st November 2025. Since its inception, the D-REIT has recorded a 48.3% gain from its initial price of Kshs 20.0 per unit.",
+        "Similarly, Acorn I-REIT's unit price increased by 5.2% YTD to Kshs 24.4 as at 27th November 2026 from Kshs 23.24 as at 5th December "
+        "2025. On a y/y basis, the unit price gained 5.2% from Kshs 23.24 recorded on 21st November 2025. Since its inception, the I-REIT has "
+        "recorded a 22.2% gain from its initial price of Kshs 20.0 per unit.",
+        "Meanwhile, ILAM Fahari I-REIT closed at Kshs 13.8 per unit as at 27th November 2026, representing a 31.0% decline from its inception "
+        "price of Kshs 20.0. On a YTD basis, its unit price increased by 25.5% from Kshs 11.0 as at 5th December 2025. On a y/y basis, its unit "
+        "price gained 25.5% from Kshs 11.0 recorded on 21st November 2025.",
+        "In terms of cumulative trading activity, Acorn I-REIT, Acorn D-REIT and ILAM Fahari I-REIT have recorded total traded volumes of "
+        "46.5 mn, 13.8 mn and 1.2 mn units, respectively. Notably, there were no units of Acorn D-REIT, Acorn I-REIT and ILAM Fahari I-REIT "
+        "traded on the Unquoted Securities Platform (USP) in the week to 27th November 2026."]
+    # the analyst is told why the issues print 8.2% and 5.3%; Fahari's two ways agree, so nothing is said of it
+    assert [n.split("'s YTD")[0] for n in block["notes"]] == ["Rounding: Acorn D-REIT", "Rounding: Acorn I-REIT"]
+    assert "would print 8.2% instead of 8.4%" in block["notes"][0] and "would print 5.3% instead of 5.2%" in block["notes"][1]
+
+
+def test_a_weeks_trades_are_printed_and_added_to_the_last_issues_totals_with_a_flag():
+    reits = {**_prices_of_27_november(), "as_of": "2026-10-30", "prior_as_of": "2026-10-16"}   # NSE's volumes of 30 October 2026
+    for row, units in zip(reits["rows"], (49_228.0, 425_844.0, 0.0)):
+        row["volume"] = units
+    totals = review_run.printed_totals(_issue("16th October 2026", "13.7", "46.0", "1.2"))
+    block = review_run.reits_prices_block(reits, date(2026, 10, 30), totals)
+    assert block["body_md"].split("\n\n")[-1] == (
+        "In terms of cumulative trading activity, Acorn I-REIT, Acorn D-REIT and ILAM Fahari I-REIT have recorded total traded volumes of "
+        "46.4 mn, 13.7 mn and 1.2 mn units, respectively. The volumes traded during the week for Acorn D-REIT and Acorn I-REIT came in at "
+        "49,228 and 425,844 units, respectively, with no trades recorded for ILAM Fahari I-REIT.")
+    assert {f["key"] for f in block["figures"] if f.get("flag")} == {"acorn_d_units_to_date", "acorn_i_units_to_date"}
+
+
+def test_totals_are_left_out_rather_than_guessed():
+    reits = _prices_of_27_november()
+    stale = review_run.printed_totals(_issue("16th October 2026", "13.7", "46.0", "1.2"))      # a summary in between was not read
+    for totals in (None, stale):
+        block = review_run.reits_prices_block(reits, date(2026, 11, 27), totals)
+        assert "cumulative" not in block["body_md"] and "traded on the Unquoted Securities Platform (USP) during the week." in block["body_md"]
+        assert any(n.startswith("The units traded to date are left out") for n in block["notes"])
+    assert review_run.printed_totals(ISSUE) is None and review_run.printed_totals(None) is None
+
+
+def test_a_fall_and_an_unchanged_price_are_worded_as_such():
+    reits = _prices_of_27_november()
+    reits["rows"][1].update(ytd_base_price=25.0, year_ago_price=24.44)
+    second = review_run.reits_prices_block(reits)["body_md"].split("\n\n")[1]
+    assert second.startswith("Acorn I-REIT's unit price decreased by 2.2% YTD to Kshs 24.4")
+    assert "On a y/y basis, the unit price was unchanged from Kshs 24.44 recorded on" in second
+
+
+def test_the_new_figures_are_worked_out_again_by_the_checker():
+    sh.confirm_snips()
+    review = build_real_estate_review(provider=sh.FakeNarrativeProvider(), today=date(2026, 12, 11), fetch_reits=lambda _d: _prices_of_27_november(),
+                                      fetch_previous_issue=lambda _d: LAST)
+    figures = [i for i in review.review_items if i.kind == COMPUTED_FIGURE and "REIT" in i.ref]
+    assert len(figures) >= 21 and all(i.status == CLEAN for i in figures)
