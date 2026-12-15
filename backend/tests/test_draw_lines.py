@@ -21,18 +21,24 @@ def series(blocking=False, last=LAST):
         pts = []
         day, n = date(2024, 11, 4), 0
         while day <= date(2026, 11, 30):
-            wave = Decimal(n % 9) / 10                                  # a wobble, then the real last figure
-            pts.append(StorePoint(day, Decimal(end) + wave if day < date(2026, 11, 30) else Decimal(end), f"https://x/{day}.pdf"))
+            wave = Decimal(n % 9) / 10                                  # a wobble, then the real figure for the last month
+            pts.append(StorePoint(day, Decimal(end) + wave if day < date(2026, 11, 1) else Decimal(end), f"https://x/{day}.pdf"))
             day, n = day + timedelta(days=7), n + 1
         lines.append(StoreLine(name, tuple(pts)))
     defects = (Defect("stale", "stale", (), True),) if blocking else ()
     return StoreSeries(TBILL_YIELDS, FRIDAY, tuple(lines), defects)
 
 
-def test_the_axis_runs_from_the_whole_number_below_the_lowest_point_in_steps_of_two_with_a_tick_of_headroom():
-    assert dl.y_axis(7.9, 16.4) == (7, 19, [7, 9, 11, 13, 15, 17, 19])     # the published chart's 7.0% to 19.0%
-    assert dl.y_axis(7.4, 15.0) == (7, 17, [7, 9, 11, 13, 15, 17])         # the highest point no longer touches the top
-    assert dl.y_axis(8.0, 8.5) == (8, 12, [8, 10, 12])
+def test_the_axis_runs_in_fives_with_a_step_of_headroom():
+    assert dl.y_axis(7.5, 13.0) == (5, 20, [5, 10, 15, 20])     # #49.2026's 5.0% to 20.0%
+    assert dl.y_axis(7.4, 15.0) == (5, 20, [5, 10, 15, 20]) and dl.y_axis(10.0, 16.4) == (10, 25, [10, 15, 20, 25])
+
+
+def test_each_line_is_one_point_a_month_the_mean_of_its_auctions():
+    got = dl.monthly(series().lines[0].points)
+    assert got[0][0] == date(2024, 11, 1) and got[-1] == (date(2026, 11, 1), Decimal("8.75")) and len(got) == 25
+    nov = [p.value for p in series().lines[0].points if p.day < date(2024, 12, 1)]
+    assert got[0][1] == sum(nov) / len(nov)
 
 
 def test_the_ticks_are_every_month_from_the_window_start_to_the_report_month():
@@ -52,7 +58,7 @@ def test_end_labels_are_pushed_apart_but_far_apart_ones_stay_and_order_is_kept()
 
 def test_the_alt_text_names_the_papers_the_window_and_the_labels_as_printed():
     alt = dl.alt_text(series())
-    assert "91-day, 182-day, 364-day" in alt and "4 Nov 2024" in alt and "30 Nov 2026" in alt
+    assert "91-day, 182-day, 364-day" in alt and "November 2024 to November 2026" in alt and "average yield" in alt
     assert "91-day 8.8%" in alt and "182-day 8.9%" in alt and "364-day 9.0%" in alt     # half up, as the published labels
 
 
