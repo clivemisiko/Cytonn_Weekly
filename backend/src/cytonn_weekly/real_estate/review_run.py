@@ -155,7 +155,6 @@ SECTOR_BRIEFS: list[NarrativeBrief] = [
 
 NEEDS_BEDROCK = ("The weekly Real Estate section is written from the snips you upload, and reading and drafting them needs "
                  "the production model on Amazon Bedrock (CYTONN_LLM_PROVIDER=bedrock). This server is not using it, so nothing was drafted.")
-NO_SNIP = "No snip was uploaded and confirmed for this sector, so it is not included."
 UNBLOCK = "Upload a snip for this sector on the start screen, read and confirm it, then draft again."
 PLACEHOLDER = "Analyst to add the standing text"
 INDUSTRY_CLOSING = "Industry reports: link to the Markets Review"
@@ -403,7 +402,8 @@ def industry_briefs(friday: date) -> list[NarrativeBrief]:
 def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, Any], have: Optional[set[str]] = None,
             week_ending: Optional[date] = None, files: Optional[dict[str, dict[str, bytes]]] = None,
             totals: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """Sector by sector in the issue's order: a sector with a drafted piece, else a part saying why it is not included.
+    """Sector by sector in the issue's order: a sector with a drafted piece, else, when it had snips, a part saying why nothing
+    was drafted. A sector with no snip is left out without a word: the analyst chose not to cover it (Clive, 2026-12-15).
 
     With ``week_ending`` the REITs bar chart is drawn after the REITs paragraph, and the files of a drawn chart are added to ``files``."""
     pieces = {p["brief_id"]: p for p in draft["pieces"]}
@@ -411,8 +411,7 @@ def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, An
     blocks: list[dict[str, Any]] = []
 
     def missing(brief: NarrativeBrief, block_id: str, title: str) -> dict[str, Any]:
-        reason = skipped.get(brief.id) or ("The snips gave no claim that held up against their text, so nothing was drafted."
-                                           if brief.id in (have or set()) else NO_SNIP)
+        reason = skipped.get(brief.id) or "The snips gave no claim that held up against their text, so nothing was drafted."
         return {**unavailable_block(block_id, title, reason, UNBLOCK), "sector": brief.id}
 
     closing = {"industry": analyst_block("industry_closing", INDUSTRY_CLOSING, "industry"),
@@ -421,7 +420,7 @@ def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, An
         found = [p for pid, p in pieces.items() if pid == b.id or (b.id == "industry" and pid.startswith("industry_"))]
         for p in found:
             blocks.append({**narrative_block(f"sector_{p['brief_id']}", p), "sector": b.id})
-        if not found:
+        if not found and b.id in (have or set()):
             blocks.append(missing(b, f"sector_{b.id}", b.label))
         elif b.id in closing:
             blocks.append(closing[b.id])
