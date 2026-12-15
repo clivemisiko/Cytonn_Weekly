@@ -1,5 +1,6 @@
 GREEN = "#006C5B"   # Word takes these without the "#"
 YELLOW = "#FFFF00"
+BLUE = "#2F6EBA"    # the months-of-import-cover line of #38 and #49.2026
 RED = "#FF0000"
 BLACK = "#000000"
 WHITE = "#FFFFFF"
