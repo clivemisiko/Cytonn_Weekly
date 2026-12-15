@@ -8,6 +8,7 @@ from cytonn_weekly.weekly import fetched_items
 from cytonn_weekly.weekly import chart_uploads
 from cytonn_weekly.weekly import fund_snip
 from cytonn_weekly.weekly import inputs as weekly_inputs
+from api import inbox_ingest
 from api.problems import ProblemError
 from api.deps import Deps, failure_message, week_of
 from api.schemas import InputNotes, ChartLeadIn, ChartSource, AnalystInputs, FundSnipEdits, FundSnipConfirm, FundListSettings, FundDecision
@@ -22,6 +23,15 @@ def make_router(d: Deps) -> APIRouter:
             raise HTTPException(404, f"no weekly input {slug!r}")
         return slot
 
+
+    @router.post("/api/inputs/weekly/{week_ending}/mailbox/check")
+    async def check_mailbox(week_ending: str) -> dict:
+        """Poll the intake mailbox now, the same pass the scheduler runs before drafting; what it files shows in the inputs."""
+        week = week_of(week_ending)
+        if not inbox_ingest.ingest_configured():
+            raise ProblemError(409, "No intake mailbox is set up on this server, so there is nothing to check. Upload the files instead.", "mailbox_not_configured")
+        got = await run_in_threadpool(inbox_ingest.ingest_week, week, inputs_root=d.root, db_path=d.db_path, snips_root=d.snips_dir)
+        return {"checked_messages": got["checked_messages"], "filed": len(got["stored"]), "unplaced": got.get("unplaced", [])}
 
     @router.get("/api/inputs/weekly/{week_ending}")
     def inputs_status(week_ending: str) -> dict:
