@@ -35,13 +35,12 @@ def y_axis(low: float, high: float) -> tuple[int, int, list[int]]:
 
 
 def ticks(series: StoreSeries) -> list[date]:
-    """The first of the window-start month, then every third month, up to the report month (as the published chart)."""
+    """The first of every month from the window-start month to the report month, as #38 and #49.2026 print them."""
     day, last = window_start(series.spec, series.week_ending), series.week_ending.replace(day=1)
     out = []
     while day <= last:
         out.append(day)
-        month = day.month + 2
-        day = day.replace(year=day.year + month // 12, month=month % 12 + 1)
+        day = day.replace(year=day.year + day.month // 12, month=day.month % 12 + 1)
     return out
 
 

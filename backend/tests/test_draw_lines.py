@@ -35,10 +35,10 @@ def test_the_axis_runs_from_the_whole_number_below_the_lowest_point_in_steps_of_
     assert dl.y_axis(8.0, 8.5) == (8, 12, [8, 10, 12])
 
 
-def test_the_ticks_are_every_third_month_from_the_window_start_to_the_report_month():
+def test_the_ticks_are_every_month_from_the_window_start_to_the_report_month():
     got = dl.ticks(series())
-    assert got[0] == date(2024, 11, 1) and got[-1] == date(2026, 11, 1) and len(got) == 9
-    assert [d.month for d in got[:4]] == [11, 2, 5, 8]
+    assert got[0] == date(2024, 11, 1) and got[-1] == date(2026, 11, 1) and len(got) == 25
+    assert [d.month for d in got[:4]] == [11, 12, 1, 2]
 
 
 def test_end_labels_are_pushed_apart_but_far_apart_ones_stay_and_order_is_kept():

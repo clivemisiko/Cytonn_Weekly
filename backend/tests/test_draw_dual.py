@@ -26,7 +26,7 @@ def series(blocking=False, months_end="5.9", reserves_end="14605"):
 
 
 def test_the_months_axis_holds_the_statutory_line_and_runs_to_the_whole_number_above_the_highest_point():
-    assert dd.months_axis(4.9, 6.6) == (2, 7, [2, 3, 4, 5, 6, 7])           # the published chart's 2.0 to 7.0
+    assert dd.months_axis(4.9, 6.6) == (2, 7, [2 + n / 2 for n in range(11)])   # the published chart's 2.0 to 7.0, by 0.5
     assert dd.months_axis(3.2, 6.9)[0] == 1 and dd.months_axis(5.0, 6.95)[1] == 8    # a point within 0.15 of the top adds a tick
 
 
@@ -43,7 +43,9 @@ def test_two_lines_two_axes_the_statutory_line_and_an_end_label_on_each():
     fig = dd.figure(series())
     ax, ax2 = fig.axes
     assert ax2.get_ylim() == (0, 18) and ax.get_ylim()[0] == 2
-    assert [t.get_text() for t in ax.texts if t.get_gid() == "statutory-label"] == ["Statutory Requirement"]
+    assert [t.get_text() for t in ax.texts if t.get_gid() == "statutory-label"] == ["4.0"]
+    assert [t.get_text() for t in fig.legends[0].get_texts()] == list(dd.LEGEND)
+    assert (ax.get_ylabel(), ax2.get_ylabel()) == dd.AXIS_TITLES and ax2.get_yticklabels()[-1].get_text() == "18.0"
     ends = {t.get_gid(): t.get_text() for a in (ax, ax2) for t in a.texts if (t.get_gid() or "").startswith("end-label-")}
     assert ends == {"end-label-months": "5.9", "end-label-reserves": "14.6"}
     assert any(l.get_gid() == "statutory-line" and list(l.get_ydata()) == [4.0, 4.0] for l in ax.lines)
@@ -60,16 +62,16 @@ def test_the_end_labels_never_meet_and_sit_inside_the_picture_whenever_the_lines
         assert all(b.x1 <= plot_right + 1 for b in boxes)                           # inside the plot, clear of the right axis' numbers
 
 
-def test_the_statutory_label_sits_under_its_line():
+def test_the_statutory_label_sits_on_its_line():
     fig = dd.figure(series())
     ax = fig.axes[0]
     label = next(t for t in ax.texts if t.get_gid() == "statutory-label")
-    assert label.get_va() == "top"
+    assert label.get_va() == "bottom"
 
 
 def test_the_png_is_six_by_three_inches_at_200_dpi():
     png = dd.render_png(series())
-    assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", png[16:24]) == (1200, 600)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", png[16:24]) == (1200, 720)
 
 
 def test_the_alt_text_names_both_series_and_the_latest_figures():
