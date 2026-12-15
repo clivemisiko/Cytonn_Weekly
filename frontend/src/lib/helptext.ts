@@ -70,7 +70,7 @@ export const JOB_AIDS: Record<PageKey, JobAid> = {
         id: "export",
         anchor: '[aria-labelledby="export-title"]',
         title: "The Word export",
-        body: "Builds the approved week as one Word document for the coordinator. A draft made in dev mode carries a DEV MODE watermark and must never be sent on.",
+        body: "Builds the approved week as one Word document for the coordinator. Its Executive Summary prints each section's items on their own lines, ending with a semicolon. A draft made in dev mode carries a DEV MODE watermark and must never be sent on.",
         side: "left",
       },
     ],
@@ -89,6 +89,9 @@ export const JOB_AIDS: Record<PageKey, JobAid> = {
     watch: [
       "Flagged means the draft does not equal its own source after rounding. Check the figure against the source, not the wording.",
       "Not auto-verified is not a failure. It is a figure nobody could check mechanically, usually one you typed.",
+      "In a week the Monetary Policy Committee met, Fixed Income adds CBK's decision from its press release. Add the release's detailed points and Cytonn's own view yourself.",
+      "With no equities workbook, gainers and losers come from the NSE price lists, and the year-to-date totals go on from last week's published issue. Both are flagged: check them against the team's own sheet. The week's foreign position still needs KCB's five daily reports.",
+      "Real Estate's REIT changes use NSE's unrounded prices, so they can differ slightly from the published issues: the note under the paragraph says by how much. Units traded to date go on from last week's issue; check them when flagged. A sector with no snip is simply left out, with nothing to accept. The summary ends with the REIT prices line. News you did not upload as a snip is not in the draft: add it yourself.",
       "Nothing in a draft is recalled from memory. Every figure traces to a document listed under Source documents.",
       "Approve only once you have read every flagged item: the tool asks you to acknowledge how many there were.",
       "A draft made in dev mode is marked DEV MODE and can never be emailed or published.",

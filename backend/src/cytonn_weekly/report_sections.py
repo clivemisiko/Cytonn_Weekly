@@ -177,7 +177,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
             ("This week's inputs", "The CBK Weekly Bulletin (fetched from CBK if you have not uploaded it) and the analysts' own "
                                    "figures: typed under Weekly analyst inputs, or read from the fixed income workbook if it "
                                    "is uploaded. A missing input leaves its part marked unavailable; nothing is filled in."),
-            ("Fetch", "CBK's Treasury bond results and daily US dollar rates, and the previous issue for the carried-forward text."),
+            ("Fetch", "CBK's Treasury bond results, its Monetary Policy Committee decision in a week it met, its daily US dollar "
+                      "rates, and the previous issue for the carried-forward text."),
             ("Work out", "T-bills, T-bonds, money markets, liquidity, Eurobonds, the shilling and net domestic borrowing, "
                          "each figure with the inputs it was made from."),
             ("Draft highlights", "Up to two monetary, fiscal and market stories from the week, each with its source."),
@@ -192,7 +193,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
                                    "Weekly analyst inputs, or read from the equities workbook if it is uploaded. A missing "
                                    "input leaves its part marked unavailable; nothing is filled in."),
             ("Fetch", "The NSE daily price list for the two Fridays and the year's first trading day (read by OCR, for the "
-                      "NSE 10 and the Banking index), and CBK's daily US dollar rates."),
+                      "NSE 10, the Banking index and, without the workbook, the large caps' prices), CBK's daily US "
+                      "dollar rates, the last published issues and the banking ETF's daily prices."),
             ("Work out", "Index moves, large-cap movers, turnover and foreign flows in USD, valuation, and the Universe "
                          "of Coverage table."),
             ("Draft highlights", "Up to three NSE company and regulatory stories from the week, each with its source."),
@@ -212,8 +214,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
                            "Mixed-use developments and Infrastructure, read each, fix its text and confirm it. Nothing is "
                            "searched for this section."),
             ("Draft sectors", "Each sector with a confirmed snip is written from that sector's snips alone; one without is left out and named."),
-            ("Fetch REITs", "Acorn D-REIT, Acorn I-REIT and ILAM Fahari prices from the NSE Ibuka weekly PDF; the standing REITs "
-                            "text is carried from the last saved review."),
+            ("Fetch REITs", "Acorn D-REIT, Acorn I-REIT and ILAM Fahari prices and volumes from the NSE Ibuka weekly PDF; the standing "
+                            "REITs text is carried from the last saved review."),
             ("Check", "REIT figures exact-matched to the PDF; every claim's quote found word for word in its snip; every outlook "
                       "sentence must rest on a claim."),
             _YOUR_REVIEW,

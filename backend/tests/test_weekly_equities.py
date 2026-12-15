@@ -54,7 +54,8 @@ def fetchers(boxes, **over):
         return nse_price_list.IndexBox(day, dict(boxes[day]))
 
     base = dict(usd_rates=lambda: RATES, price_list=price_list, read_box=read_box, afx_page=lambda: b"",
-                bulletin=lambda day: (_ for _ in ()).throw(LookupError("no bulletin")), previous_issue=lambda day, ref: ISSUE)
+                bulletin=lambda day: (_ for _ in ()).throw(LookupError("no bulletin")), previous_issue=lambda day, ref: ISSUE,
+                etf_prices=lambda: {})
     return eqw.Fetchers(**{**base, **over})
 
 
@@ -230,7 +231,7 @@ def test_foreign_flows_come_from_kcbs_weekdays_and_the_streak_from_the_workbook(
     flows, days = wh.WEEKDAY_FLOWS, WEEK.trading_days
     net = sum(v / RATES[d] for v, d in zip(flows.values(), days)) / 1e6
     assert f["net_flow"] == f"{net:.1f}" == "0.9" and f["previous_net_flow"] == "1.2"
-    assert b["body_md"].startswith("Foreign investors became net buyers for the second consecutive week with a net buying "
+    assert b["body_md"].startswith("Foreign investors remained net buyers for the second consecutive week with a net buying "
                                    "position of USD 0.9 mn, from a net buying position of USD 1.2 mn recorded the previous week")
     assert "compared to a net selling position of USD 5.7 mn recorded in 2025" in b["body_md"]
     assert "Streak: 2 consecutive weeks of net buying" in " ".join(b["notes"])
@@ -291,7 +292,8 @@ def _down(*args):
 
 
 def _all_down():
-    return eqw.Fetchers(usd_rates=_down, price_list=_down, read_box=_down, afx_page=_down, bulletin=_down, previous_issue=_down)
+    return eqw.Fetchers(usd_rates=_down, price_list=_down, read_box=_down, afx_page=_down, bulletin=_down, previous_issue=_down,
+                        etf_prices=_down)
 
 
 def test_missing_inputs_leave_named_unavailable_parts(tmp_path):
@@ -387,7 +389,7 @@ def test_the_real_inputs_reproduce_the_published_week(real_root):
     # The issue printed the previous week's net buying as USD 0.5 mn; the workbook's 0.570927 rounds to 0.6.
     # Standard rounding is used and the printed 0.5 is a known rounding difference in the issue, not a tool error.
     assert by["foreign"]["body_md"] == (
-        "Foreign investors became net buyers for the second consecutive week with a net buying position of USD 1.2 mn, from a "
+        "Foreign investors remained net buyers for the second consecutive week with a net buying position of USD 1.2 mn, from a "
         "net buying position of USD 0.6 mn recorded the previous week, taking the YTD foreign net selling position to USD 166.1 "
         "mn, compared to a net selling position of USD 92.9 mn recorded in 2025.")
     v = figures(by["valuation"])
@@ -403,8 +405,8 @@ def test_the_large_cap_rule_against_the_two_printed_sentences(real_root):
     """The team's rule ('Gainers & Losers') names the stocks the Q3'2026 review printed: NCBA, Standard Chartered Bank
     and Equity (2.2%, 1.5%, 1.4%), and EABL among the gainers."""
     text = blocks(build(real_root, boxes=PUBLISHED_BOXES))["large_caps"]["body_md"]
-    assert text == ("The equities market performance was mainly driven by losses recorded by large-cap stocks such as NCBA, "
-                    "Standard Chartered Bank and Equity of 2.2%, 1.5% and 1.4% respectively. However, the performance was "
+    assert text == ("The week-on-week equities market performance was mainly driven by losses recorded by large-cap stocks such as NCBA, "
+                    "Standard Chartered Bank and Equity of 2.2%, 1.5% and 1.4% respectively. The performance was however "
                     "supported by gains recorded by large-cap stocks such as EABL and Safaricom of 0.8% and 0.3% respectively.")
 
 

@@ -35,6 +35,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -86,21 +87,31 @@ def fetch_price_list(day: date, get: Callable[[str], bytes] = http_get_pdf) -> b
         raise LookupError(f"NSE has no daily price list for {day.isoformat()} ({price_list_url(day)})")
 
 
+# Ticker (as the 'Gainers & Losers' sheet has it) -> how its name starts on the price list, in compact form.
+SHARES = {"SCOM": "SAFARICOMPLC", "EABL": "EASTAFRICANBREWERIES", "EQTY": "EQUITYGROUPHOLDINGS", "KCB": "KCBGROUPPLC",
+          "COOP": "THECO-OPERATIVEBANK", "BAT": "BRITISHAMERICANTOBACCO", "BAMB": "BAMBURICEMENT", "ABSA": "ABSABANKKENYA",
+          "SCBK": "STANDARDCHARTEREDBANK", "DTBK": "DIAMONDTRUSTBANK", "NCBA": "NCBAGROUPPLC", "STANBIC": "STANBICHOLDINGS",
+          "WSAB": "WALLSTREETAFRICABANKINGETF"}
+EXACT = {"KCB", "NCBA"}   # a misread letter would make either of these another bank's name ("BK Group Plc")
+LIKENESS = 0.8            # the scan's small print misreads letters in the names ("Scfaricorm Plc")
+
+
 @dataclass
 class IndexBox:
     list_date: Optional[date]                       # the date printed at the top of the list
     values: dict[str, float] = field(default_factory=dict)
+    prices: dict[str, float] = field(default_factory=dict)   # ticker of SHARES -> the day's VWAP, the close NSE prints
     problems: list[str] = field(default_factory=list)
     from_saved_copy: bool = field(default=False, compare=False)   # set when read back from the cache, not stored in it
 
     def to_dict(self) -> dict[str, Any]:
         return {"list_date": self.list_date.isoformat() if self.list_date else None, "values": self.values,
-                "problems": self.problems}
+                "prices": self.prices, "problems": self.problems}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "IndexBox":
         return cls(date.fromisoformat(data["list_date"]) if data.get("list_date") else None,
-                   dict(data.get("values") or {}), list(data.get("problems") or []))
+                   dict(data.get("values") or {}), dict(data.get("prices") or {}), list(data.get("problems") or []))
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +208,69 @@ def _box_bounds(words: list[Word], width: int, height: int) -> Optional[tuple[in
     return 0, top, width, bottom
 
 
+def vwap_band(words: list[Word]) -> Optional[tuple[float, float]]:
+    """(left, right) of the VWAP column, halfway to the LOW and PREVIOUS headings beside it."""
+    at = {}
+    for w in words:
+        text = _compact(w[4])
+        if text in ("LOW", "VWAP", "PREVIOUS"):
+            at.setdefault(text, (w[0] + w[2]) / 2)
+    if len(at) < 3 or not at["LOW"] < at["VWAP"] < at["PREVIOUS"]:
+        return None
+    return (at["LOW"] + at["VWAP"]) / 2, (at["VWAP"] + at["PREVIOUS"]) / 2
+
+
+def _price(text: str) -> Optional[float]:
+    text = text.replace(" ", "").replace(",", "")
+    return float(text) if re.fullmatch(r"\d+\.\d{2}", text) else None
+
+
+def read_prices(page: Any, words: list[Word], band: tuple[float, float], engine: Engine, found: Any = ()) -> tuple[dict[str, float], list[str]]:
+    """One page's VWAP for each of SHARES, kept only if two readings agree (the page's and the enlarged column's)
+    and none differs."""
+    def middle(w: Word) -> float:
+        return (w[1] + w[3]) / 2
+
+    rows = [(w, re.sub(r"^[\d.,:]+", "", _compact(w[4]))) for w in words
+            if w[2] < band[0] and "ANNOUNCED" not in _compact(w[4])]   # the corporate actions name companies too
+    names = {}
+    for ticker, start in SHARES.items():
+        if ticker in found:
+            continue
+        like = lambda text: SequenceMatcher(None, text[:len(start)], start, autojunk=False).ratio()   # noqa: E731
+        best = max(rows, key=lambda r: like(r[1]), default=None)
+        if best is not None and (best[1].startswith(start) if ticker in EXACT else like(best[1]) >= LIKENESS):
+            names[ticker] = best[0]
+    if not names:
+        return {}, []
+    height = max(w[3] - w[1] for w in names.values())
+    top = max(int(min(w[1] for w in names.values()) - 2 * height), 0)
+    bottom = int(max(w[3] for w in names.values()) + 2 * height)
+    left, right = int(band[0]), int(band[1])
+
+    def column(scale: float) -> list[Word]:
+        return [(x0 / scale + left, y0 / scale + top, x1 / scale + left, y1 / scale + top, text)
+                for x0, y0, x1, y1, text in engine(_enlarge(page[top:bottom, left:right], scale))]
+
+    def cell(reading: list[Word], name: Word) -> Optional[float]:
+        cells = [_price(w[4]) for w in reading if band[0] <= (w[0] + w[2]) / 2 <= band[1]
+                 and abs(middle(w) - middle(name)) <= height * 0.6]
+        return cells[0] if len(cells) == 1 else None
+
+    readings = [words, column(2.0)]
+    if any(cell(r, name) is None for r in readings for name in names.values()):
+        readings.append(column(3.0))   # a reading that found no price is made up for by another; one that differs is not
+    prices, problems = {}, []
+    for ticker, name in names.items():
+        seen = [v for v in (cell(r, name) for r in readings) if v is not None]
+        if len(seen) >= 2 and len(set(seen)) == 1:
+            prices[ticker] = seen[0]
+        else:
+            problems.append(f"{ticker} price: " + (f"OCR readings disagree ({', '.join(str(v) for v in seen)})" if len(set(seen)) > 1 else
+                                                   "not read twice") + "; left out")
+    return prices, problems
+
+
 # ---------------------------------------------------------------------------
 # The engine and the two readings
 # ---------------------------------------------------------------------------
@@ -254,8 +328,14 @@ def read_index_box(pdf_bytes: bytes, engine: Optional[Engine] = None,
     box = IndexBox(read_list_date(engine(first[: max(first.shape[0] // 6, 1)])))
     if box.list_date is None:
         box.problems.append("the date at the top of the list could not be read")
+    band = None   # the headings are on the first page only; the columns keep their place on the next
     for page in pages:
         words = engine(page)
+        band = vwap_band(words) or band
+        if band is not None:
+            prices, problems = read_prices(page, words, band, engine, box.prices)
+            box.prices.update(prices)
+            box.problems += problems
         bounds = _box_bounds(words, page.shape[1], page.shape[0])
         if bounds is None:
             continue
@@ -284,7 +364,9 @@ def read_index_box_cached(pdf_bytes: bytes, cache_dir: Optional[Path], engine: O
     path = Path(cache_dir) / f"{hashlib.sha256(pdf_bytes).hexdigest()}.json"
     with atomic.key_lock(str(path)):   # two drafts that need the same list read it once: the second finds it cached
         if path.is_file():
-            return IndexBox.from_dict(json.loads(path.read_text(encoding="utf-8")))
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if "prices" in saved:   # a reading kept before share prices were read is made again, once
+                return IndexBox.from_dict(saved)
         box = read_index_box(pdf_bytes, engine)
         atomic.write_atomic(path, json.dumps(box.to_dict(), indent=1))
     return box

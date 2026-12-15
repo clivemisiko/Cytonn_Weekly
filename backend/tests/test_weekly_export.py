@@ -229,9 +229,10 @@ def test_the_report_has_the_real_order_and_headings_with_a_summary_per_section(w
     assert headings == ["Executive Summary:"] + ORDER
     assert text[0] == "Cytonn Weekly: week ending 2nd October 2026"
     assert doc.core_properties.title == "SSA Eurobonds, Cytonn Weekly"
-    # page 1: one summary paragraph per section, led by its name in bold, and no Company Updates part anywhere
+    # page 1: each section's items on their own lines, the first led by its name, and no Company Updates part anywhere
     summary = text[text.index("Executive Summary:") + 1:text.index("Fixed Income")]
-    assert [t.split(":")[0] for t in summary] == ORDER[:-1]   # the Focus is the analyst's to write: it has no summary line
+    assert all(t.endswith(";") and not t.endswith(".;") for t in summary)   # as #49.2026 prints every section's items
+    assert [t.split(":")[0] for t in summary if t.split(":")[0] in ORDER] == ORDER[:-1]   # the Focus is the analyst's to write: it has no summary line
     assert not any("Company Updates" in t for t in text)
     assert summary[0].startswith("Fixed Income: This week, T-bills were oversubscribed, with the overall subscription rate "
                                  "increasing to 170.4%")
@@ -601,4 +602,4 @@ def test_a_focus_saved_before_the_structure_still_opens_and_exports_as_before(we
     assert (focus[0].style.name, focus[0].text) == ("Heading 2", "SSA Eurobonds: a development")
     assert focus[1].text == "During the week, SSA Eurobonds grew 8.75% in 2026. Lending rose to Sh30.1 billion."
     assert text[text.index("Executive Summary:") + 1:text.index("Fixed Income")][-1] == (
-        "Focus of the Week: During the week, SSA Eurobonds grew 8.75% in 2026. Lending rose to Sh30.1 billion.")
+        "Focus of the Week: During the week, SSA Eurobonds grew 8.75% in 2026. Lending rose to Sh30.1 billion;")
