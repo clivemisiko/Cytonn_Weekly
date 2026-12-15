@@ -109,3 +109,29 @@ def test_a_finished_draft_is_filed_under_its_week_and_downloads(client, monkeypa
     assert state["result"]["counts"]["clean"] > 0
     res = c.get(f"/api/download/{week}/digital_payments")
     assert res.status_code == 200 and res.content[:2] == b"PK"
+
+
+def test_a_second_click_follows_the_running_draft(client, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    server, c = client
+    gate = threading.Event()
+
+    def build(ctx):
+        gate.wait(10)
+        raise RuntimeError("stopped by the test")
+
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=build))
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    week = friday()
+    first = c.post(f"/api/draft/{week}/digital_payments").json()
+    try:
+        again = c.post(f"/api/draft/{week}/digital_payments").json()
+        assert again == {"id": first["id"], "already": True}
+        other = c.post(f"/api/draft/{week}/equities")
+        card = other.json()["detail"]["card"]
+        assert other.status_code == 409 and card["actions"][0]["do"].startswith(f"watch:{first['id']}:digital_payments:")
+        assert c.get("/api/active").json()["id"] == first["id"]
+    finally:
+        gate.set()

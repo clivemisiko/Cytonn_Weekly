@@ -433,11 +433,11 @@ const END = { source_finished: "ok", piece_finished: "ok", check_finished: "ok",
 async function draft(slug = S.section) {
   if (slug !== S.section) return start(slug).then(() => {});
   me("Draft it");
-  let id;
+  let got;
   try {
-    ({ id } = await api(`/api/draft/${S.week}/${slug}`, { method: "POST" }));
+    got = await api(`/api/draft/${S.week}/${slug}`, { method: "POST" });
   } catch (err) { return fail(err); }
-  watch(id, slug);
+  watch(got.id, slug, got.already);
 }
 
 // Follows one draft; also used after a reload, when the page finds a draft still running.
@@ -445,7 +445,7 @@ function watch(id, slug, resumed = false) {
   const lines = el("ul", { class: "ticks" });
   const pulse = el("p", { class: "pulse", role: "status" });
   const local = S.hello?.provider === "local";
-  const b = say(p(resumed ? `${title(slug)} was already drafting when you opened this page. Picking it up from the start:` : `Drafting ${title(slug)}. These are the real steps as they happen.`), tracker(2), lines, pulse,
+  const b = say(p(resumed ? `${title(slug)} is already drafting, so I'm following that draft rather than starting a second one. Its steps so far:` : `Drafting ${title(slug)}. These are the real steps as they happen.`), tracker(2), lines, pulse,
     local ? el("p", { class: "src" }, `${S.hello.model} runs on this computer's processor, so each written piece can take 5 to 10 minutes. Tables and checks are quick. You can leave this open and come back.`) : null);
   const open = new Map();
   const began = Date.now();
@@ -589,6 +589,13 @@ function act(what) {
     return pick(a);
   }
   if (what.startsWith("draft:")) return draft(what.slice(6));
+  if (what.startsWith("watch:")) {
+    const [, id, section, week] = what.split(":");
+    stopPoll(); S.convo++;
+    Object.assign(S, { section, week, active: null }); $("#week").value = week;
+    thread().replaceChildren(); drawRail();
+    return watch(id, section, true);
+  }
 }
 
 function applyTheme(theme) {

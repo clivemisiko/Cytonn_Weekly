@@ -479,10 +479,15 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             raise refuse(409, problem)
         if not BUSY.acquire(blocking=False):
             running = next((d for d in DRAFTS.values() if d.state == "drafting"), None)
+            if running and running.section == section and running.week.ending == week.ending:
+                return {"id": running.id, "already": True}   # a second click on the same draft: follow the one running
             what = SECTIONS[running.section]["title"] if running else "another section"
-            raise refuse(409, card(f"I'm still drafting {what}", "I write one section at a time on this machine, so the "
-                                   "model isn't split between two drafts.", ["Wait for it to finish, then ask again."],
-                                   tone="warn", actions=[{"label": "Try again", "do": f"draft:{section}"}]))
+            watch = [{"label": f"Watch {what}", "do": f"watch:{running.id}:{running.section}:{running.week.ending.isoformat()}"}] if running else []
+            raise refuse(409, card(f"I'm drafting {what} right now", "I write one section at a time on this machine, so the "
+                                   "model isn't split between two drafts.",
+                                   [f"Watch {what} finish, or keep giving me this section's inputs meanwhile.",
+                                    "Then ask me to draft this one."], tone="info",
+                                   actions=watch + [{"label": "Try again", "do": f"draft:{section}"}]))
         d = Draft(id=uuid.uuid4().hex, section=section, week=week)
         DRAFTS[d.id] = d
         threading.Thread(target=work, args=(d,), daemon=True).start()
