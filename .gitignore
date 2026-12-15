@@ -70,3 +70,6 @@ Claude outputs/
 # Scratch output of end-to-end runs
 e2e-*.log
 backend/reference/
+
+# The report assistant's own data folder (uploads, its SQLite file, exports)
+agentic/data/

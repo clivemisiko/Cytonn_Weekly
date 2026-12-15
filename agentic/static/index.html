@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cytonn Weekly Assistant</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" aria-label="Sections and settings">
+    <div class="rail-brand"><span class="mark" data-mark></span><span>Cytonn Weekly</span></div>
+    <button class="rail-new" type="button" data-do="home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> New chat
+    </button>
+    <label class="rail-label" for="week">Week ending</label>
+    <select id="week" class="rail-select"></select>
+    <p class="rail-label">This week's sections</p>
+    <ul class="rail-sections" id="rail-sections" aria-live="polite"></ul>
+    <div class="rail-foot">
+      <p class="pill" id="model-pill">Checking the model…</p>
+      <button type="button" class="rail-link" data-do="aid">How this works</button>
+      <button type="button" class="rail-link" id="theme" aria-pressed="false">Dark mode</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <button type="button" class="icon-btn" data-do="home" aria-label="Back to the start">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+      </button>
+      <div class="top-title"><span class="mark small" data-mark></span> Cytonn Weekly Assistant</div>
+      <span class="dev-pill" id="dev-pill" hidden>DEV MODE · not for circulation</span>
+    </header>
+
+    <section id="home" class="home">
+      <span class="mark hero" data-mark></span>
+      <h1>Hi, I'm your Cytonn Weekly Assistant</h1>
+      <p class="sub">Pick a section. I fetch what I can, ask only for what I can't, draft it, check every figure and hand you a Word file.</p>
+      <form class="composer" data-composer>
+        <label class="sr-only" for="ask-home">Tell me which section to draft</label>
+        <input id="ask-home" autocomplete="off" placeholder="Try “draft equities” or “do them all”…">
+        <button class="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </form>
+      <p class="fine">I write a first draft for review. Every figure is checked against its source, and you decide what goes out.</p>
+      <div id="setup"></div>
+
+      <h2 class="kicker">Suggested for you <span id="week-label"></span></h2>
+      <div class="starters" id="starters"><p class="muted">Looking at what each section needs this week…</p></div>
+
+      <h2 class="kicker">Browse by section</h2>
+      <div class="chips" role="tablist" id="chips"></div>
+      <ul class="rows" id="rows"></ul>
+    </section>
+
+    <section id="chat" class="chat" hidden>
+      <button type="button" class="back-link" data-do="home">‹ New chat</button>
+      <ol class="thread" id="thread" aria-live="polite"></ol>
+      <form class="composer docked" data-composer>
+        <button type="button" class="icon-btn plus" id="attach" aria-label="Attach a file">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <label class="sr-only" for="ask-chat">Message the assistant</label>
+        <input id="ask-chat" autocomplete="off" placeholder="Type an answer, or “skip”, “draft”, “download”…">
+        <button class="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </form>
+      <p class="fine">I can make mistakes. Every figure I write is checked, and anything I couldn't check is marked for you.</p>
+    </section>
+  </main>
+</div>
+
+<input type="file" id="picker" hidden>
+
+<dialog id="aid" aria-labelledby="aid-title">
+  <h2 id="aid-title">How the assistant works</h2>
+  <ol class="aid-steps">
+    <li><b>Pick a week and a section.</b> The week menu is on the left. The suggested card at the top is the section that needs the least from you this week.</li>
+    <li><b>I fetch first.</b> CBK, the NSE, Yahoo Finance and the companies' own sites are read without you. You see a green tick for each thing I got.</li>
+    <li><b>I ask only for the rest, one at a time.</b> Upload a file with the card's button, the + beside the message box, or by dropping it on the card. Type a value in the card or straight into the message box. Say “skip” to come back to it later.</li>
+    <li><b>I draft and check.</b> You watch each real step as it happens. Every table figure is matched exactly to its source.</li>
+    <li><b>You review and download.</b> The result card says what matched, what is flagged and what is missing. Download the Word file and review it before it goes anywhere.</li>
+  </ol>
+  <h3>When something goes wrong</h3>
+  <p>Problems show as a card with a coloured edge: <span class="tag warn">amber</span> means I can carry on without it, <span class="tag error">red</span> means I've stopped. Each card says what happened, why, and what to do, with a button to try again. A grey box holds a command or setting you can copy.</p>
+  <h3>Dev mode</h3>
+  <p>With the local model (Ollama), every draft is marked DEV MODE and NOT FOR CIRCULATION. Fixed Income and Equities tables need no model and come out the same either way.</p>
+  <form method="dialog"><button class="primary" type="submit">Got it</button></form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

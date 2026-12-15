@@ -1,0 +1,44 @@
+# Cytonn Weekly Assistant
+
+A chat app that drafts one weekly section at a time. It is separate from the main tool: it has its own page, its own server and its own data folder, and it imports the same engine (`backend/src/cytonn_weekly`) for every fetch, check, draft and Word file. Nothing in the main tool imports it.
+
+## Run it
+
+From the repo root, with the engine installed once (`cd backend; pip install -e .`):
+
+```powershell
+cd agentic
+python -m uvicorn server:app --port 8010
+```
+
+Open http://127.0.0.1:8010. It reads the repo's `.env` for the model:
+
+| `.env` | What drafts the written parts |
+| --- | --- |
+| `CYTONN_LLM_PROVIDER=local` | Ollama with Phi-4 mini (`ollama pull phi4-mini`); needs `EXA_API_KEY`. Every draft is marked DEV MODE. |
+| `CYTONN_LLM_PROVIDER=bedrock` | Claude on Amazon Bedrock; needs the AWS settings in `.env.example`. |
+
+Tables, computed paragraphs and the exact-match checks need no model, so most of Fixed Income and Equities is the same either way. Reading Real Estate snips needs Bedrock.
+
+## What it keeps apart
+
+- Data lives in `agentic/data/` (gitignored): uploads, its own SQLite file `agentic.db`, charts and Word files. Set `CYTONN_DATA_DIR` to point it elsewhere.
+- It never uses the hosted database: it blanks `CYTONN_DATABASE_URL` for itself whatever `.env` says.
+- It runs with no sign-in, on 127.0.0.1 only. Do not publish the port.
+
+## How a section goes
+
+1. The start screen ranks the four sections by how little each needs from you this week ("Quickest start"), and offers "Draft them all, quickest first".
+2. **Fetch:** it carries last week's form forward and fetches the CBK Weekly Bulletin and the CBK tables itself.
+3. **Your inputs:** it asks only for what is still missing, one card at a time (upload, a value, a pasted or grid table, values to confirm, snips). "skip" moves on; a skipped item is marked missing in the draft.
+4. **Draft and check:** the real run events stream in as they happen.
+5. **Word file:** the result card counts what matched, what is flagged and what to check by eye, lists the parts it could not write, and downloads the section's Word file.
+
+Every failure is a card with what happened, why, what to do, a command to copy where one helps, and buttons (Try again, Upload it, Check again). The job aid opens on a first visit and from "How this works".
+
+## Tests
+
+```powershell
+cd agentic
+python -m pytest -q -p no:cacheprovider test_server.py
+```

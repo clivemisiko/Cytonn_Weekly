@@ -1,0 +1,111 @@
+import os
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("CYTONN_DATA_DIR", str(tmp_path))
+    for k in ("CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    sys.modules.pop("server", None)
+    import importlib
+
+    import cytonn_weekly.paths as paths
+
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    server = importlib.import_module("server")
+    for name, sub in (("DATA", ""), ("DB", "agentic.db"), ("ROOT", "inputs/weekly"), ("SNIPS", "inputs/snips"), ("EXPORTS", "exports")):
+        monkeypatch.setattr(server, name, tmp_path / sub if sub else tmp_path)
+    from fastapi.testclient import TestClient
+
+    return server, TestClient(server.create_app(load_dotenv=False))
+
+
+def friday() -> str:
+    d = date.today() - timedelta(days=1)
+    return (d - timedelta(days=(d.weekday() - 4) % 7)).isoformat()
+
+
+def test_never_the_hosted_database():
+    import server
+
+    assert os.environ["CYTONN_DATABASE_URL"] == ""
+
+
+def test_plan_covers_the_four_sections(client):
+    _, c = client
+    got = c.get(f"/api/plan/{friday()}").json()
+    assert [s["slug"] for s in got["sections"]] == ["fixed_income", "equities", "digital_payments", "real_estate"]
+    assert got["suggested"] in {s["slug"] for s in got["sections"]}
+    fi = next(s for s in got["sections"] if s["slug"] == "fixed_income")
+    assert "CBK Weekly Bulletin" not in fi["needs"]   # the tool fetches it, so it is never counted as an ask
+
+
+@pytest.mark.parametrize("week,title", [("2026-12-10", "A week ends on a Friday"), ("not-a-date", "That isn't a date I can read"),
+                                        ("2099-01-02", "That week hasn't ended yet")])
+def test_bad_weeks_are_cards(client, week, title):
+    _, c = client
+    res = c.get(f"/api/plan/{week}")
+    assert res.status_code == 422 and res.json()["detail"]["card"]["title"] == title
+
+
+def test_no_model_is_a_card_and_blocks_a_draft(client):
+    _, c = client
+    assert c.get("/api/hello").json()["problem"]["title"] == "No drafting model is switched on"
+    res = c.post(f"/api/draft/{friday()}/equities")
+    assert res.status_code == 409 and res.json()["detail"]["card"]["command"] == "CYTONN_LLM_PROVIDER=local"
+
+
+def test_refused_value_names_the_range(client):
+    _, c = client
+    res = c.post(f"/api/form/{friday()}", json={"fields": {"placements": "95"}})
+    card = res.json()["detail"]["card"]
+    assert res.status_code == 422 and "1 to 40" in card["why"]
+
+
+def test_wrong_file_is_a_card(client):
+    _, c = client
+    res = c.post(f"/api/upload/{friday()}/equities_workbook?filename=notes.xlsx", content=b"not a workbook")
+    assert res.status_code == 422 and res.json()["detail"]["card"]["title"] == "I couldn't use notes.xlsx"
+
+
+def test_unknown_section_and_lost_draft(client):
+    _, c = client
+    assert c.get(f"/api/asks/{friday()}/focus").json()["detail"]["card"]["title"] == "I don't draft that section"
+    assert c.get("/api/draft/nope").json()["detail"]["card"]["title"] == "I lost track of that draft"
+
+
+def test_nothing_to_download_is_a_card(client):
+    _, c = client
+    res = c.get(f"/api/download/{friday()}/digital_payments")
+    assert res.status_code == 409 and res.json()["detail"]["card"]["actions"][0]["do"] == "draft:digital_payments"
+
+
+def test_a_finished_draft_is_filed_under_its_week_and_downloads(client, monkeypatch):
+    server, c = client
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from types import SimpleNamespace
+
+    from review_helpers import make_review
+
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=lambda ctx: make_review()))
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    week = friday()
+    draft_id = c.post(f"/api/draft/{week}/digital_payments").json()["id"]
+    for _ in range(200):
+        state = c.get(f"/api/draft/{draft_id}").json()
+        if state["state"] != "drafting":
+            break
+        import time
+
+        time.sleep(0.05)
+    assert state["state"] == "done", state
+    assert state["result"]["counts"]["clean"] > 0
+    res = c.get(f"/api/download/{week}/digital_payments")
+    assert res.status_code == 200 and res.content[:2] == b"PK"
