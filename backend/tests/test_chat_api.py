@@ -10,7 +10,7 @@ from cytonn_weekly.digital_payments import review_run
 from tests.agent_helpers import agent_for, call, say
 from tests.review_helpers import ROWS, TODAY, FakeProvider
 from tests.test_runs_api import REAL_DP, finished, start
-from tests.weekly_helpers import WEEK
+from tests.weekly_helpers import WEEK, text_pdfs  # noqa: F401 - fixture used by name
 
 PERIOD = "Week ending 2026-10-02"
 EQUITIES = {"section": "equities", "period": PERIOD}
@@ -335,3 +335,53 @@ def test_a_card_that_cannot_be_saved_never_fails_the_draft(env, monkeypatch):
     real = jobs.add_message
     monkeypatch.setattr(jobs, "add_message", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk")) if k.get("cards") else real(*a, **k))
     assert finished(env.client, start(env.client, report_type="weekly", section="digital_payments", period=PERIOD))["status"] == "finished"
+
+
+def test_a_file_from_the_mailbox_is_marked_in_every_sections_readiness(env, tmp_path, text_pdfs):
+    from cytonn_weekly.weekly import inputs as weekly_inputs
+    from tests.weekly_helpers import fake_pdf, kcb_daily_text
+    from datetime import timedelta
+
+    mon, tue = WEEK.monday, WEEK.monday + timedelta(days=1)
+    weekly_inputs.store(WEEK, "kcb_daily", fake_pdf(kcb_daily_text(mon)), "mail.pdf", tmp_path / "inputs", from_mailbox=True)
+    weekly_inputs.store(WEEK, "kcb_daily", fake_pdf(kcb_daily_text(tue)), "upload.pdf", tmp_path / "inputs")
+    marked = {}
+    for spec in report_sections.SECTIONS:
+        if not spec.available:
+            continue
+        got = env.client.get(f"/api/sections/{spec.slug}/readiness", params={"period": PERIOD}).json()["readiness"]
+        for entries in got["groups"].values():
+            for e in entries:
+                for f in e.get("files", []):
+                    marked[(spec.slug, f["stored_name"])] = bool(f.get("from_mailbox"))
+    assert marked, "no section showed the kept files"
+    assert {k[1]: v for k, v in marked.items()} == {f"kcb_daily_{mon}.pdf": True, f"kcb_daily_{tue}.pdf": False}
+
+
+def test_check_mailbox_says_so_when_no_intake_is_set_up_and_files_when_it_is(env, monkeypatch):
+    from api import inbox_ingest
+    path = f"/api/inputs/weekly/{WEEK.ending.isoformat()}/mailbox/check"
+    monkeypatch.delenv("CYTONN_INGEST_EMAIL", raising=False)
+    assert env.client.post(path).status_code == 409
+    monkeypatch.setenv("CYTONN_INGEST_EMAIL", "in@cytonn.com")
+    monkeypatch.setenv("CYTONN_INGEST_PASSWORD", "x")
+    monkeypatch.setattr(inbox_ingest, "ingest_week", lambda *a, **k: {"enabled": True, "checked_messages": 3, "stored": [{"slot": "kcb_daily"}], "unplaced": []})
+    assert env.client.post(path).json() == {"checked_messages": 3, "filed": 1, "unplaced": []}
+
+
+def test_starting_a_weekly_run_checks_the_mailbox_first_and_survives_its_failure(env, monkeypatch):
+    from api import inbox_ingest
+    seen = []
+    monkeypatch.setenv("CYTONN_INGEST_EMAIL", "in@cytonn.com")
+    monkeypatch.setenv("CYTONN_INGEST_PASSWORD", "x")
+
+    def boom(week, **kw):
+        seen.append(week.ending)
+        raise RuntimeError("imap down")
+
+    monkeypatch.setattr(inbox_ingest, "ingest_week", boom)
+    for spec in report_sections.SECTIONS:
+        if spec.available and spec.slug != "focus":
+            got = env.client.post("/api/runs", json={"section": spec.slug, "period": PERIOD})
+            assert got.status_code in (202, 409, 422, 429), got.text
+    assert seen and set(seen) == {WEEK.ending}

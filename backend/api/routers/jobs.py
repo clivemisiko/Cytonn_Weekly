@@ -105,11 +105,14 @@ def make_router(d: Deps) -> APIRouter:
         if not uploads:
             return
         status = weekly_inputs.status(Week(date.fromisoformat(got["week_ending"])), d.root)
-        names = {f["stored_name"]: f.get("original_name") for s in status["slots"]
-                 for f in ([x["file"] for x in s["days"]] if s["per_day"] else [s["file"]]) if f}
+        kept = {f["stored_name"]: f for s in status["slots"]
+                for f in ([x["file"] for x in s["days"]] if s["per_day"] else [s["file"]]) if f}
+        names = {k: f.get("original_name") for k, f in kept.items()}
         for e in uploads:
             for f in e["files"]:
                 f["name"] = names.get(f["stored_name"]) or f["stored_name"]
+                if kept.get(f["stored_name"], {}).get("from_mailbox"):
+                    f["from_mailbox"] = True
 
     @router.get("/api/sections/{slug}/readiness")
     def section_readiness(slug: str, period: str = Query(...), report_type: str = Query(default="weekly"),

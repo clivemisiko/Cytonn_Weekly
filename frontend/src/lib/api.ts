@@ -333,6 +333,9 @@ export const uploadInput = (weekEnding: string, slot: string, file: File) =>
     UPLOAD_TIMEOUT_MS,
   );
 
+export const checkMailbox = (weekEnding: string) =>
+  request<{ checked_messages: number; filed: number; unplaced: string[] }>(`${inputsPath(weekEnding)}/mailbox/check`, { method: "POST" });
+
 export const removeInput = (weekEnding: string, storedName: string) =>
   request<WeeklyInputs>(`${inputsPath(weekEnding)}/${encodeURIComponent(storedName)}`, { method: "DELETE" });
 

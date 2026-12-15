@@ -105,6 +105,7 @@ def test_ingest_stores_kcb_and_current_workbooks_filters_senders_and_is_idempote
     assert WEEK.ending in loaded.kcb_daily
     assert loaded.equities_book is not None
     assert loaded.fi_book is not None
+    assert all(e.get("from_mailbox") for e in weekly_inputs.read_manifest(WEEK, tmp_path).values())
 
     # Second poll skips already-seen Message-IDs before fetching RFC822 bodies
     fake.rfc822_fetches.clear()

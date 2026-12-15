@@ -5,6 +5,9 @@ from cytonn_weekly.review.model import CoordinatorReview
 from cytonn_weekly.drafting import bedrock as bedrock_provider
 from cytonn_weekly.periodic.executive_summary import SectionsNotApproved
 from cytonn_weekly.digital_payments import review_run
+from cytonn_weekly.report_types import week_ending_of
+from cytonn_weekly.weekly.week import Week
+from api import inbox_ingest
 from api.problems import ProblemError
 from api.runs import QUEUED, RUNNING
 from api.deps import Deps, failure_message, uses_provider
@@ -71,6 +74,12 @@ def make_router(d: Deps) -> APIRouter:
         way (sections not yet approved for an Executive Summary, a source that is down) is
         the run's ``run_failed`` event, not an HTTP error.
         """
+        friday = week_ending_of(body.period) if body.report_type == "weekly" else None
+        if friday is not None and inbox_ingest.ingest_configured():
+            try:   # pick up whatever has arrived since the last scheduled pass, so the draft reads the week's newest files
+                inbox_ingest.ingest_week(Week(friday), inputs_root=d.root, db_path=d.db_path, snips_root=d.snips_dir)
+            except Exception:  # noqa: BLE001 - a mailbox glitch never stops a draft
+                pass
         run, position = d.enqueue_run(body)
         return {"run_id": run.run_id, "state": run.status, "position": position}
 

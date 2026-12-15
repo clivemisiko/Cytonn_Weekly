@@ -165,6 +165,15 @@ async function act(key: string, call: () => Promise<unknown>) {
     done(true);
   }
 }
+const mailboxNote = ref<string | null>(null);
+function checkMailbox() {
+  mailboxNote.value = null;
+  void act("mailbox", async () => {
+    const got = await api.checkMailbox(week.value);
+    mailboxNote.value = got.filed ? `Filed ${got.filed} new file${got.filed === 1 ? "" : "s"} from the mailbox.` : "Nothing new in the mailbox for this week.";
+  });
+}
+
 async function upload(slot: string, event: Event) {
   const input = event.target as HTMLInputElement;
   const files = [...(input.files ?? [])];
@@ -290,6 +299,12 @@ const mark = computed(() => MARKS[props.state ?? "unknown"]);
           <h3 id="prepare-sources-title" class="text-lg font-semibold"><span class="mr-2 tabular-nums">1</span>Source documents</h3>
           <p v-if="rows.length" class="text-sm text-muted-foreground tabular-nums">{{ rows.filter((r) => r.added).length }} of {{ rows.length }} added</p>
         </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" class="min-h-11" :disabled="busy !== null" data-check-mailbox @click="checkMailbox">
+            {{ busy === "mailbox" ? "Checking the mailbox…" : "Check mailbox now" }}
+          </Button>
+          <p v-if="mailboxNote" class="text-sm text-muted-foreground" role="status">{{ mailboxNote }}</p>
+        </div>
         <p v-if="!rows.length" class="text-sm">{{ noDocumentsLine(steps ?? []) }}</p>
         <!-- Explicit roles: on a phone the rows are restyled as stacked blocks, and the roles keep them a table to a screen reader. -->
         <table v-else role="table" class="w-full text-sm max-sm:block">
@@ -311,6 +326,7 @@ const mark = computed(() => MARKS[props.state ?? "unknown"]);
                   <ul v-if="r.upload && r.files.length" class="mt-1 space-y-1" :aria-label="`Kept for ${r.label}`">
                     <li v-for="f in r.files" :key="f.storedName" class="flex flex-wrap items-center gap-2 text-xs text-foreground" data-kept-file>
                       <span class="font-mono [overflow-wrap:anywhere]">{{ f.name }}</span>
+                      <span v-if="f.fromMailbox" class="rounded border px-1.5 py-0.5 text-xs text-muted-foreground" data-from-mailbox>from mailbox</span>
                       <Button
                         variant="outline"
                         size="sm"
