@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const S = { week: "", plan: null, hello: null, section: null, asks: [], optional: [], skipped: new Set(), active: null,
+const S = { convo: 0, week: "", plan: null, hello: null, section: null, asks: [], optional: [], skipped: new Set(), active: null,
             queue: [], extras: false, chip: null, poll: null };
 const ICONS = {
   trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
@@ -26,6 +26,8 @@ function el(tag, attrs = {}, ...kids) {
   return n;
 }
 const icon = (name) => el("span", { html: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.all}</svg>` });
+// Each new conversation gets a number; an answer that arrives after the analyst moved on is dropped, not posted into the new chat.
+const current = () => { const n = S.convo; return () => n === S.convo; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const title = (slug) => S.plan?.sections.find((s) => s.slug === slug)?.title || slug;
 
@@ -190,6 +192,7 @@ function drawChips(slug) {
 
 function goHome() {
   stopPoll();
+  S.convo++;
   Object.assign(S, { section: null, active: null, queue: [], skipped: new Set(), extras: false });
   $("#chat").hidden = true; $("#home").hidden = false; thread().replaceChildren();
   $("#ask-home").focus();
@@ -200,6 +203,8 @@ function goHome() {
 
 async function start(slug, quiet = false) {
   stopPoll();
+  S.convo++;
+  const still = current();
   Object.assign(S, { section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
   if (!quiet) { thread().replaceChildren(); me(`Let's do ${title(slug)}`); }
@@ -211,7 +216,8 @@ async function start(slug, quiet = false) {
   let got;
   try {
     got = await api(`/api/prepare/${S.week}/${slug}`, { method: "POST" });
-  } catch (err) { ticks.remove(); return fail(err); }
+  } catch (err) { if (still()) { ticks.remove(); fail(err); } return; }
+  if (!still()) return;
   ticks.replaceChildren(...(got.done.length ? got.done : [{ label: "Nothing to fetch ahead of the draft: I read the rest while drafting.", ok: true }])
     .map((d) => el("li", {}, el("span", { class: "ok", "aria-hidden": "true" }, "✓"), d.label)));
   if (got.in_place.length) b.append(p(`Already here: ${got.in_place.join(", ")}.`));
@@ -222,8 +228,12 @@ async function start(slug, quiet = false) {
 
 function take(got) { S.asks = got.asks; S.optional = got.optional; }
 
-async function refreshAsks() {
-  try { take(await api(`/api/asks/${S.week}/${S.section}`)); } catch (err) { fail(err); }
+async function refreshAsks(still = current()) {
+  try {
+    const got = await api(`/api/asks/${S.week}/${S.section}`);
+    if (still()) take(got);
+  } catch (err) { if (still()) fail(err); }
+  return still();
 }
 
 function pending() {
@@ -296,6 +306,7 @@ async function sendFiles(a, files) {
       why: `${a.label} comes as ${a.accept.slice(1).toUpperCase()}, so I didn't send this one.`,
       fix: ["Check you picked the right file.", "Send it again."], actions: [{ label: "Choose again", do: `upload:${a.key}` }] });
   }
+  const still = current();
   me(files.map((f) => f.name).join(", "));
   const b = say(p(`Reading ${plural(files.length, "file")}…`));
   let kept = 0;
@@ -303,21 +314,22 @@ async function sendFiles(a, files) {
     try {
       const got = await api(`/api/upload/${S.week}/${a.key}?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
       kept++;
-      if (got.note) problem({ title: `${f.name}: check the date`, why: got.note, tone: "warn", fix: ["If it's the wrong week, send this week's file."] });
-    } catch (err) { fail(err); }
+      if (got.note && still()) problem({ title: `${f.name}: check the date`, why: got.note, tone: "warn", fix: ["If it's the wrong week, send this week's file."] });
+    } catch (err) { if (still()) fail(err); }
   }
+  if (!still()) return;
   b.replaceChildren(p(kept ? `Got it: ${plural(kept, "file")} kept for ${a.label}.` : "Nothing was kept."));
-  await refreshAsks();
-  nextAsk();
+  if (await refreshAsks(still)) nextAsk();
 }
 
 async function saveForm(changes, done) {
+  const still = current();
   try {
     await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
-  } catch (err) { return fail(err); }
+  } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
   say(p(done));
-  await refreshAsks();
-  nextAsk();
+  if (await refreshAsks(still)) nextAsk();
 }
 
 function confirmBody(a) {
@@ -446,9 +458,11 @@ function watch(id, slug, resumed = false) {
   }, 1000);
   S.clock = clock;
   let after = 0;
+  const still = current();
   const tick = async () => {
     let got;
-    try { got = await api(`/api/draft/${id}?after=${after}`); } catch (err) { stopPoll(); return fail(err); }
+    try { got = await api(`/api/draft/${id}?after=${after}`); } catch (err) { if (still()) { stopPoll(); fail(err); } return; }
+    if (!still()) return;
     for (const ev of got.events) {
       after = ev.seq;
       const key = `${ev.label}`;
