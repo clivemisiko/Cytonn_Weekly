@@ -34,6 +34,15 @@ NOT_GENUINE = (
     "the company or its stock, or are about something else entirely"
 )
 
+# How the research team writes: the prompts ask for it, and drafted text is also passed through
+# common/plain_style.no_dashes, so a dash the model writes anyway never reaches the analyst (Clive, 16 Dec 2026).
+STYLE_RULE = (
+    "Style: write as the research team does, in plain, factual sentences. Never use an em dash or an en dash, and "
+    "never use a hyphen with spaces around it as punctuation; use a comma, full stop, colon or semicolon instead. "
+    "Add no filler or hype words (for example \"pivotal\", \"landscape\", \"game-changer\", \"poised to\", "
+    "\"delve\", \"in today's\")."
+)
+
 OUTLOOK_SYSTEM = f"""\
 You write the closing sentence of the Digital Payments section of a weekly \
 investment research report (formal, third person).
@@ -43,7 +52,7 @@ average forward P/E of the digital payment stocks tracked, naming the companies 
 averaged when they are provided. If the previous week's average is provided, \
 say how this week's compares with it (higher, lower or unchanged) and quote that \
 figure. Use only the figures given, quoted exactly; add no other figures, \
-commentary or outlook. No headings, no links, no formatting marks.
+commentary or outlook. No headings, no links, no formatting marks. {STYLE_RULE}
 """
 
 def outlook_user_message(

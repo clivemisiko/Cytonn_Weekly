@@ -53,6 +53,7 @@ const AIDS = {
       "A section's chat is only about that section. To work on another, pick it in the rail or go back to the home screen; only “Draft them all” walks through every section.",
       "Redraft writes a new draft from the same inputs. The download always gives the newest one.",
       "A draft made on the local model is marked DEV MODE in the app and in the Word file, and is never for circulation.",
+      "The Word file is plain report text: no source links, no [1] markers and no dashes. Where each fact came from stays in the chat.",
     ],
     tour: [
       { anchor: ".thread .steps", title: "Where you are", body: "Fetch, your inputs, draft, check, Word file. The highlighted step is the one in progress.", side: "bottom" },

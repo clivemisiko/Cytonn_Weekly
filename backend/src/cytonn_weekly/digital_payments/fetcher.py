@@ -60,34 +60,57 @@ def _positive_number(value: Any) -> Optional[float]:
     return float(value)
 
 
-def get_forward_pe(ticker: str, price: float) -> dict[str, Any]:
-    """Forward P/E on the conventional consensus-estimate basis.
+def _next_year_eps(ticker: Any) -> Optional[float]:
+    """Yahoo's consensus EPS for the next fiscal year (the Analysis page's "Next Year" average), or None.
 
-    Prefers Yahoo's own info["forwardPE"] (price / forward consensus EPS).  If
-    that is missing or not a positive number, falls back to the supplied price
-    divided by info["forwardEps"].  Pulled fresh every run: consensus estimates
-    are revised over time, so nothing here is cached.
+    yfinance gives it as the "+1y" row of ``earnings_estimate``; any failure or an unusable figure gives None."""
+    try:
+        table = ticker.earnings_estimate
+        return _positive_number(float(table.loc["+1y", "avg"])) if table is not None else None
+    except Exception:  # noqa: BLE001 - no estimate table (or no "+1y" row): the caller falls back
+        return None
+
+
+def get_forward_pe(ticker: str, price: float) -> dict[str, Any]:
+    """Forward P/E as the published table works it out: the table's own price over next year's consensus EPS.
+
+    ``price`` is the close the table prints, so the P/E always agrees with the price beside it.  The EPS is Yahoo's
+    "Next Year" consensus average (Analysis page; the report's "forward estimates FY'2027" footnote), else
+    info["forwardEps"].  Only when Yahoo gives neither is info["forwardPE"] used, with a note: Yahoo works that one
+    out from its own live price at the moment of the call, not from the close in the table, which is why the
+    #49/2026 draft printed Visa 25.1x and Circle 32.1x against 25.0x and 35.0x (checked 16 Dec 2026).
+    Pulled fresh every run: consensus estimates are revised over time, so nothing here is cached.
 
     Returns {"forward_pe", "forward_eps", "forward_pe_source", "forward_pe_note"};
-    forward_pe is None (with a note) if neither route yields a positive figure.
+    forward_pe is None (with a note) if no route yields a positive figure.
     Raises if the info call itself fails.
     """
-    info = yf.Ticker(ticker).info or {}
-    eps = _positive_number(info.get("forwardEps"))
-    pe = _positive_number(info.get("forwardPE"))
-    if pe is not None:
+    tk = yf.Ticker(ticker)
+    eps = _next_year_eps(tk)
+    if eps is not None:
         return {
-            "forward_pe": pe,
+            "forward_pe": price / eps,
             "forward_eps": eps,
-            "forward_pe_source": "yahoo_forwardPE",
+            "forward_pe_source": "price/nextYearEps",
             "forward_pe_note": None,
         }
+    info = tk.info or {}
+    eps = _positive_number(info.get("forwardEps"))
     if eps is not None:
         return {
             "forward_pe": price / eps,
             "forward_eps": eps,
             "forward_pe_source": "price/forwardEps",
-            "forward_pe_note": "forwardPE missing; computed from price / forwardEps",
+            "forward_pe_note": None,
+        }
+    pe = _positive_number(info.get("forwardPE"))
+    if pe is not None:
+        return {
+            "forward_pe": pe,
+            "forward_eps": None,
+            "forward_pe_source": "yahoo_forwardPE",
+            "forward_pe_note": "no forward EPS from Yahoo; Yahoo's own forward P/E used (worked out from its live "
+                               "price, so it can differ from the price in the table)",
         }
     return {
         "forward_pe": None,

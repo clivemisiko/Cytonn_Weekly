@@ -140,12 +140,12 @@ def test_four_highlights_in_order_with_numerals_headlines_and_paragraphs(db, tmp
     assert order == sorted(order)
 
 
-def test_citation_links_become_footnote_markers_with_a_sources_list(db, tmp_path):
+def test_citation_links_keep_only_their_words_with_no_markers_or_sources_list(db, tmp_path):
+    # Clive, 16 Dec 2026: the analysts were deleting the "[1]" markers and the Sources lines by hand.
     approved_review(db)
     text = full_text(latest_summary(db, tmp_path))
-    assert "During the week, Visa announced a thing [1] and expanded it [2], as announced [1] earlier." in text
-    assert "[1] announced a thing: https://investor.visa.com/a" in text
-    assert "[2] expanded it: https://investor.visa.com/b" in text
+    assert "During the week, Visa announced a thing and expanded it, as announced earlier." in text
+    assert "Sources:" not in text and "[1]" not in text and "https://investor.visa.com" not in text
     assert "](http" not in text and not LINK_RE.search(text)  # no raw markdown left
 
 

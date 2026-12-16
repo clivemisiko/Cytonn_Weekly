@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from cytonn_weekly.common.plain_style import no_dashes
 from cytonn_weekly.drafting import local as dp_local
 from cytonn_weekly.drafting.results import SCOPE_PREFERRED, SCOPE_WEB, HighlightResult
 from cytonn_weekly.drafting.prompts import RESPONSE_SCHEMA, narrative_system, results_message
@@ -58,4 +59,4 @@ class LocalNarrativeProvider(dp_local.LocalProvider, NarrativeProvider):
     def complete(self, system: str, prompt: str, *, max_tokens: int) -> str:
         self._ensure_model()
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-        return self._chat(messages, max_tokens=max_tokens).strip()
+        return no_dashes(self._chat(messages, max_tokens=max_tokens).strip())

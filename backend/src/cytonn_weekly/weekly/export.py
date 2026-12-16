@@ -41,9 +41,8 @@ from docx.shared import Inches, Pt, RGBColor
 from cytonn_weekly import paths
 from cytonn_weekly.charts import store as chart_store
 from cytonn_weekly.charts.block import PROVENANCE, team_chart_chosen
+from cytonn_weekly.common.plain_style import report_text, scrub_dashes
 from cytonn_weekly.common.word_layout import (
-    add_hyperlink,
-    add_linked_text,
     apply_report_look,
     executive_summary,
     keep_together,
@@ -56,7 +55,6 @@ from cytonn_weekly.review import store as review_store
 from cytonn_weekly.review.model import APPROVED, CoordinatorReview
 from cytonn_weekly.digital_payments.delivery import DevModeDeliveryBlocked, is_dev_mode_review
 from cytonn_weekly.digital_payments.fetcher import format_table_rows
-from cytonn_weekly.drafting.results import LINK_RE
 from cytonn_weekly.digital_payments.summary import (
     table_columns,
     TABLE_TITLE,
@@ -65,7 +63,6 @@ from cytonn_weekly.digital_payments.summary import (
     year_open_label,
     _average_row,
     _style_document,
-    footnote_links,
 )
 from cytonn_weekly.real_estate.review_run import layout as real_estate_layout
 from cytonn_weekly.report_sections import SECTIONS, SectionSpec, is_current, latest_runs, report_periods
@@ -247,15 +244,14 @@ def _plain(text: str) -> str:
 
 
 def _add_text(doc, body_md: str) -> None:
-    """Paragraphs and "- " bullets of a block's text; inline links become numbered sources listed after it.
+    """Paragraphs and "- " bullets of a block's text, printed as plain report text.
 
-    In the paragraphs each source's phrase is a real link (its "[n]" marker removed, or the marker linked when the
-    phrase is not just before it); in the Sources list each address is a link."""
-    text, sources = footnote_links(body_md or "")
-    links = {n: (_plain(anchor), url) for n, anchor, url in sources}
+    The published report prints no source links, "[n]" markers or Sources list in its narrative (Clive, 16 Dec 2026:
+    analysts were removing them by hand), so each inline link keeps only its phrase (see ``report_text``)."""
+    text = report_text(body_md or "")
 
     def para(line: str, style: Optional[str] = None) -> None:
-        add_linked_text(doc.add_paragraph(style=style), _plain(line), links)
+        doc.add_paragraph(_plain(line), style=style)
 
     for block in re.split(r"\n\s*\n", text.strip()):
         lines = [line for line in block.splitlines() if line.strip()]
@@ -271,14 +267,7 @@ def _add_text(doc, body_md: str) -> None:
             for line in lines:
                 if line.lstrip().startswith("- "):
                     para(line.lstrip()[2:], "List Bullet")
-    # The published report does not print a numbered Sources: list after narrative text;
-    # inline links in the paragraphs are enough.  Tables and charts keep their own source lines.
-    # if sources:
-    #     p = small_line(doc, "Sources:")
-    #     for n, anchor, url in sources:
-    #         p.add_run().add_break()
-    #         p.add_run(f"[{n}] {anchor}: ").font.size = Pt(9)
-    #         add_hyperlink(p, url, url).font.size = Pt(9)
+    # No Sources list and no links after narrative text; tables and charts keep their own source lines.
 
 
 def _source_line(doc, source: dict[str, Any]):
@@ -546,7 +535,7 @@ def _add_digital_payments(doc, section: dict[str, Any]) -> None:
             small_line(doc, SOURCE_LINE)
     text = outlook.get("text") or (outlook.get("text_md") or "").strip("*")
     for para in [t.strip() for t in text.split("\n\n") if t.strip()]:
-        add_linked_text(doc.add_paragraph(), _plain(para))
+        doc.add_paragraph(report_text(_plain(para)))
 
 
 def _watermark(doc) -> None:
@@ -572,9 +561,9 @@ def _watermark(doc) -> None:
 
 
 def summary_text(section: dict[str, Any]) -> str:
-    """The section's summary as plain text, one item to a line: links keep their words only (their sources are listed
-    under the section's own pieces), and bullets and line breaks inside an item become spaces."""
-    text = LINK_RE.sub(r"\1", section_summary(section))
+    """The section's summary as plain text, one item to a line: links keep their words only, "[n]" markers and
+    addresses are dropped (see ``report_text``), and bullets and line breaks inside an item become spaces."""
+    text = report_text(section_summary(section))
     return "\n".join(" ".join(_plain(line.strip().removeprefix("- ")) for line in item.split("\n") if line.strip())
                      for item in text.split("\n\n"))
 
@@ -626,6 +615,7 @@ def build_weekly_document(reviews: list[tuple[SectionSpec, CoordinatorReview]], 
             _add_blocks(doc, review, charts_root, uploads)
         else:
             _add_digital_payments(doc, section)
+    scrub_dashes(doc)   # no em/en dash or spaced hyphen as punctuation anywhere in the body text, in every section
     return doc
 
 

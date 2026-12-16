@@ -13,9 +13,9 @@ resolutions or notes.
 
 The section's stock-table rows are the raw fetcher rows, so they go through
 format_table_rows() exactly as the review screen and the checker do, and the
-figures read in the report's own format (372.7, (4.0%), 21.1x).  Highlight citation
-links are rendered footnote-style: the anchor text gets a [n] marker and the URLs
-are listed under the paragraph.
+figures read in the report's own format (372.7, (4.0%), 21.1x).  Highlight text is
+printed as the issue prints it: each citation link keeps only its words, with no
+[n] marker, address or Sources list, and no dash punctuation (common/plain_style).
 
 Typical usage
 -------------
@@ -33,6 +33,7 @@ from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
+from cytonn_weekly.common.plain_style import report_text, scrub_dashes
 from cytonn_weekly.common.word_layout import keep_together, report_table
 from cytonn_weekly.review import store as review_store
 from cytonn_weekly.review.model import APPROVED, CoordinatorReview
@@ -224,7 +225,7 @@ def add_outlook(doc, outlook: dict[str, Any]) -> None:
     """The closing paragraphs, one Word paragraph each, with no heading (the issues print none)."""
     text = outlook.get("text") or (outlook.get("text_md") or "").strip("*")
     for para in [t.strip() for t in text.split("\n\n") if t.strip()]:
-        doc.add_paragraph(para)
+        doc.add_paragraph(report_text(para))
 
 
 def _add_table(doc, rows: list[dict[str, Any]], stats: dict[str, Any], year_open: Optional[str] = None) -> None:
@@ -285,14 +286,7 @@ def build_summary_document(review: CoordinatorReview):
     for it in sec["items"]:
         if it["kind"] == "highlight":
             doc.add_heading(it["headline"], level=2)
-            text, sources = footnote_links(it.get("body_md") or it["body"])
-            doc.add_paragraph(text)
-            if sources:
-                p = _small(doc, "Sources:")
-                for n, anchor, url in sources:
-                    p.add_run().add_break()
-                    r = p.add_run(f"[{n}] {anchor}: {url}")
-                    r.font.size, r.font.color.rgb = Pt(9), _GREY
+            doc.add_paragraph(report_text(it.get("body_md") or it["body"]))   # no "[n]" markers, links or Sources list
         elif it["kind"] == "stock_table":
             doc.add_heading(TABLE_TITLE, level=2)
             if table_intro(it["rows"]):
@@ -300,6 +294,7 @@ def build_summary_document(review: CoordinatorReview):
             _add_table(doc, it["rows"], sec["outlook"].get("stats") or {}, year_open_label(sec))
 
     add_outlook(doc, sec["outlook"])
+    scrub_dashes(doc)
     return doc
 
 
@@ -334,14 +329,7 @@ def build_draft_document(review: CoordinatorReview):
     for it in sec["items"]:
         if it["kind"] == "highlight":
             doc.add_heading(it["headline"], level=2)
-            text, sources = footnote_links(it.get("body_md") or it["body"])
-            doc.add_paragraph(text)
-            if sources:
-                p = _small(doc, "Sources:")
-                for n, anchor, url in sources:
-                    p.add_run().add_break()
-                    r = p.add_run(f"[{n}] {anchor}: {url}")
-                    r.font.size, r.font.color.rgb = Pt(9), _GREY
+            doc.add_paragraph(report_text(it.get("body_md") or it["body"]))   # no "[n]" markers, links or Sources list
         elif it["kind"] == "stock_table":
             rows = it["rows"]
             doc.add_heading(TABLE_TITLE, level=2)
@@ -350,6 +338,7 @@ def build_draft_document(review: CoordinatorReview):
             _add_table(doc, rows, sec["outlook"].get("stats") or {}, year_open_label(sec))
 
     add_outlook(doc, sec["outlook"])
+    scrub_dashes(doc)
     return doc
 
 

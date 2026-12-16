@@ -50,6 +50,14 @@ class FakeTicker:
         return h
 
     @property
+    def earnings_estimate(self):
+        """Yahoo's estimate table, with a "+1y" row only when the test's info gives "next_year_eps"."""
+        i = self.infos.get(self.symbol, DEFAULT_INFO)
+        if isinstance(i, Exception) or "next_year_eps" not in i:
+            return None
+        return pd.DataFrame({"avg": [i["next_year_eps"]]}, index=["+1y"])
+
+    @property
     def info(self):
         INFO_CALLS.append(self.symbol)
         i = self.infos.get(self.symbol, DEFAULT_INFO)
@@ -141,28 +149,38 @@ def test_tracked_companies_are_the_seven_report_tickers():
 
 
 # ---------------------------------------------------------------------------
-# Forward P/E (forward consensus basis, fetched fresh every run)
+# Forward P/E (the table's price over next year's consensus EPS, fetched fresh every run)
 # ---------------------------------------------------------------------------
 
 def _by_ticker(rows):
     return {r["ticker"]: r for r in rows}
 
 
-def test_row_uses_yahoo_forward_pe_directly(patch_yf):
-    patch_yf({t: GOOD for _, t in dp.COMPANIES}, {"V": {"forwardPE": 24.51, "forwardEps": 15.0}})
+def test_row_divides_the_table_price_by_next_year_consensus_eps(patch_yf):
+    # #49/2026: Yahoo's own forwardPE (worked out from its live price) gave Visa 25.1x; the close over next year's
+    # EPS gives the published 25.0x.  So the next-year EPS wins over forwardEps and forwardPE.
+    patch_yf({t: GOOD for _, t in dp.COMPANIES},
+             {"V": {"forwardPE": 24.51, "forwardEps": 15.0, "next_year_eps": 13.0}})
     r = dp.fetch_digital_payments(today=TODAY)[0]
-    assert r["forward_pe"] == 24.51  # not price/eps (130/15 = 8.67)
-    assert r["forward_eps"] == 15.0
-    assert r["forward_pe_source"] == "yahoo_forwardPE"
+    assert r["forward_pe"] == pytest.approx(130.0 / 13.0)  # GOOD's latest close is 130
+    assert r["forward_eps"] == 13.0
+    assert r["forward_pe_source"] == "price/nextYearEps"
     assert r["forward_pe_note"] is None
 
 
-def test_falls_back_to_price_over_forward_eps_when_forward_pe_missing(patch_yf):
-    patch_yf({t: GOOD for _, t in dp.COMPANIES}, {"V": {"forwardPE": None, "forwardEps": 5.0}})
+def test_uses_price_over_forward_eps_when_there_is_no_next_year_estimate(patch_yf):
+    patch_yf({t: GOOD for _, t in dp.COMPANIES}, {"V": {"forwardPE": 24.51, "forwardEps": 5.0}})
     r = dp.fetch_digital_payments(today=TODAY)[0]
-    assert r["forward_pe"] == pytest.approx(130.0 / 5.0)  # GOOD's latest close is 130
+    assert r["forward_pe"] == pytest.approx(130.0 / 5.0)  # never Yahoo's 24.51, which is off its own live price
     assert r["forward_pe_source"] == "price/forwardEps"
-    assert "forwardPE missing" in r["forward_pe_note"]
+    assert r["forward_pe_note"] is None
+
+
+def test_yahoo_forward_pe_only_when_no_eps_at_all_and_it_says_so(patch_yf):
+    patch_yf({t: GOOD for _, t in dp.COMPANIES}, {"V": {"forwardPE": 24.51, "forwardEps": None}})
+    r = dp.fetch_digital_payments(today=TODAY)[0]
+    assert r["forward_pe"] == 24.51 and r["forward_pe_source"] == "yahoo_forwardPE"
+    assert "live price" in r["forward_pe_note"]
 
 
 @pytest.mark.parametrize("bad", [None, "Infinity", float("inf"), float("nan"), 0, -5.0, True])
@@ -188,9 +206,9 @@ def test_negative_forward_eps_with_no_forward_pe_gives_none(patch_yf):
 
 def test_circle_gets_a_real_positive_forward_pe(patch_yf):
     # Trailing FY2025 EPS was a loss, but the consensus-forward figure is positive.
-    patch_yf({t: GOOD for _, t in dp.COMPANIES}, {"CRCL": {"forwardPE": 56.28, "forwardEps": 1.53}})
+    patch_yf({t: GOOD for _, t in dp.COMPANIES}, {"CRCL": {"forwardPE": 56.28, "forwardEps": 1.53, "next_year_eps": 1.3}})
     r = _by_ticker(dp.fetch_digital_payments(today=TODAY))["CRCL"]
-    assert r["forward_pe"] == 56.28 and r["forward_pe"] > 0
+    assert r["forward_pe"] == pytest.approx(130.0 / 1.3) and r["forward_pe"] > 0
     assert r["forward_pe_note"] is None
 
 
