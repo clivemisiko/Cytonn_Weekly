@@ -34,7 +34,7 @@ Tables, computed paragraphs and the exact-match checks need no model, so most of
 4. **Draft and check:** the real run events stream in as they happen.
 5. **Word file:** the result card counts what matched, what is flagged and what to check by eye, lists the parts it could not write, and downloads the section's Word file.
 
-Every failure is a card with what happened, why, what to do, a command to copy where one helps, and buttons (Try again, Upload it, Check again). The job aid opens on a first visit and from "How this works".
+Every failure is a card with what happened, why, what to do, a command to copy where one helps, and buttons (Try again, Upload it, Check again). The job aid is a right-hand panel like the main tool's (purpose, what you can do, worth knowing), with a spotlight tour; both are in the top bar ("Take a Tour" and the ? button), and the panel opens once on a first visit. Both are written per page in `static/help.js`; change that file when the screens change.
 
 ## Tests
 

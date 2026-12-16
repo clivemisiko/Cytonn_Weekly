@@ -1,0 +1,193 @@
+"use strict";
+
+// The job aids, built like the main tool's (frontend/src/lib/help.ts and helptext.ts): a right-hand panel with the page's
+// purpose, what you can do and what is worth knowing, and a spotlight tour. A tour step whose anchor is not on screen is
+// skipped, so one tour serves every state of a page. Both are started by the buttons in the top bar; the panel also opens
+// once, on a first visit.
+
+const AIDS = {
+  picker: {
+    label: "Choosing a section",
+    purpose: "The start of the week's work: choose the week, then the section to draft. I fetch what I can, ask only for the rest, draft, check every figure and hand you a Word file.",
+    does: [
+      { what: "Choose the week", how: "Weeks are named by the Friday they end on. Changing the week re-reads what each section still needs." },
+      { what: "Open a section", how: "Press a card, or tell me in the message box, for example “draft equities”. The card marked Quickest start needs the least from you." },
+      { what: "Draft everything", how: "“Draft them all, quickest first” goes section by section and stops only when it needs something from you." },
+      { what: "See what a section needs", how: "Browse by section lists what I fetch myself and what I will ask you for, before you start." },
+    ],
+    watch: [
+      "I never approve anything. You read the draft and the Word file, and you decide what goes out.",
+      "With the local model, every draft is marked DEV MODE and NOT FOR CIRCULATION. Tables and checks are quick; each written piece can take several minutes.",
+      "One draft runs at a time on this machine. You can keep giving another section its inputs while one drafts.",
+      "Reading Real Estate snips needs Bedrock. On the local model only the REITs part is drafted, and a sector with no snip is left out.",
+      "A problem shows as a card that says what happened, why, and what to do, with a button to try again.",
+    ],
+    tour: [
+      { anchor: "#week", title: "The week you are drafting", body: "The Friday the week ends on. Everything below, and every section in the rail, is for this week.", side: "right" },
+      { anchor: "#rail-sections", title: "Where each section stands", body: "Green means ready now, amber means I need something from you, blue means it is already drafted. Press one to open it.", side: "right" },
+      { anchor: "#home [data-composer]", title: "Or just tell me", body: "Type a section's name, or “do them all”. “skip”, “draft” and “download” work once you are inside a section.", side: "bottom" },
+      { anchor: "#starters", title: "Suggested for you", body: "The four sections, quickest first, and a card to draft them all. Each says what it still needs from you.", side: "bottom" },
+      { anchor: "#chips", title: "Browse by section", body: "Pick a section to see what I fetch myself and what I will ask you for.", side: "top" },
+      { anchor: "#model-pill", title: "The model in use", body: "Which model writes the drafts. It is set in the .env file, not here.", side: "right" },
+    ],
+  },
+
+  section: {
+    label: "Working a section",
+    purpose: "One section from start to finish: I fetch what I can, you give me what only you have, I draft and check every figure, and you download the Word file.",
+    does: [
+      { what: "Watch the fetch", how: "A green tick means I got it. A problem shows as a card with what to do next." },
+      { what: "Give me what I ask for", how: "One card at a time. Drop or choose a file, press the + beside the message box, type a value, paste a table, or confirm what I carried from last week." },
+      { what: "Skip and come back", how: "Say “skip” or press Skip for now. A skipped part is marked missing in the draft, and you can go back to it before drafting." },
+      { what: "Draft it", how: "Press Draft now. Each real step shows as it happens, with a timer. You can leave the page open and come back." },
+      { what: "Read the result and download", how: "The result card counts what matched, what is flagged and what to check by eye, then gives you the Word file." },
+    ],
+    watch: [
+      "Flagged means the draft does not equal its own source after rounding. Check the figure against the source, not the wording.",
+      "Not auto-verified is not a failure. It is a figure nobody could check mechanically, usually one you typed.",
+      "A value you type is kept exactly as typed. A value I carried from last week is not used until you confirm it.",
+      "Nothing in a draft is recalled from memory. Every figure traces to a document I fetched or you gave me.",
+      "Redraft writes a new draft from the same inputs. The download always gives the newest one.",
+      "A draft made on the local model is marked DEV MODE in the app and in the Word file, and is never for circulation.",
+    ],
+    tour: [
+      { anchor: ".thread .steps", title: "Where you are", body: "Fetch, your inputs, draft, check, Word file. The highlighted step is the one in progress.", side: "bottom" },
+      { anchor: "[data-tour=ask]", title: "What I am asking for", body: "One card at a time. Fill it in, or skip it and come back. Everything you give me is saved straight away.", side: "top" },
+      { anchor: "#attach", title: "Attach a file", body: "The + sends a file to whatever I am asking for. You can also drop a file on the card.", side: "top" },
+      { anchor: "#ask-chat", title: "Type instead", body: "Type a value for the field I am asking about, or a command: skip, draft, download, help.", side: "top" },
+      { anchor: ".pulse", title: "While it drafts", body: "The time so far and the last step I reported. If this keeps counting, I am working, not stuck.", side: "top" },
+      { anchor: "[data-tour=result]", title: "The result", body: "How many figures matched their sources, how many are flagged for you, and what to read by eye. Open the lists to see which.", side: "top" },
+      { anchor: "[data-tour=download]", title: "Download", body: "The Word file for this section. Review it before it goes anywhere.", side: "top" },
+      { anchor: "#rail-sections", title: "Move between sections", body: "The rail shows every section's state. Switching keeps what you have already given me.", side: "right" },
+    ],
+  },
+};
+
+const HELP = { opener: null, step: 0, steps: [], onKey: null };
+const pageKey = () => ($("#home").hidden ? "section" : "picker");
+const onScreen = (n) => !!n && n.getClientRects().length > 0;
+const find = (sel) => { try { return document.querySelector(sel); } catch { return null; } };
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---------- the panel ----------------------------------------------------------------------------------------------------
+
+function closePanel() {
+  $("#aid-root")?.remove();
+  document.removeEventListener("keydown", HELP.onKey);
+  HELP.opener?.focus?.();
+  HELP.opener = null;
+}
+
+function openPanel(key = pageKey()) {
+  closePanel();
+  const aid = AIDS[key];
+  HELP.opener = document.activeElement;
+  const close = el("button", { type: "button", class: "aid-x", "aria-label": "Close the job aid", onclick: closePanel }, "×");
+  const panel = el("aside", { class: "aid-panel", role: "dialog", "aria-modal": "true", "aria-labelledby": "aid-title", "aria-describedby": "aid-purpose" },
+    el("div", { class: "aid-head" },
+      el("div", {}, el("p", { class: "eyebrow" }, "Job aid"), el("h2", { id: "aid-title" }, aid.label)), close),
+    el("div", { class: "aid-body" },
+      el("p", { id: "aid-purpose" }, aid.purpose),
+      el("h3", { class: "eyebrow" }, "What you can do here"),
+      el("dl", {}, aid.does.map((d) => el("div", { class: "aid-do" }, el("dt", {}, d.what), el("dd", {}, d.how)))),
+      el("h3", { class: "eyebrow" }, "Worth knowing"),
+      el("ul", { class: "aid-watch" }, aid.watch.map((w) => el("li", {}, w)))),
+    el("div", { class: "aid-foot" }, el("button", { type: "button", class: "primary wide", onclick: () => startTour(key) }, "Take a tour of this page")));
+  const root = el("div", { id: "aid-root" }, el("div", { class: "aid-scrim", onclick: closePanel }), panel);
+  document.body.append(root);
+  HELP.onKey = (e) => {
+    if (e.key === "Escape") return closePanel();
+    if (e.key !== "Tab") return;
+    const stops = [...panel.querySelectorAll("button, [href], input")].filter((n) => !n.disabled);
+    const first = stops[0], last = stops[stops.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  document.addEventListener("keydown", HELP.onKey);
+  close.focus();
+}
+
+// ---------- the tour ----------------------------------------------------------------------------------------------------
+
+const GAP = 12, EDGE = 8;
+const fit = (v, span, within) => Math.min(Math.max(v, EDGE), Math.max(EDGE, within - span - EDGE));
+
+// The side the step asks for when the tip fits there, else the side with the most room; always inside the window.
+function place(t, tip, view, want = "bottom") {
+  const room = { top: t.top, bottom: view.h - (t.top + t.height), left: t.left, right: view.w - (t.left + t.width) };
+  const need = (s) => (s === "top" || s === "bottom" ? tip.h : tip.w) + GAP;
+  const sides = ["bottom", "top", "right", "left"];
+  const side = room[want] >= need(want) ? want : sides.reduce((b, s) => (room[s] - need(s) > room[b] - need(b) ? s : b), sides[0]);
+  if (side === "top" || side === "bottom") {
+    const top = side === "top" ? t.top - tip.h - GAP : t.top + t.height + GAP;
+    return { top: fit(top, tip.h, view.h), left: fit(t.left + t.width / 2 - tip.w / 2, tip.w, view.w) };
+  }
+  const left = side === "left" ? t.left - tip.w - GAP : t.left + t.width + GAP;
+  return { top: fit(t.top + t.height / 2 - tip.h / 2, tip.h, view.h), left: fit(left, tip.w, view.w) };
+}
+
+function endTour() {
+  $("#tour-root")?.remove();
+  window.removeEventListener("resize", HELP.onView);
+  window.removeEventListener("scroll", HELP.onView, true);
+  document.removeEventListener("keydown", HELP.onTourKey);
+  HELP.opener?.focus?.();
+  HELP.opener = null;
+}
+
+function startTour(key = pageKey()) {
+  const opener = HELP.opener || document.activeElement;
+  closePanel();
+  endTour();
+  HELP.opener = opener;
+  HELP.steps = AIDS[key].tour.filter((s) => onScreen(find(s.anchor)));
+  if (!HELP.steps.length) { HELP.opener = null; return; }   // nothing this tour points at is on screen: say nothing
+  HELP.step = 0;
+  const spot = el("div", { class: "tour-spot", "aria-hidden": "true" });
+  const tip = el("div", { class: "tour-tip", role: "dialog", "aria-labelledby": "tour-title", "aria-describedby": "tour-body", tabindex: "-1" });
+  tip.addEventListener("click", (e) => e.stopPropagation());
+  const root = el("div", { id: "tour-root", class: "tour-cover", onclick: endTour }, spot, tip);
+  document.body.append(root);
+
+  const show = async (scroll) => {
+    // a step can disappear while the tour runs (a card is answered), so the list is read again each time
+    const steps = AIDS[key].tour.filter((s) => onScreen(find(s.anchor)));
+    if (!steps.length) return endTour();
+    HELP.steps = steps;
+    HELP.step = Math.min(Math.max(HELP.step, 0), steps.length - 1);
+    const s = steps[HELP.step], node = find(s.anchor);
+    if (scroll) {
+      node.scrollIntoView({ block: "center", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+      await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : 260));
+    }
+    const b = node.getBoundingClientRect();
+    Object.assign(spot.style, { top: `${b.top - 6}px`, left: `${b.left - 6}px`, width: `${b.width + 12}px`, height: `${b.height + 12}px` });
+    const last = HELP.step === steps.length - 1;
+    tip.replaceChildren(
+      el("div", { class: "tour-top" }, el("h2", { id: "tour-title" }, s.title),
+        el("button", { type: "button", class: "aid-x", "aria-label": "Close the tour", onclick: endTour }, "×")),
+      el("p", { id: "tour-body" }, s.body),
+      el("div", { class: "tour-bar" }, el("span", { "aria-live": "polite" }, `${HELP.step + 1} of ${steps.length}`),
+        el("span", { class: "tour-btns" },
+          el("button", { type: "button", class: "ghost", disabled: HELP.step === 0, onclick: () => { HELP.step--; show(true); } }, "Previous"),
+          el("button", { type: "button", class: "primary", onclick: () => { if (last) endTour(); else { HELP.step++; show(true); } } }, last ? "Done" : "Next"))));
+    const t = tip.getBoundingClientRect();
+    const at = place({ top: b.top, left: b.left, width: b.width, height: b.height }, { w: t.width || 336, h: t.height || 180 },
+      { w: innerWidth, h: innerHeight }, s.side);
+    Object.assign(tip.style, { top: `${at.top}px`, left: `${at.left}px` });
+    if (scroll) tip.focus();
+  };
+  HELP.onView = () => show(false);
+  HELP.onTourKey = (e) => { if (e.key === "Escape") endTour(); };
+  window.addEventListener("resize", HELP.onView);
+  window.addEventListener("scroll", HELP.onView, true);
+  document.addEventListener("keydown", HELP.onTourKey);
+  show(true);
+}
+
+// The panel opens by itself once, on a first visit (it is the one place a new analyst learns what the page is for).
+function firstVisitAid() {
+  if (localStorage.getItem("cwa-aid-seen-v2")) return;
+  localStorage.setItem("cwa-aid-seen-v2", "1");
+  openPanel("picker");
+}

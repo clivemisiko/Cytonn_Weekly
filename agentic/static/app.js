@@ -108,7 +108,7 @@ function tracker(now) {
 async function boot() {
   drawMarks();
   applyTheme(localStorage.getItem("cwa-theme") || "light");
-  if (!localStorage.getItem("cwa-aid-seen")) { $("#aid").showModal(); localStorage.setItem("cwa-aid-seen", "1"); }
+  firstVisitAid();
   try {
     S.hello = await api("/api/hello");
   } catch (err) { $("#setup").append(homeProblem(err.card)); return; }
@@ -276,6 +276,8 @@ function askCard(a) {
   else if (a.kind === "table") box.append(a.mode === "paste" ? pasteBody(a) : gridBody(a));
   else if (a.kind === "snips") box.append(snipBody(a));
   say(box);
+  document.querySelectorAll("[data-tour=ask]").forEach((n) => n.removeAttribute("data-tour"));
+  box.dataset.tour = "ask";
   S.activeBox = box;
   box.querySelector("input:not([type=file]), textarea")?.focus();
 }
@@ -497,7 +499,8 @@ const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${M
 function result(slug, r) {
   const c = r.counts;
   const href = `/api/download/${S.week}/${slug}`;
-  const box = el("div", { class: "card" },
+  document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
+  const box = el("div", { class: "card", "data-tour": "result" },
     r.dev ? el("div", { class: "devband" }, "DEV MODE: drafted with the local model. NOT FOR CIRCULATION.") : null,
     el("h3", {}, `${title(slug)} is drafted`), tracker(4),
     el("div", { class: "stats" },
@@ -511,7 +514,7 @@ function result(slug, r) {
     r.to_check.length ? el("details", {}, el("summary", {}, "Not auto-verified: read these yourself"),
       el("ul", {}, r.to_check.map((t) => el("li", {}, t)))) : null,
     el("div", { class: "actions" },
-      el("a", { class: "primary", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, "Download Word file"),
+      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, "Download Word file"),
       el("button", { type: "button", class: "ghost", onclick: () => draft(slug) }, "Redraft")));
   say(box);
   const next = S.queue.shift();
@@ -565,7 +568,7 @@ async function heard(text) {
   me(t);
   if (/^skip\b/i.test(t)) return skipActive();
   if (/\b(all|everything|whole)\b/i.test(t)) return doAll();
-  if (/\b(help|how)\b/i.test(t)) { $("#aid").showModal(); return say(p("I've opened the guide. Close it whenever you're ready.")); }
+  if (/\b(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page. Close it whenever you're ready.")); }
   if (/\b(download|word)\b/i.test(t)) {
     if (!S.section) return say(p("Which section's Word file? Say the section, for example “equities”."));
     return checkDownload(new Event("click"), `/api/download/${S.week}/${S.section}`);
@@ -580,7 +583,8 @@ async function heard(text) {
 
 function act(what) {
   if (what === "home") return goHome();
-  if (what === "aid") return $("#aid").showModal();
+  if (what === "aid") return openPanel();
+  if (what === "tour") return startTour();
   if (what === "reload") return location.reload();
   if (what === "recheck") return api("/api/hello").then((h) => { S.hello = h; showModel(); say(h.problem ? p("Still not set up: see the card at the start.") : p("All set now. Carry on.")); }).catch(fail);
   if (what === "prepare") return S.section && start(S.section, true);

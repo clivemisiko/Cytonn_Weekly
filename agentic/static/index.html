@@ -19,7 +19,6 @@
     <ul class="rail-sections" id="rail-sections" aria-live="polite"></ul>
     <div class="rail-foot">
       <p class="pill" id="model-pill">Checking the model…</p>
-      <button type="button" class="rail-link" data-do="aid">How this works</button>
       <button type="button" class="rail-link" id="theme" aria-pressed="false">Dark mode</button>
     </div>
   </aside>
@@ -31,6 +30,13 @@
       </button>
       <div class="top-title"><span class="mark small" data-mark></span> Cytonn Weekly Assistant</div>
       <span class="dev-pill" id="dev-pill" hidden>DEV MODE · not for circulation</span>
+      <button type="button" class="top-btn" data-do="tour" title="Take a tour of this page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
+        <span class="top-btn-text">Take a Tour</span>
+      </button>
+      <button type="button" class="top-btn" data-do="aid" aria-label="Open the job aid for this page" title="Job aid">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg>
+      </button>
     </header>
 
     <section id="home" class="home">
@@ -71,22 +77,8 @@
 
 <input type="file" id="picker" hidden>
 
-<dialog id="aid" aria-labelledby="aid-title">
-  <h2 id="aid-title">How the assistant works</h2>
-  <ol class="aid-steps">
-    <li><b>Pick a week and a section.</b> The week menu is on the left. The suggested card at the top is the section that needs the least from you this week.</li>
-    <li><b>I fetch first.</b> CBK, the NSE, Yahoo Finance and the companies' own sites are read without you. You see a green tick for each thing I got.</li>
-    <li><b>I ask only for the rest, one at a time.</b> Upload a file with the card's button, the + beside the message box, or by dropping it on the card. Type a value in the card or straight into the message box. Say “skip” to come back to it later.</li>
-    <li><b>I draft and check.</b> You watch each real step as it happens. Every table figure is matched exactly to its source.</li>
-    <li><b>You review and download.</b> The result card says what matched, what is flagged and what is missing. Download the Word file and review it before it goes anywhere.</li>
-  </ol>
-  <h3>When something goes wrong</h3>
-  <p>Problems show as a card with a coloured edge: <span class="tag warn">amber</span> means I can carry on without it, <span class="tag error">red</span> means I've stopped. Each card says what happened, why, and what to do, with a button to try again. A grey box holds a command or setting you can copy.</p>
-  <h3>Dev mode</h3>
-  <p>With the local model (Ollama), every draft is marked DEV MODE and NOT FOR CIRCULATION. Fixed Income and Equities tables need no model and come out the same either way.</p>
-  <form method="dialog"><button class="primary" type="submit">Got it</button></form>
-</dialog>
 
+<script src="help.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
