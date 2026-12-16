@@ -49,6 +49,7 @@ from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text, latest_friday  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
 from cytonn_weekly.common import sources as source_store  # noqa: E402
+from cytonn_weekly.focus import review_run as focus_engine  # noqa: E402
 from cytonn_weekly.focus.review_run import clean_sections, clean_topic  # noqa: E402
 from cytonn_weekly.source_pieces import pieces_for  # noqa: E402
 
@@ -216,6 +217,21 @@ def focus_of(week: Week) -> dict[str, str]:
         return {}
 
 
+# A results-season Focus has a title per listed bank, more than the engine's 8. Raised here; each title is one more search and write-up.
+focus_engine.MAX_SECTIONS = 20
+_BULLET = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
+
+
+def topic_and_titles(text: str) -> tuple[str, str]:
+    """The topic and the titles (one a line) from a typed or pasted list: split on new lines or semicolons; the first part
+    is the topic, and "topic: first title" works too.  Bullets and list numbers are dropped."""
+    parts = [p for p in (_BULLET.sub("", x).strip() for x in re.split(r"[;\n]", text)) if p]
+    if not parts:
+        return "", ""
+    topic, _, first = parts[0].partition(":")
+    return topic.strip(), "\n".join(t for t in [first.strip(), *parts[1:]] if t)
+
+
 def period_of(week: Week) -> str:
     return normalize_period(WEEKLY, week.ending.isoformat())
 
@@ -251,7 +267,7 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
     if section == "focus":   # no uploads or form: only the topic, then (optionally) the team's section titles
         topic = focus_of(week).get("topic")
         ask = [] if topic else [{"kind": "topic", "key": "topic", "required": True, "label": "This week's Focus topic",
-                                 "why": "Type the topic. To give the section titles too, add a colon and separate them with semicolons."}]
+                                 "why": "Type the topic. To give your own section titles, paste them after it as a list, one a line."}]
         return {"asks": ask, "optional": [], "fetched": [], "in_place": [f"Topic: {topic}"] if topic else []}
     status = week_status(section, week)
     groups = status["groups"]
@@ -463,8 +479,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     @app.post("/api/focus/{week_ending}")
     async def focus(week_ending: str, request: Request) -> dict[str, Any]:
         week = week_of(week_ending)
-        topic, _, titles = str((await request.json()).get("text", "")).partition(":")
-        titles = "\n".join(t.strip() for t in titles.split(";") if t.strip())
+        topic, titles = topic_and_titles(str((await request.json()).get("text", "")))
         try:
             saved = {"topic": clean_topic(topic), "sections": titles}
             if titles:

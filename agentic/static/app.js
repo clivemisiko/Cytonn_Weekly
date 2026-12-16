@@ -741,6 +741,13 @@ document.addEventListener("click", (e) => { const t = e.target.closest("[data-do
 document.querySelectorAll("[data-composer]").forEach((f) => f.addEventListener("submit", (e) => {
   e.preventDefault(); const i = f.querySelector("input"); const v = i.value; i.value = ""; heard(v);
 }));
+// A one-line box drops the line breaks of a pasted list, so they are kept as semicolons.
+document.querySelectorAll("[data-composer] input").forEach((i) => i.addEventListener("paste", (e) => {
+  const text = e.clipboardData.getData("text").trim();
+  if (!text.includes("\n") || S.active?.kind === "table") return;
+  e.preventDefault();
+  i.setRangeText(text.split(/\s*\n\s*/).filter(Boolean).join("; "), i.selectionStart, i.selectionEnd, "end");
+}));
 $("#attach").addEventListener("click", () => {
   if (S.active?.kind === "upload") return pick(S.active);
   say(p("Nothing to upload right now. I'll ask when I need a file."));

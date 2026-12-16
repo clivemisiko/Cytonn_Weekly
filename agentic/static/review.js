@@ -111,7 +111,7 @@ async function offerLink() {
   const got = await api(`/api/sources/${S.week}/${S.section}`).catch(() => null);
   if (!still() || !got) return;
   if (got.pieces.length) return say(p("Is there a link you want me to look at first? Paste it here, or send “Draft it”."));
-  if (S.section === "focus") say(p("I'll propose the section titles. To set your own, and to add links to them, send “topic: your topic: first title; second title”."));
+  if (S.section === "focus") say(p("I'll propose the section titles. To set your own, and to add links to them, send “topic” followed by your topic and then your titles as a list."));
 }
 
 async function addLink(url) {
@@ -120,7 +120,7 @@ async function addLink(url) {
   try { got = await api(`/api/sources/${S.week}/${S.section}`); } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
   if (!got.pieces.length) {
-    return say(p(S.section === "focus" ? "Give me the section titles first, so the link has a part to go to: send “topic: your topic: first title; second title”."
+    return say(p(S.section === "focus" ? "Give me the section titles first, so the link has a part to go to: send “topic” followed by your topic and then your titles as a list."
       : "This section has no searched part that a link could go to."));
   }
   S.link = { url, section: S.section, pieces: got.pieces };

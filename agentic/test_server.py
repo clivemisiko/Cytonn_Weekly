@@ -318,3 +318,12 @@ def test_weekly_round_links_each_assignee_and_never_sends_a_dev_draft(client, tm
     assert "/?section=equities" in out[0][1] and len(out) == 1
     assert accounts.weekly_round(friday, lambda f: (tmp_path / "dp.docx", False), tmp_path / "s.json", send) == ["digital_payments"]
     assert out[-1][2] == [tmp_path / "dp.docx"] and len(out) == 2
+
+
+def test_a_pasted_list_of_focus_titles_is_taken_past_eight(client):
+    server, c = client
+    banks = "\n".join(f"{n}. Bank {n} Earnings Note" for n in range(1, 12))
+    assert server.topic_and_titles("Banks Report\n" + banks) == server.topic_and_titles("Banks Report: " + "; ".join(f"Bank {n} Earnings Note" for n in range(1, 12)) + ";")
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert c.post(f"/api/focus/{week}", json={"text": "Banks Report\n" + banks}).status_code == 200
+    assert len(c.get(f"/api/sources/{week}/focus").json()["pieces"]) >= 11
