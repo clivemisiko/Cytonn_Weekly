@@ -72,8 +72,31 @@ function say(...content) {
   const li = el("li", { class: "msg" }, avatar, el("div", { class: "bubble" }, ...content));
   thread().append(li);
   drawMarks();
+  typeOut(li);
   scrollDown();
   return li.querySelector(".bubble");
+}
+
+// A reply thinks for a moment, then appears word by word, one message after another.  The text is all in the page from the
+// start (screen readers, the saved history and the code that reads it see it whole); only its appearance is timed.
+const THINK = 550;
+let typedUntil = 0;
+function typeOut(li) {
+  if (reducedMotion()) return;
+  const bubble = li.querySelector(".bubble"), walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT), texts = [];
+  while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("button, select, option, textarea, table, svg, code, .steps, .stats, ul.ticks")) texts.push(walker.currentNode);
+  const total = texts.reduce((n, t) => n + t.data.split(/\s+/).filter(Boolean).length, 0);
+  const step = Math.min(35, 1800 / (total || 1));   // a long reply types faster, so none takes more than about two seconds
+  const now = performance.now(), from = Math.min(Math.max(now, typedUntil), now + 2000) - now + THINK;
+  let n = 0;
+  texts.forEach((t) => t.replaceWith(...t.data.split(/(\s+)/).filter(Boolean).map((part) =>
+    (/^\s+$/.test(part) ? part : el("span", { class: "w", style: `animation-delay:${Math.round(from + step * n++)}ms` }, part)))));
+  const end = from + step * n;
+  typedUntil = now + end;
+  bubble.querySelectorAll("button, input, select, textarea, table, code, .steps, .stats, ul.ticks").forEach((x) => { x.classList.add("after"); x.style.animationDelay = `${Math.round(end)}ms`; });
+  li.classList.add("typing");
+  li.style.setProperty("--think", `${Math.round(from)}ms`);
+  setTimeout(() => li.classList.remove("typing"), end + 400);
 }
 function me(text) { thread().append(el("li", { class: "msg me" }, el("div", { class: "bubble" }, text))); scrollDown(); }
 const p = (text) => el("p", {}, text);
@@ -218,6 +241,9 @@ function snapshot() {
   mine.forEach((n) => {
     const c = n.cloneNode(true);
     [c, ...c.querySelectorAll("[data-tour], [id]")].forEach((x) => { x.removeAttribute("data-tour"); x.removeAttribute("id"); });
+    c.querySelectorAll(".w").forEach((w) => w.replaceWith(w.textContent));   // history keeps the words, not their timing
+    c.classList.remove("typing");
+    c.querySelectorAll(".after").forEach((x) => { x.classList.remove("after"); x.style.animationDelay = ""; });
     c.querySelector(".pulse")?.remove();   // a running clock means nothing once it is history
     box.append(c);
   });

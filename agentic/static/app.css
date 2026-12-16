@@ -329,3 +329,14 @@ details li { margin-bottom: 4px; }
 .account-menu { display: grid; gap: 2px; margin-top: 6px; padding: 6px; border-radius: 12px; background: var(--rail-2); }
 .account-menu .rail-link { width: 100%; text-align: left; }
 a.ghost { text-decoration: none; color: inherit; }
+
+/* an assistant reply arriving: dots while it "thinks", then its words one by one */
+.msg.typing .bubble { position: relative; }
+.msg.typing .bubble::after { content: "\2022 \2022 \2022"; position: absolute; top: 10px; left: 16px; color: var(--teal); font-size: 20px; letter-spacing: 1px;
+  animation: think .6s ease-in-out infinite alternate, gone 1ms linear var(--think) forwards; }
+.msg.typing .w, .msg.typing .after { animation: arrive .25s ease-out both; }
+.msg.typing .avatar { animation: breathe .7s ease-in-out infinite alternate; }
+@keyframes think { from { opacity: .25; } to { opacity: 1; } }
+@keyframes gone { to { visibility: hidden; } }
+@keyframes arrive { from { opacity: 0; } to { opacity: 1; } }
+@keyframes breathe { to { transform: scale(1.12); } }
