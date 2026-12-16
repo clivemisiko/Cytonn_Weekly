@@ -162,13 +162,17 @@ async function adminPage() {
 
 // One row for who is signed in; everything else opens from it, so the foot of the rail stays quiet.
 function accountMenu() {
-  const link = (text, onclick) => el("button", { type: "button", class: "rail-link", onclick }, text);
+  const link = (icon, text, onclick) => el("button", { type: "button", class: "rail-link", "data-icon": icon, onclick }, text);
+  $("#theme").dataset.icon = "theme";
   const menu = el("details", { class: "account" },
     el("summary", {}, el("span", { class: "avatar", "aria-hidden": "true" }, initialsOf(ME.name)),
       el("span", { class: "who" }, el("b", {}, ME.name), el("small", {}, ME.role))),
-    el("div", { class: "account-menu" }, ME.role === "admin" ? [link("Assignments", assignmentsPage), link("Admin", adminPage)] : null,
-      $("#theme"), link("Sign out", signOut)));
+    el("div", { class: "account-menu" }, ME.role === "admin" ? [link("assign", "Assignments", assignmentsPage), link("team", "Admin", adminPage)] : null,
+      $("#theme"), link("out", "Sign out", signOut)));
   menu.addEventListener("click", (e) => { if (e.target.closest("button")) menu.open = false; });
+  // a pop-up closes the usual ways: a click elsewhere, or Escape
+  document.addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.open = false; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); } });
   $("#rail-account").replaceChildren(menu);
 }
 

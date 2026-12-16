@@ -326,8 +326,18 @@ details li { margin-bottom: 4px; }
 .account .who { display: grid; min-width: 0; }
 .account .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .account .who small { color: var(--rail-muted); text-transform: capitalize; }
-.account-menu { display: grid; gap: 2px; margin-top: 6px; padding: 6px; border-radius: 12px; background: var(--rail-2); }
-.account-menu .rail-link { width: 100%; text-align: left; }
+.account { position: relative; }
+.account-menu { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; z-index: 5; display: grid; gap: 2px; padding: 6px; border-radius: 12px;
+  background: #222b26; border: 1px solid rgb(255 255 255 / .12); box-shadow: 0 12px 32px rgb(0 0 0 / .5); animation: rise .14s ease-out; }
+.account-menu .rail-link { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border-radius: 8px; padding: 9px 10px; color: var(--rail-ink); }
+.account-menu .rail-link:hover { background: rgb(255 255 255 / .08); }
+.account-menu .rail-link::before { content: ""; width: 16px; height: 16px; flex: none; background: currentColor; opacity: .8; mask: var(--icon) center / contain no-repeat; }
+.account-menu [data-icon="assign"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Crect x='5' y='4' width='14' height='17' rx='2'/%3E%3Cpath d='M9 4h6M8.5 13l2.5 2.5 4.5-5'/%3E%3C/svg%3E"); }
+.account-menu [data-icon="team"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='9' cy='8' r='3.5'/%3E%3Cpath d='M3 20c0-4 3-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14c2 .8 3 3 3 6'/%3E%3C/svg%3E"); }
+.account-menu [data-icon="theme"], #theme[data-icon] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z'/%3E%3C/svg%3E"); }
+.account-menu [data-icon="out"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M10 4H5v16h5M14 8l4 4-4 4M18 12H9'/%3E%3C/svg%3E"); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .account-menu { animation: none; } }
 a.ghost { text-decoration: none; color: inherit; }
 
 /* an assistant reply arriving: dots while it "thinks", then its words one by one */
