@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from cytonn_weekly.drafting.highlight_contract import BODY_WORDS, GENUINE_ANNOUNCEMENT, NOT_GENUINE, OPENER
+from cytonn_weekly.drafting.highlight_contract import BODY_WORDS, GENUINE_ANNOUNCEMENT, NOT_GENUINE, OPENER, STYLE_RULE
 
 if TYPE_CHECKING:
     from cytonn_weekly.drafting.base import NarrativeBrief
@@ -26,6 +26,8 @@ that contain no new figures. Use ONLY facts stated in the search results; never 
 figures, dates, names or claims from your own memory. Embed the source as an inline \
 markdown hyperlink on a natural word or short phrase inside the paragraph, e.g. \
 "released [new research](https://...)", using only URLs given in the results.
+
+{STYLE_RULE}
 
 Step 3 - claim mapping: list every factual claim in your paragraph together with the \
 exact URL of the single search result that supports it. Use URLs exactly as given. Do \
@@ -126,6 +128,8 @@ Step 2 - only if it qualifies: write {head}prose of {brief.words[0]} to \
 {brief.words[1]} words that {opener}. Use ONLY facts stated in the search results; never add \
 figures, dates, names or claims from memory. Embed sources as inline markdown hyperlinks, using \
 only URLs given in the results.
+
+{STYLE_RULE}
 
 Step 3 - list every factual claim in your text with the exact URL of the result that supports it.
 

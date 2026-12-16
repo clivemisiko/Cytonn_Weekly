@@ -13,6 +13,7 @@ from docx.oxml.ns import nsdecls, qn
 from docx.shared import Pt, RGBColor
 
 from cytonn_weekly.common import report_theme as theme
+from cytonn_weekly.common.plain_style import report_text
 
 # The look of the published issue #41.2026 (its PDF, checked 2026-10-28): Calibri, black, justified body; headings and
 # chart titles bold and underlined; table colours from the theme.
@@ -213,7 +214,7 @@ def executive_summary(doc, heading: str, items: list[tuple[str, str]]) -> None:
         if text.strip():
             p = doc.add_paragraph()
             p.add_run(f"{name}:").bold = True
-            add_linked_text(p, f" {text.strip()}")
+            p.add_run(f" {report_text(text.strip())}")   # no links or "[n]" markers: the issue prints none
 
 
 def hyperlink_style(doc):

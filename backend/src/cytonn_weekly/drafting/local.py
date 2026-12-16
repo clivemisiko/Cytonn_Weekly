@@ -44,6 +44,7 @@ from typing import Any, Mapping, Optional, Sequence
 import httpx
 
 from cytonn_weekly import env
+from cytonn_weekly.common.plain_style import no_dashes
 from cytonn_weekly.common import atomic
 from cytonn_weekly.drafting.highlight_contract import OUTLOOK_SYSTEM, DraftingProvider, outlook_user_message
 from cytonn_weekly.drafting.results import SCOPE_IR, SCOPE_WEB, HighlightResult, OutlookResult
@@ -449,4 +450,4 @@ class LocalProvider(DraftingProvider):
             ],
             max_tokens=800,   # the Anthropic path's cap
         ).strip()
-        return OutlookResult(text=text, stats=table_stats, drafted_by=self.drafted_by)
+        return OutlookResult(text=no_dashes(text), stats=table_stats, drafted_by=self.drafted_by)
