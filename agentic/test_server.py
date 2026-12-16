@@ -382,3 +382,31 @@ def test_the_chat_starts_on_the_week_assignments_are_for(client):
     assert first == server.assignment_friday().isoformat()
     assert c.get(f"/api/plan/{first}").status_code == 200
     assert c.get(f"/api/plan/{server.assignment_friday() + timedelta(weeks=1)}").status_code == 422
+
+
+def test_a_rate_already_given_can_be_changed(client):
+    import json
+
+    import mmf
+    from cytonn_weekly.common import atomic
+    from cytonn_weekly.weekly import fund_snip
+
+    _, c = client
+    day = "2026-12-16"
+    c.put(f"/api/mmf/{day}/snip?source=Daily%20Nation", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    folder = mmf.ROOT.parent / "mmf_daily" / day
+    sha = json.loads((folder / "snip.json").read_text())["sha256"]
+    listed = fund_snip.DEFAULT_INCLUDE[0]
+    atomic.write_atomic(folder / f"{sha}.read.json", json.dumps([{"id": 0, "name": listed, "currency": "KES", "rate": "10.10"}]))
+
+    def edit(query, value=""):
+        return c.post(f"/api/mmf/{day}/edit", json={"query": query, "value": value})
+
+    assert edit(listed).json() == {"funds": [{"fund": listed, "currency": "KES", "rate": "10.10", "row": 0}], "view": None}
+    assert edit(listed, "500").status_code == 422
+    assert edit("no such fund", "9").json() == {"funds": [], "view": None}
+    assert edit(listed, "11.5%").json()["view"] and edit(listed).json()["funds"][0]["rate"] == "11.5"
+    other = c.get(f"/api/mmf/{day}").json()["next"]["fund"]   # a fund typed because the paper lacks it can be changed too
+    c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "9"})
+    assert edit(f"{other} kes", "9.5").json()["view"]
+    assert [f["rate"] for f in edit(f"{other} kes").json()["funds"]] == ["9.5"]

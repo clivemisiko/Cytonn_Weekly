@@ -115,6 +115,28 @@ async function mmfRead() {
   }
 }
 
+async function mmfEdit(query, value) {
+  const still = current();
+  S.editing = null;
+  let got;
+  try { got = await api(`/api/mmf/${S.day}/edit`, json("POST", { query, value: value || "" })); } catch (err) { if (still()) { S.editing = query; fail(err); } return; }
+  if (!still()) return;
+  if (!got.funds.length) return toolSay(p(`I don't have a fund called “${query}” today. Type part of its name, like “edit absa”.`));
+  if (got.funds.length > 1) {
+    return toolSay(p(`That matches ${got.funds.map((f) => `${f.fund} (${f.currency}, ${f.rate ? `${f.rate}%` : "no rate"})`).join(" and ")}. Say which, like “edit ${query} usd” or more of the name.`));
+  }
+  const f = got.funds[0];
+  if (!got.view) {
+    S.editing = query;
+    return toolSay(p(`${f.fund} (${f.currency}) is ${f.rate ? `${f.rate}%` : "marked as not in today's paper"}. What should it be? Type the percentage.`));
+  }
+  S.mmf = got.view;
+  say(p(`Changed ${f.fund} (${f.currency}) to ${f.rate}%.`));
+  if (got.view.next.kind !== "done") return mmfNext(got.view);   // still questions open: carry on with them
+  toolSay(p("The PDF already made still has the old figure. Make the ranking again to update it."));
+  suggest("Make the ranking again");
+}
+
 async function mmfGenerate() {
   const still = current();
   try {
@@ -142,6 +164,11 @@ async function mmfHeard(t) {
   const v = S.mmf, a = v?.next, still = current();
   if (/^(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page.")); }
   if (!a) return say(p("One moment, I'm still getting today's page ready."));
+  // a value already given can be changed at any point: “edit absa”, or “change absa usd to 5.2”
+  const change = /^(?:i (?:want|need) to |can i |please )?(?:edit|change|correct|update)\s+(.+?)(?:\s+to\s+([\d.]+)\s*%?)?$/i.exec(t);
+  if (change) return mmfEdit(change[1], change[2]);
+  if (S.editing && /^[\d.]+\s*%?$/.test(t)) return mmfEdit(S.editing, t);
+  S.editing = null;
   if (INTENTS.some(([re]) => re.test(t)) || /\b(everything|do them all|draft all)\b/i.test(t)) {
     return say(p("This chat is for the MMF ranking only. To draft a section, pick it in the rail or start from the home screen."));
   }

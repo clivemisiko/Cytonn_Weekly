@@ -53,6 +53,17 @@ def next_ask(s: dict[str, Any]) -> dict[str, Any]:
     return {"kind": "done" if s["ranking"] else "ready"}
 
 
+def find_funds(day: date, query: str) -> list[dict[str, Any]]:
+    """The funds on this day that the analyst's words name ("absa", "absa usd"): read off the paper, typed, or marked as not in it."""
+    words = query.lower().split()
+    want = next((c for w in words if (c := _currency(w))), None)
+    words = [w for w in words if not _currency(w)]
+    s = mmf_daily.state(day, ROOT)
+    every = ([{"fund": r["list_name"] or r["name"], "currency": r["currency"], "rate": r["rate"], "row": r["id"]} for r in s["rows"] if r["name"] and r["currency"]]
+             + [{**t, "row": None} for t in s["typed"]] + [{**a, "rate": None, "row": None} for a in s["absent"]])
+    return [f for f in every if words and (not want or f["currency"] == want) and all(w in f["fund"].lower() for w in words)]
+
+
 def view(day: date) -> dict[str, Any]:
     s = mmf_daily.state(day, ROOT)
     reading = READS.get(day.isoformat())
@@ -176,6 +187,27 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
         except InputError as exc:
             raise refused(exc, kind)
         return view(when)
+
+    @app.post("/api/mmf/{day}/edit")
+    async def change(day: str, request: Request) -> dict[str, Any]:
+        """Change a rate already given: with no value, or when the words name more than one fund, only say which funds they are."""
+        when, body = day_of(day), await request.json()
+        found, value = find_funds(when, str(body.get("query", ""))), str(body.get("value", "")).strip().rstrip("% ")
+        if not value or len(found) != 1:
+            return {"funds": found, "view": None}
+        fund = found[0]
+        try:
+            if fund["row"] is not None:
+                keep(when, {str(fund["row"]): {"rate": value}})
+            else:
+                have = mmf_daily._edits(when, mmf_daily._entry(when, ROOT), ROOT)
+                key = (match_key(fund["fund"]), fund["currency"])
+                other = lambda x: (match_key(x["fund"]), x["currency"]) != key  # noqa: E731
+                mmf_daily.set_edits(when, have["fixes"], [t for t in have["typed"] if other(t)] + [{"fund": fund["fund"], "rate": value, "currency": fund["currency"]}],
+                                    ROOT, [a for a in have["absent"] if other(a)])
+        except InputError as exc:
+            raise refused(exc, "cell")
+        return {"funds": [{**fund, "rate": value}], "view": view(when)}
 
     @app.post("/api/mmf/{day}/generate")
     def make(day: str) -> dict[str, Any]:
