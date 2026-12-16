@@ -192,6 +192,7 @@ function drawChips(slug) {
 
 function goHome() {
   stopPoll();
+  flush(); S.cid = null; S.hsec = null;
   S.convo++;
   Object.assign(S, { all: false, section: null, active: null, queue: [], skipped: new Set(), extras: false });
   $("#chat").hidden = true; $("#home").hidden = false; thread().replaceChildren();
@@ -201,6 +202,69 @@ function goHome() {
 
 // ---------- a section: prepare, ask, draft ------------------------------------------------------------------------------
 
+// ---------- memory: every section keeps its conversations ------------------------------------------------------------------
+// What is said in a section is saved under that section (a "segment"), and opening the section again shows the earlier
+// ones above, read only. A chat started from "New chat" is filed under the section it ends up working on.
+const hist = { timer: 0 };
+const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+function snapshot() {
+  if (!S.cid) return "";
+  const box = document.createElement("div");
+  const mine = [...thread().children].filter((n) => n.dataset.seg === S.cid);
+  if (mine.length < 2) return "";   // only the opening message: nothing was done here, so nothing to keep
+  mine.forEach((n) => {
+    const c = n.cloneNode(true);
+    [c, ...c.querySelectorAll("[data-tour], [id]")].forEach((x) => { x.removeAttribute("data-tour"); x.removeAttribute("id"); });
+    box.append(c);
+  });
+  return box.innerHTML;
+}
+
+function flush() {
+  clearTimeout(hist.timer); hist.timer = 0;
+  const html = snapshot();
+  if (!html) return Promise.resolve();
+  return fetch(`/api/history/${S.hsec}/${S.cid}`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ week_label: S.plan?.week_label || "", started: S.started, html }), keepalive: html.length < 60000 }).catch(() => {});
+}
+
+new MutationObserver((muts) => {
+  muts.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1 && n.parentNode === thread() && !n.dataset.seg) n.dataset.seg = S.cid || ""; }));
+  if (S.cid && !hist.timer) hist.timer = setTimeout(flush, 4000);
+}).observe(thread(), { childList: true, subtree: true, characterData: true });
+addEventListener("pagehide", flush);
+
+function cleanHtml(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  t.content.querySelectorAll("script, iframe, object, embed, link, style").forEach((n) => n.remove());
+  t.content.querySelectorAll("*").forEach((n) => [...n.attributes].filter((a) => /^on/i.test(a.name)).forEach((a) => n.removeAttribute(a.name)));
+  return t.content;
+}
+
+const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+
+async function beginSegment(slug) {
+  const saved = flush();
+  Object.assign(S, { cid: newId(), hsec: slug, started: new Date().toISOString() });
+  const mine = S.cid, still = current();
+  await saved;
+  let got;
+  try { got = await api(`/api/history/${slug}?exclude=${mine}`); } catch (err) { if (still() && S.cid === mine) problem({ ...err.card, title: `I couldn't load earlier ${title(slug)} chats`, tone: "info" }); return; }
+  if (!still() || S.cid !== mine || !got.conversations.length) return;
+  const top = document.createDocumentFragment();
+  got.conversations.forEach((c) => {
+    const sep = el("li", { class: "hist-sep" }, el("span", {}, `${c.week_label ? `Week ending ${c.week_label}` : "Earlier"} · ${when(c.started)}`));
+    const body = el("li", { class: "hist-body", inert: "" });
+    body.append(cleanHtml(c.html));
+    [sep, body].forEach((n) => { n.dataset.seg = "hist"; top.append(n); });
+  });
+  const t = thread(), keep = t.scrollHeight - t.scrollTop;
+  t.prepend(top);
+  t.scrollTop = t.scrollHeight - keep;   // stay where the analyst is; the history is above, one scroll away
+}
+
 const scoped = (slug) => { $("#ask-chat").placeholder = S.all ? 'Type an answer, or "skip", "draft", "download"…' : `Type an answer for ${title(slug)}, or "skip", "draft", "download"…`; };
 
 // Pressing a section opens its chat and says what will happen; nothing is fetched or drafted until the analyst presses Start.
@@ -208,8 +272,8 @@ function introduce(slug) {
   stopPoll();
   Object.assign(S, { all: false, convo: S.convo + 1, section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
-  thread().replaceChildren();
-  drawRail(); scoped(slug);
+  flush(); thread().replaceChildren();
+  drawRail(); scoped(slug); beginSegment(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
   say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
     el("p", { class: "muted" }, `When you press Start I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`),
@@ -227,12 +291,13 @@ async function start(slug, quiet = false, chain = false) {
   stopPoll();
   document.querySelectorAll(".intro").forEach((n) => n.remove());
   if (!chain) S.all = false;
+  // a new segment unless this continues the chat already open for this section (the intro's Start, or a command typed in it)
+  if (!quiet || S.hsec !== slug || !S.cid) { if (!quiet) { flush(); thread().replaceChildren(); } beginSegment(slug); }
   S.convo++;
   scoped(slug);
   const still = current();
   Object.assign(S, { section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
-  if (!quiet) thread().replaceChildren();
   drawRail();
   const s = S.plan.sections.find((x) => x.slug === slug);
   const b = say(p(`On it. ${title(slug)} for the week ending ${S.plan.week_label}. First I'll get what I can on my own.`), tracker(0));

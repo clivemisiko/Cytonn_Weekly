@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import sqlite3
 import sys
 import threading
 import uuid
@@ -50,6 +52,7 @@ DB = DATA / "agentic.db"
 ROOT = DATA / "inputs" / "weekly"
 SNIPS = DATA / "inputs" / "snips"
 EXPORTS = DATA / "exports"
+MAX_HISTORY = 800_000   # one conversation's saved page, in characters
 MAX_UPLOAD = 30 * 1024 * 1024   # the main API's limit
 
 # The four sections the assistant drafts, in the issue's order.  "fetches" is what the engine reads by itself for each one.
@@ -165,6 +168,19 @@ def section_of(slug: str) -> str:
                                ["Pick Fixed Income, Equities, Digital Payments or Real Estate."], tone="warn",
                                actions=[{"label": "Show sections", "do": "home"}]))
     return slug
+
+
+# --- each section's conversations, kept so the analyst can scroll back through earlier weeks ----------------------------------
+
+_HISTORY_LOCK = threading.Lock()
+
+
+def _history_db() -> sqlite3.Connection:
+    con = sqlite3.connect(DATA / "history.db")
+    con.execute("CREATE TABLE IF NOT EXISTS history (cid TEXT PRIMARY KEY, section TEXT NOT NULL, week_label TEXT, "
+                "started TEXT, updated TEXT, html TEXT NOT NULL)")
+    return con
+
 
 
 def period_of(week: Week) -> str:
@@ -499,6 +515,28 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         DRAFTS[d.id] = d
         threading.Thread(target=work, args=(d,), daemon=True).start()
         return {"id": d.id}
+
+    @app.post("/api/history/{section}/{cid}")
+    async def save_history(section: str, cid: str, request: Request) -> dict[str, Any]:
+        section_of(section)
+        body = await request.json()
+        html = str(body.get("html", ""))
+        if not re.fullmatch(r"[a-z0-9]{8,40}", cid) or len(html) > MAX_HISTORY:
+            raise refuse(422, card("I couldn't keep this conversation", "It is too long to save as one piece, so it won't "
+                                   "show in this section's history.", ["Start a new chat for the next piece of work."], tone="info"))
+        with _HISTORY_LOCK, _history_db() as con:
+            con.execute("INSERT INTO history (cid, section, week_label, started, updated, html) VALUES (?, ?, ?, ?, datetime('now'), ?) "
+                        "ON CONFLICT(cid) DO UPDATE SET html = excluded.html, updated = excluded.updated",
+                        (cid, section, str(body.get("week_label", ""))[:60], str(body.get("started", ""))[:40], html))
+        return {"ok": True}
+
+    @app.get("/api/history/{section}")
+    def read_history(section: str, exclude: str = "") -> dict[str, Any]:
+        section_of(section)
+        with _HISTORY_LOCK, _history_db() as con:
+            rows = con.execute("SELECT cid, week_label, started, html FROM history WHERE section = ? AND cid != ? ORDER BY started, updated",
+                               (section, exclude)).fetchall()
+        return {"conversations": [{"cid": c, "week_label": w, "started": st, "html": h} for c, w, st, h in rows]}
 
     @app.get("/api/active")
     def active() -> dict[str, Any]:

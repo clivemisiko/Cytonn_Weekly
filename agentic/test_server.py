@@ -143,3 +143,16 @@ def test_the_fixed_income_workbook_is_asked_for_first(client):
     first = asks["asks"][0]
     assert first["key"] == "fi_workbook" and first["kind"] == "upload" and first["required"] is False
     assert all(a.get("key") != "fi_workbook" for a in asks["optional"])
+
+
+def test_a_sections_conversations_are_kept_and_listed(client):
+    _, c = client
+    ok = c.post("/api/history/equities/abcd1234efgh", json={"week_label": "4 Dec 2026", "started": "2026-12-09T08:00:00Z", "html": "<li>hello</li>"})
+    assert ok.json() == {"ok": True}
+    c.post("/api/history/equities/abcd1234efgh", json={"week_label": "4 Dec 2026", "started": "2026-12-09T08:00:00Z", "html": "<li>hello again</li>"})
+    c.post("/api/history/fixed_income/zzzz9999yyyy", json={"html": "<li>other</li>"})
+    rows = c.get("/api/history/equities").json()["conversations"]
+    assert [r["html"] for r in rows] == ["<li>hello again</li>"]
+    assert c.get("/api/history/equities?exclude=abcd1234efgh").json()["conversations"] == []
+    assert c.post("/api/history/equities/NOT VALID", json={"html": "x"}).status_code == 422
+    assert c.get("/api/history/focus").json()["detail"]["card"]["title"] == "I don't draft that section"
