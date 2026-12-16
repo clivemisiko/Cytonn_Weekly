@@ -251,7 +251,12 @@ async function beginSegment(slug) {
   const mine = S.cid, still = current();
   await saved;
   let got;
-  try { got = await api(`/api/history/${slug}?exclude=${mine}`); } catch (err) { if (still() && S.cid === mine) problem({ ...err.card, title: `I couldn't load earlier ${title(slug)} chats`, tone: "info" }); return; }
+  try { got = await api(`/api/history/${slug}?exclude=${mine}`); } catch (err) {
+    if (still() && S.cid === mine) problem({ title: `I couldn't load earlier ${title(slug)} chats`, tone: "info", fix: ["Your new work here is still saved."], ...(err.card.why === "Not Found"
+      ? { why: "The assistant's server is older than this page and doesn't keep history yet.", fix: ["Stop the server in its terminal and start it again."], command: "python -m uvicorn server:app --port 8010" }
+      : { why: err.card.why }) });
+    return;
+  }
   if (!still() || S.cid !== mine || !got.conversations.length) return;
   const top = document.createDocumentFragment();
   got.conversations.forEach((c) => {
@@ -276,9 +281,7 @@ function introduce(slug) {
   drawRail(); scoped(slug); beginSegment(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
   say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
-    el("p", { class: "muted" }, `When you press Start I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`),
-    el("div", { class: "actions intro" }, el("button", { type: "button", class: "primary", onclick: () => start(slug, true) }, "Start"),
-      el("button", { type: "button", class: "ghost", onclick: goHome }, "Back to all sections")));
+    el("p", { class: "muted" }, `Send the message below and I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`));
   suggest(`Start ${title(slug)}`);
 }
 
