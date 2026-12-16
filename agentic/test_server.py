@@ -345,3 +345,18 @@ def test_a_focus_draft_is_given_its_topic_and_titles(client, monkeypatch):
     d = server.Draft("x", "focus", server.week_of(week))
     server.work(d)
     assert (seen[0].topic, seen[0].sections) == ("Banks", ("KCB", "Equity")) and d.state == "failed"
+
+
+def test_coming_back_to_a_section_finds_the_running_or_stopped_draft(client):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert c.get(f"/api/last/{week}/focus").json() == {}
+    d = server.Draft("running1", "focus", server.week_of(week))
+    server.DRAFTS[d.id] = d
+    try:
+        assert c.get(f"/api/last/{week}/focus").json() == {"id": "running1"}
+        assert c.get(f"/api/last/{week}/equities").json() == {}
+        d.state, d.error = "failed", {"title": "stopped"}
+        assert c.get(f"/api/last/{week}/focus").json() == {"error": {"title": "stopped"}}
+    finally:
+        del server.DRAFTS[d.id]

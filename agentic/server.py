@@ -336,7 +336,7 @@ def summarize(review: Any) -> dict[str, Any]:
         return item.detail if isinstance(item.detail, str) else ""
 
     blocks = review.section.get("blocks", [])
-    return {"run_id": review.run_id, "counts": review_counts(review), "dev": is_dev_mode_review(review),
+    return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
             "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
             "to_check": [i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED][:15],
             "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"]}
@@ -638,6 +638,19 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         """The draft running now, so a reloaded page can follow it again."""
         d = next((d for d in DRAFTS.values() if d.state == "drafting"), None)
         return {"id": d.id, "section": d.section, "week": d.week.ending.isoformat()} if d else {}
+
+    @app.get("/api/last/{week_ending}/{section}")
+    def last_draft(week_ending: str, section: str) -> dict[str, Any]:
+        """What an analyst coming back to a section should see: the draft still running, why the last one stopped, or the
+        saved draft."""
+        week, section = week_of(week_ending), section_of(section)
+        d = next((d for d in reversed(list(DRAFTS.values())) if d.section == section and d.week.ending == week.ending), None)
+        if d and d.state == "drafting":
+            return {"id": d.id}
+        if d and d.state == "failed":
+            return {"error": d.error}
+        review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
+        return {"result": summarize(review)} if review else {}
 
     @app.get("/api/draft/{draft_id}")
     def draft_state(draft_id: str, after: int = 0) -> dict[str, Any]:

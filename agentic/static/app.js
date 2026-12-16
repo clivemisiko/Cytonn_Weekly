@@ -119,10 +119,9 @@ async function boot() {
   showModel();
   await loadPlan();
   const running = await api("/api/active").catch(() => null);
-  if (running?.id) {
-    S.week = running.week; $("#week").value = running.week; S.section = running.section;
-    $("#home").hidden = true; $("#chat").hidden = false; drawRail();
-    watch(running.id, running.section, true);
+  if (running?.id && !location.search) {   // an address that names a page wins
+    S.week = running.week; $("#week").value = running.week; await loadPlan();
+    introduce(running.section);
   }
 }
 
@@ -219,15 +218,18 @@ function snapshot() {
   mine.forEach((n) => {
     const c = n.cloneNode(true);
     [c, ...c.querySelectorAll("[data-tour], [id]")].forEach((x) => { x.removeAttribute("data-tour"); x.removeAttribute("id"); });
+    c.querySelector(".pulse")?.remove();   // a running clock means nothing once it is history
     box.append(c);
   });
   return box.innerHTML;
 }
 
+const worthKeeping = (html) => /class="(msg me|ticks)/.test(html);   // something was said, or something ran
+
 function flush() {
   clearTimeout(hist.timer); hist.timer = 0;
   const html = snapshot();
-  if (!/class="msg me/.test(html || "")) return Promise.resolve();   // opened and left without a word: nothing to keep
+  if (!worthKeeping(html || "")) return Promise.resolve();   // opened and left without a word: nothing to keep
   return fetch(`/api/history/${S.hsec}/${S.cid}`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ week_label: S.plan?.week_label || "", started: S.started, html }), keepalive: html.length < 60000 }).catch(() => {});
 }
@@ -272,7 +274,7 @@ async function beginSegment(slug) {
       : { why: err.card.why }) });
     return;
   }
-  const kept = got.conversations?.filter((c) => /class="msg me/.test(c.html));
+  const kept = got.conversations?.filter((c) => worthKeeping(c.html));
   if (!still() || S.cid !== mine || !kept?.length) return;
   const top = document.createDocumentFragment();
   kept.forEach((c) => {
@@ -294,15 +296,25 @@ const scoped = (slug) => { $("#ask-chat").placeholder = S.all ? 'Type an answer,
 // Pressing a section opens its chat and says what will happen; nothing is fetched or drafted until the analyst presses Start.
 function introduce(slug) {
   stopPoll();
-  Object.assign(S, { all: false, tool: null, convo: S.convo + 1, section: slug, active: null, skipped: new Set(), extras: false });
+  Object.assign(S, { all: false, tool: null, convo: S.convo + 1, section: slug, active: null, queue: [], skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
   flush(); thread().replaceChildren();
   drawRail(); scoped(slug); beginSegment(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
   say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
     el("p", { class: "muted" }, `Send the message below and I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`));
-  if (s.drafted) say(p("It's already drafted. Send “review” to go through it, or “Start” to draft it again."));
-  suggest(s.drafted ? "Review" : `Start ${title(slug)}`);
+  suggest(`Start ${title(slug)}`);
+  comeBack(slug);
+}
+
+// Drafting carries on when the analyst leaves, so opening the section again shows where it has got to.
+async function comeBack(slug) {
+  const still = current();
+  const got = await api(`/api/last/${S.week}/${slug}`).catch(() => null);
+  if (!got || !still() || S.section !== slug) return;
+  if (got.id) { suggest(""); watch(got.id, slug, true); }
+  else if (got.error) problem(got.error);
+  else if (got.result) result(slug, got.result);
 }
 
 // Words the analyst can send as they are (or change): the message box is filled in, never the conversation.
@@ -566,8 +578,7 @@ function watch(id, slug, resumed = false) {
   const b = say(p(resumed ? `${title(slug)} is already drafting, so I'm following that draft rather than starting a second one. Its steps so far:` : `Drafting ${title(slug)}. These are the real steps as they happen.`), tracker(2), lines, pulse,
     local ? el("p", { class: "src" }, `${S.hello.model} runs on this computer's processor, so each written piece can take 5 to 10 minutes. Tables and checks are quick. You can leave this open and come back.`) : null);
   const open = new Map();
-  const began = Date.now();
-  let lastAt = Date.now(), lastWhat = "Starting";
+  let began = Date.now(), lastAt = Date.now(), lastWhat = "Starting";
   const clock = setInterval(() => {
     const now = Date.now();
     open.forEach((li) => { const t = li.querySelector(".took"); if (t) t.textContent = ` ${mmss(now - Number(li.dataset.at))}`; });
@@ -583,6 +594,7 @@ function watch(id, slug, resumed = false) {
     if (!still()) return;
     for (const ev of got.events) {
       after = ev.seq;
+      began = Math.min(began, Date.parse(ev.at) || began);   // the draft's own start, not when this page began watching
       const key = `${ev.label}`;
       lastAt = Date.parse(ev.at) || Date.now();
       lastWhat = `${(START[ev.kind] || "Done:")} ${ev.label}`.slice(0, 80);
@@ -630,9 +642,9 @@ function result(slug, r) {
     r.to_check.length ? el("details", {}, el("summary", {}, "Not auto-verified: read these yourself"),
       el("ul", {}, r.to_check.map((t) => el("li", {}, t)))) : null,
     el("div", { class: "actions" },
-      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, "Download unapproved draft")));
+      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, r.decision === "approved" ? "Download" : "Download unapproved draft")));
   say(box);
-  if (!S.queue.length) {
+  if (!S.queue.length && !r.decision) {
     say(p("Shall we go through it? Send “Review” and I'll take you through the flagged items, then you approve or reject."));
     suggest("Review");
   }
