@@ -64,7 +64,12 @@ async function api(path, opts = {}) {
   if (res.ok) return res.headers.get("content-type")?.includes("json") ? res.json() : res;
   let body = null;
   try { body = await res.json(); } catch { /* not JSON */ }
-  const card = body?.detail?.card || { title: "That didn't work", tone: "error",
+  // a bare "Not Found" is a route the running server doesn't have: it was started before this page's code
+  const stale = res.status === 404 && body?.detail === "Not Found" && { title: "Restart the assistant's server", tone: "info",
+    why: "This page is newer than the server that is running, so the server can't do this yet.",
+    fix: ["Stop the server in its terminal with Ctrl+C.", "Start it again with the command below, then reload this page."],
+    command: "python -m uvicorn server:app --port 8010", actions: [{ label: "Reload", do: "reload" }] };
+  const card = body?.detail?.card || stale || { title: "That didn't work", tone: "error",
     why: typeof body?.detail === "string" ? body.detail : `The server answered ${res.status}.`, fix: ["Try again."] };
   throw { card };
 }
@@ -320,9 +325,7 @@ async function beginSegment(slug) {
   await saved;
   let got;
   try { got = await api(`/api/history/${slug}?exclude=${mine}`); } catch (err) {
-    if (still() && S.cid === mine) problem({ title: `I couldn't load earlier ${title(slug)} chats`, tone: "info", fix: ["Your new work here is still saved."], ...(err.card.why === "Not Found"
-      ? { why: "The assistant's server is older than this page and doesn't keep history yet.", fix: ["Stop the server in its terminal and start it again."], command: "python -m uvicorn server:app --port 8010" }
-      : { why: err.card.why }) });
+    if (still() && S.cid === mine) fail(err);
     return;
   }
   const kept = got.conversations?.filter((c) => worthKeeping(c.html));
