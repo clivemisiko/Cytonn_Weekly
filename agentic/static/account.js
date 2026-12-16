@@ -134,10 +134,10 @@ async function enter() {
   if (!s.user) return signInPage(s.no_accounts);
   ME = s.user;
   if (ME.role === "reviewer") return assignmentsPage();
-  $("#rail-account").replaceChildren(
-    el("p", { class: "rail-who" }, `${ME.name} · ${ME.role}`),
-    ME.role === "admin" ? [el("button", { type: "button", class: "rail-link", onclick: assignmentsPage }, "Assignments"), el("button", { type: "button", class: "rail-link", onclick: adminPage }, "Admin")] : null,
-    el("button", { type: "button", class: "rail-link", onclick: signOut }, "Sign out"));
+  const link = (text, onclick) => el("button", { type: "button", class: "rail-link", onclick }, text);
+  // spread, not nested: replaceChildren writes an array or a null out as text
+  $("#rail-account").replaceChildren(el("p", { class: "rail-who" }, `${ME.name} · ${ME.role}`),
+    ...(ME.role === "admin" ? [link("Assignments", assignmentsPage), link("Admin", adminPage)] : []), link("Sign out", signOut));
   await boot();
   const section = new URLSearchParams(location.search).get("section");
   if (section && S.plan?.sections.some((x) => x.slug === section)) introduce(section);
