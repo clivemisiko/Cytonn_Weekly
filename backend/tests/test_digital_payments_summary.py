@@ -134,7 +134,7 @@ def test_four_highlights_in_order_with_numerals_headlines_and_paragraphs(db, tmp
     heads = ["Visa announces a thing", "Mastercard announces a thing",
              "American Express announces a thing", "PayPal announces a thing"]
     assert all(h in lines for h in heads) and not any(ln[:3] in ("I. ", "II.", "III", "IV.") for ln in lines)
-    assert "During the week, Mastercard paid $5 million for a thing." in lines  # $ survives untouched
+    assert "During the week, Mastercard paid USD 5.0 mn for a thing." in lines  # house style: USD, mn, one decimal
     order = [lines.index(h) for h in heads] + [lines.index("Digital Payments Stock Performance"),
                                               next(i for i, ln in enumerate(lines) if ln.startswith("The stocks are currently"))]
     assert order == sorted(order)

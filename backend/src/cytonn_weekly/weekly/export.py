@@ -41,7 +41,7 @@ from docx.shared import Inches, Pt, RGBColor
 from cytonn_weekly import paths
 from cytonn_weekly.charts import store as chart_store
 from cytonn_weekly.charts.block import PROVENANCE, team_chart_chosen
-from cytonn_weekly.common.plain_style import report_text, scrub_dashes
+from cytonn_weekly.common.plain_style import house_numbers, report_text, scrub_dashes
 from cytonn_weekly.common.word_layout import (
     apply_report_look,
     executive_summary,
@@ -243,12 +243,13 @@ def _plain(text: str) -> str:
     return _BOLD.sub(r"\1", text).replace("*", "")
 
 
-def _add_text(doc, body_md: str) -> None:
+def _add_text(doc, body_md: str, numbers: bool = False) -> None:
     """Paragraphs and "- " bullets of a block's text, printed as plain report text.
 
     The published report prints no source links, "[n]" markers or Sources list in its narrative (Clive, 16 Dec 2026:
-    analysts were removing them by hand), so each inline link keeps only its phrase (see ``report_text``)."""
-    text = report_text(body_md or "")
+    analysts were removing them by hand), so each inline link keeps only its phrase (see ``report_text``).  ``numbers``
+    (drafted pieces only) also puts figures in house style: mn, bn, USD, Kshs, one decimal place, percentages too."""
+    text = report_text(body_md or "", numbers=numbers)
 
     def para(line: str, style: Optional[str] = None) -> None:
         doc.add_paragraph(_plain(line), style=style)
@@ -443,20 +444,20 @@ def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path
             _add_table_block(doc, block)
         elif kind == "narrative" and block.get("outlook"):   # Real Estate's closing outlook: bold italic, as the issue prints it
             first = len(doc.paragraphs)
-            _add_text(doc, block.get("body_md") or "")
+            _add_text(doc, block.get("body_md") or "", numbers=True)
             for para in doc.paragraphs[first:]:
                 if not para.text.startswith("Sources:") and not para.text.startswith("["):
                     for run in para.runs:
                         run.bold = run.italic = True
         elif kind == "narrative" and block.get("role"):
-            _add_text(doc, block.get("body_md") or "")   # a Focus part: a section's heading is its group_heading, printed above
+            _add_text(doc, block.get("body_md") or "", numbers=True)   # a Focus part: a section's heading is its group_heading, printed above
         elif kind == "narrative":
-            headline = block.get("headline") or block.get("topic") or ""
+            headline = house_numbers(block.get("headline") or block.get("topic") or "")
             if block.get("group"):   # a Real Estate story under its group: "a. <headline>"
                 doc.add_heading(f"{block['numeral']}. {headline}", level=3)
             else:
                 doc.add_heading(headline, level=2)
-            _add_text(doc, block.get("body_md") or "")
+            _add_text(doc, block.get("body_md") or "", numbers=True)
         elif kind == "computed" and block.get("role") == "contents":
             _add_text(doc, block["body_md"])   # the Focus's contents list: plain lines, one per paragraph
         elif kind == "computed":
@@ -517,8 +518,8 @@ def _add_digital_payments(doc, section: dict[str, Any]) -> None:
     outlook = section.get("outlook") or {}
     for item in section.get("items", []):
         if item.get("kind") == "highlight":
-            doc.add_heading(item.get("headline", ""), level=2)
-            _add_text(doc, item.get("body_md") or item.get("body") or "")
+            doc.add_heading(house_numbers(item.get("headline", "")), level=2)
+            _add_text(doc, item.get("body_md") or item.get("body") or "", numbers=True)
         elif item.get("kind") == "stock_table":
             title_line(doc, TABLE_TITLE)
             rows = item.get("rows", [])

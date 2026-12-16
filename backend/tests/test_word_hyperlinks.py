@@ -124,7 +124,7 @@ def test_a_real_estate_export_prints_its_sources_as_plain_words_with_no_links():
     assert sum(len(p._p.findall(qn("w:hyperlink"))) for p in paras) == 0
     assert not [r for r in doc.part.rels.values() if r.reltype == RT.HYPERLINK]
     text = [p.text for p in paras]
-    assert "The county recovered public land valued at Sh40 million. Streamlinefeed reported more." in text
+    assert "The county recovered public land valued at Kshs 40.0 mn. Streamlinefeed reported more." in text
     assert not any(p.text.startswith("Sources:") for p in paras)
 
 
