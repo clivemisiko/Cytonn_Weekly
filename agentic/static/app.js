@@ -632,8 +632,8 @@ function readyCard() {
   const extras = S.optional.filter((a) => !S.skipped.has(askKey(a)));
   say(el("div", { class: "card" }, el("h3", {}, skipped.length ? "Ready, with gaps" : "Everything I need is in"),
     p(skipped.length ? `You skipped ${skipped.map((a) => a.label).join(", ")}. I'll draft anyway and mark those parts missing.`
-      : `I have what ${title(S.section)} needs. Shall I draft it?`), tracker(2),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: () => draft() }, "Draft now"),
+      : `I have what ${title(S.section)} needs.`), p("Send “Draft it” when you're ready."), tracker(2),
+    el("div", { class: "actions" },
       !S.extras && extras.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.extras = true; nextAsk(); } }, `Add optional extras (${extras.length})`) : null,
       skipped.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.skipped.clear(); S.extras = false; nextAsk(); } }, "Go back to what I skipped") : null)));
   offerLink();
@@ -647,6 +647,7 @@ const END = { source_finished: "ok", piece_finished: "ok", check_finished: "ok",
 
 async function draft(slug = S.section) {
   if (slug !== S.section) return start(slug).then(() => {});
+  $("#ask-chat").value = "";   // the “Draft it” waiting there has been acted on
   let got;
   try {
     got = await api(`/api/draft/${S.week}/${slug}`, { method: "POST" });
