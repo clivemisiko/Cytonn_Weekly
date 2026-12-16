@@ -217,6 +217,13 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
         elif entry["key"] in items:
             optional.append(_form_ask(items[entry["key"]], entry["why"], False))
     out = sorted(required, key=lambda a: a["kind"] != "upload")
+    # The analysts' workbook holds most of what would otherwise be typed, so it is asked for first, even where the engine calls it optional.
+    book = next((a for a in optional if a["kind"] == "upload" and a["key"].endswith("workbook")), None)
+    if book:
+        optional.remove(book)
+        out.insert(0, {**book, "lead": True, "why": "Drop it and what it holds, such as the fund table, is filled in from it and not asked again. "
+                       "Skip it and I'll ask for those figures one by one.",
+                       "help": "A figure you type that differs from the workbook is flagged in the draft."})
     if confirm:
         out.insert(sum(a["kind"] == "upload" for a in out), {"kind": "confirm", "required": True, "items": confirm,
                                                             "label": "Values carried from last week"})

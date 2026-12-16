@@ -135,3 +135,11 @@ def test_a_second_click_follows_the_running_draft(client, monkeypatch):
         assert c.get("/api/active").json()["id"] == first["id"]
     finally:
         gate.set()
+
+
+def test_the_fixed_income_workbook_is_asked_for_first(client):
+    _, c = client
+    asks = c.get(f"/api/asks/{friday()}/fixed_income").json()
+    first = asks["asks"][0]
+    assert first["key"] == "fi_workbook" and first["kind"] == "upload" and first["required"] is False
+    assert all(a.get("key") != "fi_workbook" for a in asks["optional"])

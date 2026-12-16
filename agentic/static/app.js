@@ -159,7 +159,7 @@ function need(s) {
 
 function drawStarters() {
   const order = [...S.plan.sections].sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length));
-  const cards = order.map((s) => el("button", { type: "button", class: "starter", onclick: () => start(s.slug) },
+  const cards = order.map((s) => el("button", { type: "button", class: "starter", onclick: () => introduce(s.slug) },
     s.slug === S.plan.suggested ? el("span", { class: "badge" }, "Quickest start") : null,
     el("span", { class: "ico" }, icon(s.icon)), el("span", {}, el("b", {}, s.title), el("small", {}, need(s)))));
   const left = order.filter((s) => !s.drafted).length;
@@ -172,7 +172,7 @@ function drawStarters() {
 
 function drawRail() {
   $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
-    el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => start(s.slug) },
+    el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
       el("span", { class: `dot ${s.drafted ? "done" : s.needs.length ? "needs" : "ready"}`, "aria-hidden": "true" }), s.title,
       el("small", {}, s.drafted ? "drafted" : s.needs.length ? `needs ${s.needs.length}` : "ready")))));
 }
@@ -182,7 +182,7 @@ function drawChips(slug) {
   $("#chips").replaceChildren(...S.plan.sections.map((s) => el("button", { type: "button", class: "chip", role: "tab",
     "aria-selected": s.slug === slug ? "true" : "false", onclick: () => drawChips(s.slug) }, s.title)));
   const s = S.plan.sections.find((x) => x.slug === slug);
-  const row = (text, tag, cls) => el("li", {}, el("button", { type: "button", onclick: () => start(s.slug) }, el("span", {}, text), el("span", { class: `tag ${cls}` }, tag)));
+  const row = (text, tag, cls) => el("li", {}, el("button", { type: "button", onclick: () => introduce(s.slug) }, el("span", {}, text), el("span", { class: `tag ${cls}` }, tag)));
   $("#rows").replaceChildren(
     el("li", {}, el("div", {}, el("span", { class: "muted" }, s.blurb))),
     ...s.fetches.map((f) => row(f, "I fetch this", "")),
@@ -201,13 +201,29 @@ function goHome() {
 
 // ---------- a section: prepare, ask, draft ------------------------------------------------------------------------------
 
+const scoped = (slug) => { $("#ask-chat").placeholder = S.all ? 'Type an answer, or "skip", "draft", "download"…' : `Type an answer for ${title(slug)}, or "skip", "draft", "download"…`; };
+
+// Pressing a section opens its chat and says what will happen; nothing is fetched or drafted until the analyst presses Start.
+function introduce(slug) {
+  stopPoll();
+  Object.assign(S, { all: false, convo: S.convo + 1, section: slug, active: null, skipped: new Set(), extras: false });
+  $("#home").hidden = true; $("#chat").hidden = false;
+  thread().replaceChildren(); me(`Let's do ${title(slug)}`);
+  drawRail(); scoped(slug);
+  const s = S.plan.sections.find((x) => x.slug === slug);
+  say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
+    el("p", { class: "muted" }, `When you press Start I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`),
+    el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: (e) => { e.currentTarget.parentNode.remove(); start(slug, true); } }, "Start"),
+      el("button", { type: "button", class: "ghost", onclick: goHome }, "Back to all sections")));
+}
+
 // A section's chat is for that section alone. Only "Draft them all" (S.all) walks from one section to the next, and only the
 // home screen's message box or the rail start another section.
 async function start(slug, quiet = false, chain = false) {
   stopPoll();
   if (!chain) S.all = false;
   S.convo++;
-  $("#ask-chat").placeholder = S.all ? 'Type an answer, or "skip", "draft", "download"…' : `Type an answer for ${title(slug)}, or "skip", "draft", "download"…`;
+  scoped(slug);
   const still = current();
   Object.assign(S, { section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
@@ -248,7 +264,7 @@ const askKey = (a) => `${a.kind}:${a.key || a.label}`;
 
 function nextAsk(first = false) {
   if (S.activeBox) { S.activeBox.inert = true; S.activeBox.classList.add("answered"); S.activeBox = null; }
-  const left = pending().filter((a) => S.extras || a.required || a.kind === "snips");
+  const left = pending().filter((a) => S.extras || a.required || a.lead || a.kind === "snips");
   S.active = left[0] || null;
   if (!S.active) return readyCard();
   if (first) {
