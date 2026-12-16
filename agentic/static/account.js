@@ -17,10 +17,12 @@ function screen(page, ...content) {
 }
 function closeScreen() { closePanel(); $("#screen").hidden = true; document.querySelector(".shell").inert = false; }
 
-// The job aid and the light/dark switch, on every page that covers the chat.
+// The tour and the light/dark switch, on every page that covers the chat.
 function pageTools() {
   const label = () => $("#theme").textContent;
-  return [el("button", { type: "button", class: "ghost screen-aid", "data-do": "aid" }, "Job aid"),
+  const tour = el("button", { type: "button", class: "ghost screen-aid", "data-do": "tour" });
+  tour.append($('.top-btn[data-do="tour"] svg').cloneNode(true), "Take a tour");   // the header's compass
+  return [tour,
     el("button", { type: "button", class: "ghost screen-theme", onclick: (e) => { $("#theme").click(); e.target.textContent = label(); } }, label())];
 }
 
