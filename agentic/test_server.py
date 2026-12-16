@@ -41,10 +41,10 @@ def test_never_the_hosted_database():
     assert os.environ["CYTONN_DATABASE_URL"] == ""
 
 
-def test_plan_covers_the_four_sections(client):
+def test_plan_covers_the_five_sections(client):
     _, c = client
     got = c.get(f"/api/plan/{friday()}").json()
-    assert [s["slug"] for s in got["sections"]] == ["fixed_income", "equities", "digital_payments", "real_estate"]
+    assert [s["slug"] for s in got["sections"]] == ["fixed_income", "equities", "real_estate", "digital_payments", "focus"]
     assert got["suggested"] in {s["slug"] for s in got["sections"]}
     fi = next(s for s in got["sections"] if s["slug"] == "fixed_income")
     assert "CBK Weekly Bulletin" not in fi["needs"]   # the tool fetches it, so it is never counted as an ask
@@ -80,7 +80,7 @@ def test_wrong_file_is_a_card(client):
 
 def test_unknown_section_and_lost_draft(client):
     _, c = client
-    assert c.get(f"/api/asks/{friday()}/focus").json()["detail"]["card"]["title"] == "I don't draft that section"
+    assert c.get(f"/api/asks/{friday()}/summary").json()["detail"]["card"]["title"] == "I don't draft that section"
     assert c.get("/api/draft/nope").json()["detail"]["card"]["title"] == "I lost track of that draft"
 
 
@@ -158,7 +158,7 @@ def test_a_sections_conversations_are_kept_and_listed(client):
     assert [r["html"] for r in rows] == ["<li>hello again</li>"]
     assert c.get("/api/history/equities?exclude=abcd1234efgh").json()["conversations"] == []
     assert c.post("/api/history/equities/NOT VALID", json={"html": "x"}).status_code == 422
-    assert c.get("/api/history/focus").json()["detail"]["card"]["title"] == "I don't draft that section"
+    assert c.get("/api/history/summary").json()["detail"]["card"]["title"] == "I don't draft that section"
 
 
 def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
@@ -231,3 +231,41 @@ def test_cbk_page_checks_on_request_keeps_history_and_the_watch_is_off(client, m
     assert c.get("/api/notice/tbill/2026-12-14.docx").content == b"docx"
     assert c.get("/api/notice/tbill/2026-12-07.docx").status_code == 404
     assert (mmf.ROOT.parent / "notices").is_dir()   # the shared folder, here a temporary one
+
+
+def test_focus_asks_for_the_topic_then_keeps_it(client):
+    _, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert c.get(f"/api/asks/{week}/focus").json()["asks"][0]["kind"] == "topic"
+    assert c.post(f"/api/focus/{week}", json={"text": "  "}).status_code == 422
+    got = c.post(f"/api/focus/{week}", json={"text": "Affordable housing: Overview; Supply; Conclusion"}).json()
+    assert got["asks"] == [] and got["in_place"] == ["Topic: Affordable housing"]
+    parts = c.get(f"/api/sources/{week}/focus").json()
+    assert [p["sources"] for p in parts["pieces"]] == [0] * len(parts["pieces"])
+    assert c.post(f"/api/sources/{week}/focus", json={"subject": "nothing", "url": "https://example.com"}).status_code == 422
+
+
+def test_review_is_walked_and_only_then_approved(client):
+    server, c = client
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+    from cytonn_weekly.review import store as review_store
+
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    url = f"/api/review/{week}/digital_payments"
+    assert c.get(url).status_code == 404
+    review = make_review(tamper=True)
+    review.report_type, review.period = "weekly", server.period_of(server.week_of(week))
+    review_store.save_review(review, section="digital_payments", db_path=server.DB)
+    got = c.get(url).json()
+    assert got["flagged"] and got["decision"] is None
+    stale = c.post(url + "/item", json={"run_id": got["run_id"] + 1, "index": 0, "action": "keep"})
+    assert stale.status_code == 409
+    first = got["flagged"][0]
+    after = c.post(url + "/item", json={"run_id": got["run_id"], "index": first["index"], "action": "fix", "text": "wrong price"}).json()
+    assert after["flagged"][0]["resolution"] == "fix_needed"
+    unseen = c.post(url + "/decide", json={"run_id": after["run_id"], "decision": "approved", "flagged": 0})
+    assert unseen.status_code == 409
+    done = c.post(url + "/decide", json={"run_id": after["run_id"], "decision": "approved", "flagged": len(after["flagged"])}).json()
+    assert done["decision"] == "approved"
+    assert c.post(url + "/decide", json={"run_id": done["run_id"], "decision": "rejected"}).status_code == 409

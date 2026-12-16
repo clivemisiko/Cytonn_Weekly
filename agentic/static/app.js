@@ -365,6 +365,7 @@ function askCard(a) {
     a.help ? p(a.help) : null, a.source ? el("p", { class: "src" }, `Where the team reads it: ${a.source}${a.used_in ? ` · used in ${a.used_in}` : ""}`) : null];
   const box = el("div", { class: "card" }, ...head);
   if (a.kind === "upload") box.append(uploadZone(a), askButtons());
+  else if (a.kind === "topic") box.append(el("p", { class: "src" }, "Type it in the message box below."));
   else if (a.kind === "confirm") box.append(confirmBody(a));
   else if (a.kind === "field") box.append(fieldBody(a));
   else if (a.kind === "table") box.append(a.mode === "paste" ? pasteBody(a) : gridBody(a));
@@ -520,6 +521,7 @@ function readyCard() {
     el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: () => draft() }, "Draft now"),
       !S.extras && extras.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.extras = true; nextAsk(); } }, `Add optional extras (${extras.length})`) : null,
       skipped.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.skipped.clear(); S.extras = false; nextAsk(); } }, "Go back to what I skipped") : null)));
+  offerLink();
   suggest("Draft it");
 }
 
@@ -602,16 +604,19 @@ function result(slug, r) {
       el("div", { class: "stat ok" }, el("b", {}, c.clean), "matched their sources"),
       el("div", { class: "stat flag" }, el("b", {}, c.flagged), "flagged for you"),
       el("div", { class: "stat eye" }, el("b", {}, c.not_auto_verified), "to check by eye")),
-    r.flagged.length ? el("details", { open: true }, el("summary", {}, "What I flagged"),
+    r.flagged.length ? el("details", {}, el("summary", {}, "What I flagged"),
       el("ul", {}, r.flagged.map((f) => el("li", {}, el("b", {}, f.ref), f.why ? `: ${f.why}` : "")))) : null,
     r.missing.length ? el("details", {}, el("summary", {}, `Parts I couldn't write (${r.missing.length})`),
       el("ul", {}, r.missing.map((m) => el("li", {}, el("b", {}, m.title), m.reason ? `: ${m.reason}` : "")))) : null,
     r.to_check.length ? el("details", {}, el("summary", {}, "Not auto-verified: read these yourself"),
       el("ul", {}, r.to_check.map((t) => el("li", {}, t)))) : null,
     el("div", { class: "actions" },
-      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, "Download Word file"),
-      el("button", { type: "button", class: "ghost", onclick: () => draft(slug) }, "Redraft")));
+      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, "Download unapproved draft")));
   say(box);
+  if (!S.queue.length) {
+    say(p("Shall we go through it? Send “Review” and I'll take you through the flagged items, then you approve or reject."));
+    suggest("Review");
+  }
   const next = S.queue.shift();
   if (next) { say(p(`Next up: ${title(next)}.`)); start(next, true, true); return; }
   if (S.all) say(p("That's every section drafted. Download each one's Word file from the rail."));
@@ -626,6 +631,7 @@ async function checkDownload(e, href) {
     const name = /filename="?([^";]+)/.exec(res.headers.get("content-disposition") || "")?.[1] || "cytonn-weekly.docx";
     const a = el("a", { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
+    toast(`Downloaded ${name}`);
     say(p(`Downloaded ${name}. Review it before it goes anywhere.`));
   } catch (err) { fail(err); }
 }
@@ -643,6 +649,7 @@ function doAll() {
 // ---------- the message box -------------------------------------------------------------------------------------------------
 
 const INTENTS = [
+  [/\bfocus\b/i, "focus"],
   [/\b(fixed|income|fi|bonds?|bills?|t-?bill|cbk)\b/i, "fixed_income"],
   [/\b(equit\w*|nse|stocks?|shares?|nasi)\b/i, "equities"],
   [/\b(digital|payments?|dp|visa|mastercard|paypal)\b/i, "digital_payments"],
@@ -659,6 +666,18 @@ async function heard(text) {
   const tool = fromHome && [["mmf", /\b(mmf|money market|fund ranking|ranking)\b/i], ["tbill", /\bt[- ]?bills?\b/i], ["tbond", /\bt[- ]?bonds?\b/i]].find(([, re]) => re.test(t));
   if (tool) { me(t); return openTool(tool[0], true); }
   const a = S.active;
+  const inSection = S.section && !fromHome;
+  if (inSection && reviewing() && reviewHeard(t)) return me(t);
+  if (inSection && S.link?.section === S.section && /^\d+$/.test(t)) {
+    me(t);
+    const piece = S.link.pieces[Number(t) - 1];
+    return piece ? sendLink(piece.subject) : say(p("That number isn't on the list. Type one of the numbers above."));
+  }
+  if (inSection && /^https?:\/\/\S+$/i.test(t)) { me(t); return addLink(t); }
+  if (inSection && /^review\b/i.test(t)) { me(t); return reviewOpen(); }
+  if (inSection && /^redraft\b/i.test(t)) { me(t); return draft(); }
+  if (inSection && S.section === "focus" && /^topic\b/i.test(t)) { me(t); return saveTopic(t.replace(/^topic\b[\s:]*/i, "")); }
+  if (a && a.kind === "topic" && !/^(skip|help|download)\b/i.test(t)) { me(t); return saveTopic(t); }
   if (a && a.kind === "field" && !/^(skip|draft|help|download)\b/i.test(t)) {
     me(t); return saveForm({ fields: { [a.key]: t } }, `Saved ${a.label}: ${t}${a.unit || ""}.`);
   }
@@ -669,6 +688,7 @@ async function heard(text) {
   if (!here && /\b(all|everything|whole)\b/i.test(t)) return doAll();
   if (/\b(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page. Close it whenever you're ready.")); }
   if (/\b(download|word)\b/i.test(t)) {
+    if (/\b(whole|all|report)\b/i.test(t)) return checkDownload(new Event("click"), `/api/download/${S.week}/all`);
     if (!S.section) return say(p("Which section's Word file? Say the section, for example “equities”."));
     return checkDownload(new Event("click"), `/api/download/${S.week}/${S.section}`);
   }

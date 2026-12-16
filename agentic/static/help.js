@@ -112,6 +112,12 @@ for (const [kind, name] of [["tbill", "T-bills"], ["tbond", "T-bonds"]]) {
   };
 }
 
+AIDS.section.does.push(
+  { what: "Review it with me", how: "Send “review”. I show each flagged item; answer “keep”, “needs fixing” and a note, “change to” and your wording, “remove” or “skip”. Then “approve” or “reject”." },
+  { what: "Add a source", how: "Before drafting, paste a link into the message box and say which part it is for. The production model reads it; the local model does not." });
+AIDS.section.watch.push("A file downloaded before approval says it is a draft for review.",
+  "Focus of the Week: I keep the team's structure and collect research notes. I don't write the Focus text; you do.");
+
 const HELP = { opener: null, step: 0, steps: [], onKey: null };
 const pageKey = () => ($("#home").hidden ? (S.tool || "section") : "picker");
 const onScreen = (n) => !!n && n.getClientRects().length > 0;

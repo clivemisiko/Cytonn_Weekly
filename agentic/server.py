@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -25,6 +26,7 @@ sys.path.insert(0, str(HERE))
 import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+from fastapi.concurrency import run_in_threadpool  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from cytonn_weekly import env, paths, report_sections, sections  # noqa: E402
@@ -45,9 +47,13 @@ from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text, latest_friday  # noqa: E402
+from cytonn_weekly.common import sources as source_store  # noqa: E402
+from cytonn_weekly.focus.review_run import clean_sections, clean_topic  # noqa: E402
+from cytonn_weekly.source_pieces import pieces_for  # noqa: E402
 
 import mmf  # noqa: E402
 import notices  # noqa: E402
+import review_chat  # noqa: E402
 
 log = logging.getLogger("agentic")
 
@@ -59,7 +65,7 @@ EXPORTS = DATA / "exports"
 MAX_HISTORY = 800_000   # one conversation's saved page, in characters
 MAX_UPLOAD = 30 * 1024 * 1024   # the main API's limit
 
-# The four sections the assistant drafts, in the issue's order.  "fetches" is what the engine reads by itself for each one.
+# The five sections the assistant drafts, in the issue's order.  "fetches" is what the engine reads by itself for each one.
 SECTIONS: dict[str, dict[str, Any]] = {
     "fixed_income": {"title": "Fixed Income", "icon": "trend",
                      "blurb": "T-bills, T-bonds, money markets, Eurobonds and government borrowing.",
@@ -68,12 +74,15 @@ SECTIONS: dict[str, dict[str, Any]] = {
     "equities": {"title": "Equities", "icon": "bars",
                  "blurb": "NSE indices, turnover, foreign flows, movers and the banks and insurers.",
                  "fetches": ["NSE daily price list", "CBK exchange rates", "Listed banks' and insurers' own websites"]},
-    "digital_payments": {"title": "Digital Payments", "icon": "card",
-                         "blurb": "The payments stocks table, four highlights and the outlook.",
-                         "fetches": ["Prices and forward P/E from Yahoo Finance", "Company investor-relations pages"]},
     "real_estate": {"title": "Real Estate", "icon": "home",
                     "blurb": "Sector news from your snips, plus the NSE Ibuka REITs.",
                     "fetches": ["NSE Ibuka REIT prices"]},
+    "digital_payments": {"title": "Digital Payments", "icon": "card",
+                         "blurb": "The payments stocks table, four highlights and the outlook.",
+                         "fetches": ["Prices and forward P/E from Yahoo Finance", "Company investor-relations pages"]},
+    "focus": {"title": "Focus of the Week", "icon": "trend",
+              "blurb": "The team's structure and research notes on your topic. You write the text.",
+              "fetches": ["Research on each section of your topic", "The carried disclaimer"]},
 }
 
 
@@ -168,8 +177,8 @@ def week_of(text: str) -> Week:
 
 def section_of(slug: str) -> str:
     if slug not in SECTIONS:
-        raise refuse(404, card("I don't draft that section", f"{slug!r} is not one of my four sections.",
-                               ["Pick Fixed Income, Equities, Digital Payments or Real Estate."], tone="warn",
+        raise refuse(404, card("I don't draft that section", f"{slug!r} is not one of my five sections.",
+                               ["Pick Fixed Income, Equities, Real Estate, Digital Payments or Focus of the Week."], tone="warn",
                                actions=[{"label": "Show sections", "do": "home"}]))
     return slug
 
@@ -192,6 +201,17 @@ TOOLS = ("mmf", "tbill", "tbond")   # the pages that are not a weekly section; e
 
 def history_key(slug: str) -> str:
     return slug if slug in TOOLS else section_of(slug)
+
+
+def focus_file(week: Week) -> Path:
+    return DATA / "focus" / f"{week.ending.isoformat()}.json"
+
+
+def focus_of(week: Week) -> dict[str, str]:
+    try:
+        return json.loads(focus_file(week).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def period_of(week: Week) -> str:
@@ -226,6 +246,11 @@ def _upload_ask(entry: dict[str, Any], required: bool) -> dict[str, Any]:
 def asks_for(section: str, week: Week) -> dict[str, Any]:
     """What I still need from the analyst for this section and week, in the order I ask it: uploads, then values carried from
     last week to confirm, then what is typed, then the optional extras."""
+    if section == "focus":   # no uploads or form: only the topic, then (optionally) the team's section titles
+        topic = focus_of(week).get("topic")
+        ask = [] if topic else [{"kind": "topic", "key": "topic", "required": True, "label": "This week's Focus topic",
+                                 "why": "Type the topic. To give the section titles too, add a colon and separate them with semicolons."}]
+        return {"asks": ask, "optional": [], "fetched": [], "in_place": [f"Topic: {topic}"] if topic else []}
     status = week_status(section, week)
     groups = status["groups"]
     form = analyst.status(week, ROOT, section) if section in analyst.WORKBOOKS else None
@@ -307,6 +332,9 @@ def work(d: Draft) -> None:
             fetch_cbk_tables(d.week, d.log)
         ctx = DraftContext(report_type=WEEKLY, period=period_of(d.week), db_path=DB, week_ending=d.week.ending,
                            inputs_root=ROOT, on_event=d.log)
+        if d.section == "focus":
+            saved = focus_of(d.week)
+            ctx.topic, ctx.sections = saved.get("topic"), tuple(clean_sections(saved.get("sections")) if saved.get("sections") else ())
         review = spec.build(ctx)
         review.report_type, review.period = WEEKLY, ctx.period   # a weekly build knows nothing of report types (api/deps.py stamp)
         review_store.save_review(review, section=d.section, db_path=DB)
@@ -429,6 +457,46 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                     problems.append(card(f"{got['label']}: not fetched", got["detail"],
                                          ["I'll ask you to type it instead, or the draft marks it missing."], tone="warn"))
         return {"done": done, "problems": problems, **asks_for(section, week)}
+
+    @app.post("/api/focus/{week_ending}")
+    async def focus(week_ending: str, request: Request) -> dict[str, Any]:
+        week = week_of(week_ending)
+        topic, _, titles = str((await request.json()).get("text", "")).partition(":")
+        titles = "\n".join(t.strip() for t in titles.split(";") if t.strip())
+        try:
+            saved = {"topic": clean_topic(topic), "sections": titles}
+            if titles:
+                clean_sections(titles)
+        except ValueError as exc:
+            raise refuse(422, card("I can't use that topic", str(exc).capitalize() + ".", ["Type the topic again."], tone="warn"))
+        focus_file(week).parent.mkdir(parents=True, exist_ok=True)
+        focus_file(week).write_text(json.dumps(saved), encoding="utf-8")
+        return asks_for("focus", week)
+
+    def pieces(week: Week, section: str) -> list[Any]:
+        saved = focus_of(week)
+        titles = clean_sections(saved["sections"]) if section == "focus" and saved.get("sections") else []
+        if section == "real_estate":
+            return []   # written from the snips, nothing is searched
+        return pieces_for(WEEKLY, period_of(week), section, sections=titles, today=week.ending) or []
+
+    @app.get("/api/sources/{week_ending}/{section}")
+    def list_sources(week_ending: str, section: str) -> dict[str, Any]:
+        week = week_of(week_ending)
+        return {"reads": _provider() == "bedrock",
+                "pieces": [{"subject": p.subject, "sources": len(source_store.list_for(p.subject, p.end))} for p in pieces(week, section_of(section))]}
+
+    @app.post("/api/sources/{week_ending}/{section}")
+    async def add_source(week_ending: str, section: str, request: Request) -> dict[str, Any]:
+        week, body = week_of(week_ending), await request.json()
+        piece = next((p for p in pieces(week, section_of(section)) if p.subject == body.get("subject")), None)
+        if piece is None:
+            raise refuse(422, card("I don't know which part that link is for", "Pick one of the parts I listed.", ["Type its number."], tone="warn"))
+        try:
+            added = await run_in_threadpool(source_store.fetch_page, str(body.get("url", "")), piece.subject, piece.end)
+        except source_store.SourceError as exc:
+            raise refuse(422, card("I couldn't take that link", str(exc), ["Check the address and paste it again."], tone="warn"))
+        return {"host": added.meta().get("host", ""), "subject": piece.subject, "reads": _provider() == "bedrock"}
 
     @app.get("/api/asks/{week_ending}/{section}")
     def asks(week_ending: str, section: str) -> dict[str, Any]:
@@ -567,7 +635,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
 
     @app.get("/api/download/{week_ending}/{section}")
     def download(week_ending: str, section: str) -> FileResponse:
-        week, section = week_of(week_ending), section_of(section)
+        week, section = week_of(week_ending), None if section == "all" else section_of(section)
         try:
             path = weekly_export.write_weekly_report(DB, period_of(week), EXPORTS, section=section, inputs_root=ROOT)
         except weekly_export.ExportNotAllowed as exc:
@@ -576,6 +644,10 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         return FileResponse(path, filename=path.name,
                             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
+    def where(week_ending: str, section: str) -> tuple[str, str]:
+        return section_of(section), period_of(week_of(week_ending))
+
+    review_chat.register(app, card, refuse, where, lambda: DB, lambda request, review, decision: None)
     mmf.register(app, card, refuse, lambda e: card("I couldn't read that snip", f"The reader couldn't get a fund table out of it ({user_message(e)}).", ["Send a clearer, tighter crop of just the table."], actions=[{"label": "Reload", "do": "reload"}]))
     notices.register(app, card, refuse, user_message)
     if notices.watching():
