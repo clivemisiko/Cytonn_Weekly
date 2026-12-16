@@ -226,7 +226,7 @@ function snapshot() {
 function flush() {
   clearTimeout(hist.timer); hist.timer = 0;
   const html = snapshot();
-  if (!html) return Promise.resolve();
+  if (!/class="msg me/.test(html || "")) return Promise.resolve();   // opened and left without a word: nothing to keep
   return fetch(`/api/history/${S.hsec}/${S.cid}`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ week_label: S.plan?.week_label || "", started: S.started, html }), keepalive: html.length < 60000 }).catch(() => {});
 }
@@ -259,14 +259,18 @@ async function beginSegment(slug) {
       : { why: err.card.why }) });
     return;
   }
-  if (!still() || S.cid !== mine || !got.conversations.length) return;
+  const kept = got.conversations?.filter((c) => /class="msg me/.test(c.html));
+  if (!still() || S.cid !== mine || !kept?.length) return;
   const top = document.createDocumentFragment();
-  got.conversations.forEach((c) => {
+  kept.forEach((c) => {
     const sep = el("li", { class: "hist-sep" }, el("span", {}, `${c.week_label ? `Week ending ${c.week_label}` : "Earlier"} · ${when(c.started)}`));
     const body = el("li", { class: "hist-body", inert: "" });
     body.append(cleanHtml(c.html));
     [sep, body].forEach((n) => { n.dataset.seg = "hist"; top.append(n); });
   });
+  const now = el("li", { class: "hist-now" }, el("span", {}, `New chat starts here · today, ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`));
+  now.dataset.seg = "hist";
+  top.append(now);
   const t = thread(), keep = t.scrollHeight - t.scrollTop;
   t.prepend(top);
   t.scrollTop = t.scrollHeight - keep;   // stay where the analyst is; the history is above, one scroll away
