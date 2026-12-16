@@ -6,14 +6,23 @@ let ME = null;
 const json = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const why = (err) => err?.card?.why || "That didn't work. Try again.";
 
-function screen(...content) {
+function screen(page, ...content) {
   const s = $("#screen");
+  closePanel();
+  s.dataset.page = page;
   s.replaceChildren(...content);
   s.hidden = false;
   document.querySelector(".shell").inert = true;
   s.querySelector("input, select, button")?.focus();
 }
-function closeScreen() { $("#screen").hidden = true; document.querySelector(".shell").inert = false; }
+function closeScreen() { closePanel(); $("#screen").hidden = true; document.querySelector(".shell").inert = false; }
+
+// The job aid and the light/dark switch, on every page that covers the chat.
+function pageTools() {
+  const label = () => $("#theme").textContent;
+  return [el("button", { type: "button", class: "ghost screen-aid", "data-do": "aid" }, "Job aid"),
+    el("button", { type: "button", class: "ghost screen-theme", onclick: (e) => { $("#theme").click(); e.target.textContent = label(); } }, label())];
+}
 
 function field(label, attrs) {
   const id = `f-${attrs.name}`;
@@ -29,10 +38,10 @@ function authPage(heading, lead, fields, button, onSubmit, ...after) {
     note.textContent = "";
     try { await onSubmit(Object.fromEntries(new FormData(form)), note); } catch (err) { note.textContent = why(err); }
   });
-  screen(el("div", { class: "auth" },
+  screen("signin", el("div", { class: "auth" },
     el("div", { class: "auth-brand" }, el("span", { class: "mark", "data-mark": "" }), el("h2", {}, "Cytonn Weekly"),
       el("p", {}, "The week's report, drafted with you. Every figure checked, nothing sent before you approve it.")),
-    form));
+    form, el("div", { class: "auth-tools" }, pageTools())));
   drawMarks();
 }
 
@@ -71,15 +80,25 @@ async function signOut() {
 
 // ---------- assignments and admin ------------------------------------------------------------------------------------------
 
-function panel(heading, lead, ...content) {
-  screen(el("div", { class: "desk" },
+function panel(page, heading, lead, ...content) {
+  const tab = (key, text, open) => el("button", { type: "button", "aria-current": key === page ? "page" : false, onclick: open }, text);
+  const tabs = [ME && ME.role !== "analyst" ? tab("assignments", "Assignments", assignmentsPage) : null,
+    ME?.role === "admin" ? tab("team", "Team", adminPage) : null,
+    ME?.role !== "reviewer" ? tab("downloads", "Downloads", downloadsPage) : null].filter(Boolean);
+  screen(page, el("div", { class: "desk" },
     el("header", { class: "desk-top" }, el("span", { class: "mark small", "data-mark": "" }), el("strong", {}, "Cytonn Weekly"),
-      el("span", { class: "desk-who" }, ME ? `${ME.name} · ${ME.role}` : ""),
-      ME?.role !== "reviewer" ? el("button", { type: "button", class: "ghost", onclick: closeScreen }, "Back to the chat") : null,
-      ME ? el("button", { type: "button", class: "ghost", onclick: signOut }, "Sign out") : null),
-    el("main", { class: "desk-main" }, el("h1", {}, heading), el("p", { class: "muted" }, lead), ...content)));
+      el("nav", { class: "desk-nav", "aria-label": "Pages" }, tabs),
+      el("div", { class: "desk-tools" }, pageTools(),
+        ME ? el("span", { class: "avatar", title: `${ME.name} · ${ME.role}`, role: "img", "aria-label": `${ME.name}, ${ME.role}` }, initialsOf(ME.name)) : null,
+        ME?.role !== "reviewer" ? el("button", { type: "button", class: "ghost", onclick: closeScreen }, "Back to the chat") : null,
+        ME ? el("button", { type: "button", class: "ghost", onclick: signOut }, "Sign out") : null)),
+    el("div", { class: "desk-hero" }, el("h1", {}, heading), el("p", {}, lead)),
+    el("main", { class: "desk-main" }, ...content)));
   drawMarks();
 }
+
+const initialsOf = (name) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+const longDay = (iso) => new Date(iso).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 async function downloadsPage() {
   let got;
@@ -88,7 +107,7 @@ async function downloadsPage() {
   const rows = got.files.map((f) => el("tr", {},
     el("td", {}, day(f.at, { hour: "2-digit", minute: "2-digit" })), el("td", {}, f.title), el("td", {}, day(f.week)),
     el("td", {}, el("div", { class: "desk-acts" }, el("a", { class: "ghost", href: `/api/downloads/${f.id}`, download: "", "aria-label": `Download ${f.name}` }, "Download")))));
-  panel("Downloads", "Every section Word file downloaded here, newest first. Each one is the version as it was that day.",
+  panel("downloads", "Downloads", "Every section Word file downloaded here, newest first. Each one is the version as it was that day.",
     rows.length ? el("div", { class: "desk-card" }, el("table", { class: "desk-table" },
       el("thead", {}, el("tr", {}, ["Downloaded", "Section", "Week ending", "File"].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rows)))
       : el("p", {}, "Nothing downloaded yet. A section's file appears here the first time you download it."));
@@ -107,9 +126,16 @@ async function assignmentsPage() {
         toast(done.emailed.length ? `${a.title} assigned and the analyst emailed` : done.not_emailed.length ? `${a.title} assigned, but the email didn't send` : "Assignment saved");
       } catch (err) { toast(why(err)); }
     });
-    return el("div", { class: "desk-card" }, el("h3", {}, a.title), select);
+    const state = el("p", { class: "desk-state" });
+    const show = () => {
+      state.textContent = select.value ? `With ${select.selectedOptions[0].textContent}` : "Waiting for someone";
+      state.classList.toggle("open", !select.value);
+    };
+    select.addEventListener("change", show);
+    show();
+    return el("div", { class: "desk-card" }, el("h3", {}, a.title), state, select);
   });
-  panel("Who drafts what", `For the week ending ${got.week_ending}. The person you choose is emailed a link to the draft page.`,
+  panel("assignments", "Who drafts what", `For the week ending ${longDay(got.week_ending)}. The person you choose is emailed a link to the draft page.`,
     got.analysts.length ? null : el("p", { class: "why" }, "No analyst accounts yet. An admin adds them under Admin."), el("div", { class: "desk-grid" }, cards));
 }
 
@@ -117,28 +143,28 @@ async function adminPage() {
   let got;
   try { got = await api("/api/auth/users"); } catch (err) { toast(why(err)); return; }
   const act = async (path, method, done) => { try { await api(path, { method }); toast(done); adminPage(); } catch (err) { toast(why(err)); } };
-  const rows = got.users.map((u) => el("tr", {}, el("td", {}, el("b", {}, u.name), el("br"), el("small", {}, u.email)), el("td", {}, el("span", { class: "tag" }, u.role)),
-    el("td", {}, u.password_set_at || u.invite_sent_at === null ? "Active" : "Invited"),
-    el("td", { class: "desk-acts" },
+  const rows = got.users.map((u) => el("tr", {}, el("td", {}, el("div", { class: "desk-person" }, el("span", { class: "avatar", "aria-hidden": "true" }, initialsOf(u.name)),
+      el("span", {}, el("b", {}, u.name), el("br"), el("small", {}, u.email)))), el("td", {}, el("span", { class: "tag" }, u.role)),
+    el("td", {}, u.password_set_at || u.invite_sent_at === null ? el("span", { class: "tag" }, "Active") : el("span", { class: "tag warn" }, "Invited")),
+    el("td", {}, el("div", { class: "desk-acts" },
       el("button", { type: "button", class: "ghost", onclick: () => act(`/api/auth/users/${u.user_id}/reset-password`, "POST", `Reset link sent to ${u.name}`) }, "Reset password"),
-      u.user_id !== ME.user_id ? el("button", { type: "button", class: "ghost", onclick: () => confirm(`Remove ${u.name}? They will no longer be able to sign in.`) && act(`/api/auth/users/${u.user_id}`, "DELETE", "Member removed") }, "Remove") : null)));
-  const form = el("form", { class: "desk-card desk-add" }, field("Name", { name: "name" }), field("Email", { name: "email", type: "email" }),
+      u.user_id !== ME.user_id ? el("button", { type: "button", class: "ghost", onclick: () => confirm(`Remove ${u.name}? They will no longer be able to sign in.`) && act(`/api/auth/users/${u.user_id}`, "DELETE", "Member removed") }, "Remove") : null))));
+  const form = el("form", { class: "desk-add" }, field("Name", { name: "name" }), field("Email", { name: "email", type: "email" }),
     el("label", { class: "auth-field" }, "Role", el("select", { name: "role" }, ["analyst", "reviewer", "admin"].map((r) => el("option", { value: r }, r)))),
     el("button", { type: "submit", class: "primary" }, "Add member"));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     try { await api("/api/auth/users", json("POST", Object.fromEntries(new FormData(form)))); toast("Member added"); adminPage(); } catch (err) { toast(why(err)); }
   });
-  panel("Team", "Add people by email; they get a link to set their password.", form,
-    el("div", { class: "desk-card" }, el("table", { class: "desk-table" }, el("thead", {}, el("tr", {}, ["Member", "Role", "Status", ""].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rows))));
+  panel("team", "Team", "Add people by email; they get a link to set their password.", el("div", { class: "desk-card" }, el("h3", {}, "Add a member"), form),
+    el("div", { class: "desk-card" }, el("h3", {}, `Members (${got.users.length})`), el("table", { class: "desk-table" }, el("thead", {}, el("tr", {}, ["Member", "Role", "Status", ""].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rows))));
 }
 
 // One row for who is signed in; everything else opens from it, so the foot of the rail stays quiet.
 function accountMenu() {
   const link = (text, onclick) => el("button", { type: "button", class: "rail-link", onclick }, text);
-  const initials = ME.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   const menu = el("details", { class: "account" },
-    el("summary", {}, el("span", { class: "avatar", "aria-hidden": "true" }, initials),
+    el("summary", {}, el("span", { class: "avatar", "aria-hidden": "true" }, initialsOf(ME.name)),
       el("span", { class: "who" }, el("b", {}, ME.name), el("small", {}, ME.role))),
     el("div", { class: "account-menu" }, ME.role === "admin" ? [link("Assignments", assignmentsPage), link("Admin", adminPage)] : null,
       $("#theme"), link("Sign out", signOut)));

@@ -119,8 +119,59 @@ AIDS.section.does.push(
 AIDS.section.watch.push("A file downloaded before approval says it is a draft for review.",
   "Focus of the Week: I keep the team's structure and collect research notes. I don't write the Focus text; you do.");
 
+const THEME_STEP = { anchor: ".screen-theme", title: "Light or dark", body: "Switches the colours. The choice is remembered on this computer.", side: "bottom" };
+Object.assign(AIDS, {
+  signin: {
+    label: "Signing in",
+    purpose: "Your account for Cytonn Weekly. An admin adds you, and you get an email with a link to set your password.",
+    does: [
+      { what: "Sign in", how: "Type your email and password, then press Sign in." },
+      { what: "Forgotten password", how: "Press “Forgot your password?” and I email you a link to set a new one." },
+      { what: "Set a password", how: "The link in your invitation or reset email opens this page. Use at least 8 characters." },
+    ],
+    watch: ["Adding, resetting and signing in work only for accounts on this server.", "If no email arrives, ask an admin to check your address under Team."],
+    tour: [{ anchor: ".auth-form", title: "Your account", body: "Fill this in and press the green button.", side: "left" }, THEME_STEP],
+  },
+  assignments: {
+    label: "Who drafts what",
+    purpose: "Choose the analyst for each section of the coming Friday's report.",
+    does: [
+      { what: "Assign a section", how: "Pick a name on the section's card. It saves at once and emails that analyst a link to the draft page." },
+      { what: "Take a name off", how: "Choose “Nobody yet”. No email is sent." },
+    ],
+    watch: ["Only people with the analyst role are listed. An admin adds them under Team.", "Choosing a name sends a real email when email is set up."],
+    tour: [
+      { anchor: ".desk-grid", title: "One card a section", body: "The green line turns into a name once someone is chosen.", side: "top" },
+      { anchor: ".desk-nav", title: "Other pages", body: "Move between assignments, the team and downloads.", side: "bottom" },
+      THEME_STEP,
+    ],
+  },
+  team: {
+    label: "The team",
+    purpose: "Who can sign in, and what each person may do.",
+    does: [
+      { what: "Add a member", how: "Type their name and email, pick a role, then press Add member. They get a link to set a password." },
+      { what: "Reset a password", how: "Press Reset password on their row. They get a new link." },
+      { what: "Remove someone", how: "Press Remove and confirm. They can no longer sign in." },
+    ],
+    watch: ["Analysts use the chat. Reviewers only see who drafts what. Admins can do both and manage the team.", "Invited means they have not set a password yet."],
+    tour: [
+      { anchor: ".desk-add", title: "Add a member", body: "Name, email and role.", side: "bottom" },
+      { anchor: ".desk-table", title: "Everyone with access", body: "Their role, whether they have signed up, and what you can do.", side: "top" },
+      THEME_STEP,
+    ],
+  },
+  downloads: {
+    label: "Downloads",
+    purpose: "Every Word file downloaded from here, kept as it was that day.",
+    does: [{ what: "Get a file again", how: "Press Download on its row. A redraft does not change the files already listed." }],
+    watch: ["A file taken before approval is marked as a draft for review inside it.", "The list starts from when this page was added."],
+    tour: [{ anchor: ".desk-main .desk-card", title: "Newest first", body: "Date, section, week and the file.", side: "top" }, THEME_STEP],
+  },
+});
+
 const HELP = { opener: null, step: 0, steps: [], onKey: null };
-const pageKey = () => ($("#home").hidden ? (S.tool || "section") : "picker");
+const pageKey = () => (!$("#screen").hidden ? $("#screen").dataset.page : $("#home").hidden ? (S.tool || "section") : "picker");
 const onScreen = (n) => !!n && n.getClientRects().length > 0;
 const find = (sel) => { try { return document.querySelector(sel); } catch { return null; } };
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
