@@ -12,7 +12,9 @@ const todayIso = () => new Date().toLocaleDateString("en-CA");
 function drawTools() {
   $("#rail-tools").replaceChildren(...TOOLS.map((t) => el("li", {},
     el("button", { type: "button", "aria-current": S.tool === t.slug ? "true" : false, onclick: () => openTool(t.slug) },
-      el("span", { class: "dot ready", "aria-hidden": "true" }), t.title, el("small", {}, t.note)))));
+      el("span", { class: "dot ready", "aria-hidden": "true" }), t.title, el("small", {}, t.note)))),
+    el("li", {}, el("button", { type: "button", onclick: downloadsPage },
+      el("span", { class: "dot ready", "aria-hidden": "true" }), "Downloads", el("small", {}, "past Word files"))));
 }
 
 function openTool(slug, quiet = false) {

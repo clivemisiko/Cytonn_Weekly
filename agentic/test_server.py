@@ -360,3 +360,17 @@ def test_coming_back_to_a_section_finds_the_running_or_stopped_draft(client):
         assert c.get(f"/api/last/{week}/focus").json() == {"error": {"title": "stopped"}}
     finally:
         del server.DRAFTS[d.id]
+
+
+def test_each_downloaded_word_file_is_listed_and_kept_as_it_was(client, monkeypatch, tmp_path):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    out = tmp_path / "Equities.docx"
+    monkeypatch.setattr(server.weekly_export, "write_weekly_report", lambda *a, **k: out)
+    for text in (b"first", b"second"):
+        out.write_bytes(text)
+        assert c.get(f"/api/download/{week}/equities").content == text
+    files = c.get("/api/downloads").json()["files"]
+    assert [(f["title"], f["week"], f["name"]) for f in files] == [("Equities", week, "Equities.docx")] * 2
+    assert [c.get(f"/api/downloads/{f['id']}").content for f in files] == [b"second", b"first"]
+    assert c.get("/api/downloads/nothing").status_code == 404

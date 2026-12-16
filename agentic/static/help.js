@@ -13,6 +13,7 @@ const AIDS = {
       { what: "Choose the week", how: "Weeks are named by the Friday they end on. Changing the week re-reads what each section still needs." },
       { what: "Open a section", how: "Press a card, or tell me in the message box, for example “draft equities”. The card marked Quickest start needs the least from you." },
       { what: "Draft everything", how: "“Draft them all, quickest first” goes section by section and stops only when it needs something from you." },
+      { what: "Get an earlier file", how: "Downloads, in the side panel, lists every Word file taken, with its date, section and week." },
       { what: "See what a section needs", how: "Browse by section lists what I fetch myself and what I will ask you for, before you start." },
     ],
     watch: [

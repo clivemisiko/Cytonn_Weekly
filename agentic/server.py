@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import threading
@@ -65,6 +66,7 @@ DB = DATA / "agentic.db"
 ROOT = DATA / "inputs" / "weekly"
 SNIPS = DATA / "inputs" / "snips"
 EXPORTS = DATA / "exports"
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MAX_HISTORY = 800_000   # one conversation's saved page, in characters
 MAX_UPLOAD = 30 * 1024 * 1024   # the main API's limit
 
@@ -327,6 +329,21 @@ class Draft:
 DRAFTS: dict[str, Draft] = {}
 # ponytail: one draft at a time on this machine (the local model runs on the processor); a queue if several analysts share it.
 BUSY = threading.Lock()
+
+
+def _downloads_db() -> sqlite3.Connection:
+    con = _history_db()
+    con.execute("CREATE TABLE IF NOT EXISTS downloads (id TEXT PRIMARY KEY, at TEXT, section TEXT NOT NULL, week TEXT NOT NULL, name TEXT NOT NULL)")
+    return con
+
+
+def keep_download(section: str, week: Week, path: Path) -> None:
+    """A copy of each Word file handed out, so the Downloads page gives back exactly that version after a redraft."""
+    key = uuid.uuid4().hex
+    (DATA / "downloads").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, DATA / "downloads" / f"{key}.docx")
+    with _HISTORY_LOCK, _downloads_db() as con:
+        con.execute("INSERT INTO downloads VALUES (?, datetime('now'), ?, ?, ?)", (key, section, week.ending.isoformat(), path.name))
 
 
 def summarize(review: Any) -> dict[str, Any]:
@@ -670,8 +687,23 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         except weekly_export.ExportNotAllowed as exc:
             raise refuse(409, card("There's nothing to download yet", str(exc), ["Draft the section first."], tone="warn",
                                    actions=[{"label": "Draft it", "do": f"draft:{section}"}]))
-        return FileResponse(path, filename=path.name,
-                            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        keep_download(section or "all", week, path)
+        return FileResponse(path, filename=path.name, media_type=DOCX)
+
+    @app.get("/api/downloads")
+    def downloads() -> dict[str, Any]:
+        with _HISTORY_LOCK, _downloads_db() as con:
+            rows = con.execute("SELECT id, at, section, week, name FROM downloads ORDER BY at DESC, rowid DESC").fetchall()
+        return {"files": [{"id": i, "at": f"{at.replace(' ', 'T')}Z", "title": SECTIONS[s]["title"] if s in SECTIONS else "Whole report",
+                           "week": w, "name": n} for i, at, s, w, n in rows]}
+
+    @app.get("/api/downloads/{key}")
+    def downloaded(key: str) -> FileResponse:
+        with _HISTORY_LOCK, _downloads_db() as con:
+            row = con.execute("SELECT name FROM downloads WHERE id = ?", (key,)).fetchone()
+        if not row or not (DATA / "downloads" / f"{key}.docx").is_file():
+            raise refuse(404, card("I can't find that file", "It is no longer kept on this machine.", ["Download the section again."], tone="info"))
+        return FileResponse(DATA / "downloads" / f"{key}.docx", filename=row[0], media_type=DOCX)
 
     def where(week_ending: str, section: str) -> tuple[str, str]:
         return section_of(section), period_of(week_of(week_ending))
