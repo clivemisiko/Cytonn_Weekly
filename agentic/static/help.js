@@ -185,41 +185,21 @@ function closePanel() {
   HELP.opener = null;
 }
 
-function aidParts(key, close, id) {
+function openPanel(key = pageKey()) {
+  closePanel();
   const aid = AIDS[key];
-  return [el("div", { class: "aid-head" },
-      el("div", {}, el("p", { class: "eyebrow" }, "Job aid"), el("h2", { id: id && "aid-title" }, aid.label)), close),
+  HELP.opener = document.activeElement;
+  const close = el("button", { type: "button", class: "aid-x", "aria-label": "Close the job aid", onclick: closePanel }, "×");
+  const panel = el("aside", { class: "aid-panel", role: "dialog", "aria-modal": "true", "aria-labelledby": "aid-title", "aria-describedby": "aid-purpose" },
+    el("div", { class: "aid-head" },
+      el("div", {}, el("p", { class: "eyebrow" }, "Job aid"), el("h2", { id: "aid-title" }, aid.label)), close),
     el("div", { class: "aid-body" },
-      el("p", { id: id && "aid-purpose" }, aid.purpose),
+      el("p", { id: "aid-purpose" }, aid.purpose),
       el("h3", { class: "eyebrow" }, "What you can do here"),
       el("dl", {}, aid.does.map((d) => el("div", { class: "aid-do" }, el("dt", {}, d.what), el("dd", {}, d.how)))),
       el("h3", { class: "eyebrow" }, "Worth knowing"),
       el("ul", { class: "aid-watch" }, aid.watch.map((w) => el("li", {}, w)))),
-    el("div", { class: "aid-foot" }, el("button", { type: "button", class: "primary wide", onclick: () => startTour(key) }, "Take a tour of this page"))];
-}
-
-// On a wide screen the job aid sits beside the chat and follows the page; the ? button hides and shows it.  Narrower
-// screens, and the pages that cover the chat, get it as a panel over the page.
-const wide = matchMedia("(min-width: 1240px)");
-const docks = () => wide.matches && $("#screen").hidden;
-function dockAid() {
-  const dock = $("#dock"), show = wide.matches && localStorage.getItem("cwa-dock") !== "closed";
-  dock.hidden = !show;
-  const key = $("#home").hidden ? (S.tool || "section") : "picker";
-  if (!show || dock.dataset.key === key) return;
-  dock.dataset.key = key;
-  dock.replaceChildren(...aidParts(key, el("button", { type: "button", class: "aid-x", "aria-label": "Hide the job aid", onclick: () => setDock(false) }, "×")));
-}
-function setDock(open) { localStorage.setItem("cwa-dock", open ? "open" : "closed"); dockAid(); }
-wide.addEventListener("change", dockAid);
-
-function openPanel(key = pageKey()) {
-  closePanel();
-  if (docks()) return setDock(true);
-  HELP.opener = document.activeElement;
-  const close = el("button", { type: "button", class: "aid-x", "aria-label": "Close the job aid", onclick: closePanel }, "×");
-  const panel = el("aside", { class: "aid-panel", role: "dialog", "aria-modal": "true", "aria-labelledby": "aid-title", "aria-describedby": "aid-purpose" },
-    aidParts(key, close, true));
+    el("div", { class: "aid-foot" }, el("button", { type: "button", class: "primary wide", onclick: () => startTour(key) }, "Take a tour of this page")));
   const root = el("div", { id: "aid-root" }, el("div", { class: "aid-scrim", onclick: closePanel }), panel);
   document.body.append(root);
   HELP.onKey = (e) => {
@@ -314,7 +294,6 @@ function startTour(key = pageKey()) {
 
 // The panel opens by itself once, on a first visit (it is the one place a new analyst learns what the page is for).
 function firstVisitAid() {
-  if (docks()) return;   // already beside the chat
   if (localStorage.getItem("cwa-aid-seen-v2")) return;
   localStorage.setItem("cwa-aid-seen-v2", "1");
   openPanel("picker");

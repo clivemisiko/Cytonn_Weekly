@@ -195,7 +195,6 @@ function drawStarters() {
 
 function drawRail() {
   drawTools();
-  dockAid();
   $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
     el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
       el("span", { class: `dot ${s.drafted ? "done" : s.needs.length ? "needs" : "ready"}`, "aria-hidden": "true" }), s.title,
@@ -765,7 +764,7 @@ async function heard(text) {
 
 function act(what) {
   if (what === "home") return goHome();
-  if (what === "aid") return docks() && !$("#dock").hidden ? setDock(false) : openPanel();
+  if (what === "aid") return openPanel();
   if (what === "tour") return startTour();
   if (what === "reload") return location.reload();
   if (what === "recheck") return api("/api/hello").then((h) => { S.hello = h; showModel(); say(h.problem ? p("Still not set up: see the card at the start.") : p("All set now. Carry on.")); }).catch(fail);
