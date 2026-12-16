@@ -89,8 +89,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .icon-btn { background: none; border: 0; border-radius: 10px; padding: 8px; cursor: pointer; display: grid; place-items: center; }
 .icon-btn:hover { background: var(--line); }
 
-.home, .chat { width: min(760px, 100% - 32px); margin: 0 auto; }
-.home { overflow: auto; padding: 28px 0 48px; text-align: center; }
+.home { overflow: auto; padding: 28px max(16px, (100% - 760px) / 2) 48px; text-align: center; }
 .home h1 { font-size: 22px; margin: 10px 0 4px; }
 .sub { color: var(--body); margin: 0 auto 20px; max-width: 560px; }
 .fine { font-size: 12px; color: var(--muted); margin: 8px 0 0; text-align: center; }
@@ -127,8 +126,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 
 /* --- the chat ------------------------------------------------------------------------------------------------------ */
 .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 12px 0 14px; }
-.back-link { align-self: flex-start; background: none; border: 0; color: var(--teal); cursor: pointer; padding: 4px 0; }
-.thread { list-style: none; margin: 0; padding: 12px 4px; flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+.chat > * { width: min(760px, 100% - 32px); margin-inline: auto; }
+.back-link { text-align: left; background: none; border: 0; color: var(--teal); cursor: pointer; padding: 4px 0; }
+/* full width, so the scrollbar sits at the edge and the messages line up with the message box */
+.chat > .thread { list-style: none; width: 100%; margin: 0; padding: 12px max(16px, (100% - 760px) / 2); flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
 .msg { display: flex; gap: 10px; align-items: flex-start; }
 .msg.me { justify-content: flex-end; }
 .msg.me .bubble { background: var(--teal); color: #fff; border-radius: 18px 18px 4px 18px; }
@@ -350,3 +351,11 @@ a.ghost { text-decoration: none; color: inherit; }
 @keyframes gone { to { visibility: hidden; } }
 @keyframes arrive { from { opacity: 0; } to { opacity: 1; } }
 @keyframes breathe { to { transform: scale(1.12); } }
+
+.dock { display: flex; flex-direction: column; min-height: 0; background: var(--card); border-left: 1px solid var(--line); }
+.dock[hidden] { display: none; }
+.shell:has(> .dock:not([hidden])) { grid-template-columns: 272px minmax(0, 1fr) 340px; }
+:root { color-scheme: light; }
+[data-theme="dark"], .rail { color-scheme: dark; }
+.rail, .thread, .home, .aid-body { scrollbar-width: thin; }
+.rail-foot { position: sticky; bottom: -16px; background: var(--rail); padding: 6px 0 16px; margin-bottom: -16px; }
