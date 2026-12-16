@@ -410,3 +410,29 @@ def test_a_rate_already_given_can_be_changed(client):
     c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "9"})
     assert edit(f"{other} kes", "9.5").json()["view"]
     assert [f["rate"] for f in edit(f"{other} kes").json()["funds"]] == ["9.5"]
+
+
+def test_each_section_says_who_has_it_this_week(client, tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    import accounts
+    import mmf
+    from fastapi.testclient import TestClient
+
+    server, _ = client
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-test-secret-test-secret")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("jane@example.com", "Jane Doe")
+    accounts.make_admin("sam@example.com", "Sam")
+    accounts.auto_store.set_assignments({"fixed_income": "jane@example.com", "digital_payments": "sam@example.com"}, accounts.users_db())
+    c = TestClient(server.create_app())
+    c.post("/api/auth/login", json={"email": "jane@example.com", "password": "a-long-password"})
+    friday = server.assignment_friday()
+
+    def held(week):
+        return {s["slug"]: (s.get("who"), s.get("mine")) for s in c.get(f"/api/plan/{week}").json()["sections"]}
+
+    now = held(friday)
+    assert now["fixed_income"] == ("Jane", True) and now["digital_payments"] == ("Sam", False) and now["equities"] == (None, None)
+    assert set(held(friday - timedelta(weeks=1)).values()) == {(None, None)}

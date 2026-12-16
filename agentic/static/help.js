@@ -10,7 +10,7 @@ const AIDS = {
     label: "Choosing a section",
     purpose: "The start of the week's work: choose the week, then the section to draft. I fetch what I can, ask only for the rest, draft, check every figure and hand you a Word file.",
     does: [
-      { what: "Choose the week", how: "Weeks are named by the Friday they end on, and the chat starts on this week's. Changing the week re-reads what each section still needs." },
+      { what: "Choose the week", how: "Weeks are named by the Friday they end on, and the chat starts on this week's. Each section shows who it is assigned to this week. Changing the week re-reads what each section still needs." },
       { what: "Open a section", how: "Press a card, or tell me in the message box, for example “draft equities”. The card marked Quickest start needs the least from you." },
       { what: "Draft everything", how: "“Draft them all, quickest first” goes section by section and stops only when it needs something from you." },
       { what: "Get an earlier file", how: "Downloads, in the side panel, lists every Word file taken, with its date, section and week." },

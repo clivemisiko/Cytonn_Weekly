@@ -110,6 +110,11 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .starter:hover { border-color: var(--teal); }
 .starter .ico { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: var(--teal); flex: none; }
 .starter b { display: block; font-weight: 600; }
+.starter small { display: block; }
+.starter small.holder { color: var(--teal); font-weight: 600; }
+.assigned { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: var(--radius); background: var(--card); }
+.assigned.mine { border-left-color: var(--teal); background: var(--tint); font-weight: 600; }
+.thread > li > .assigned { margin: 0; }
 .starter small { color: var(--muted); }
 .badge { position: absolute; top: -9px; right: 12px; background: var(--green); color: #000; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
 .starter.all { grid-column: 1 / -1; background: linear-gradient(90deg, var(--tint), var(--card)); }

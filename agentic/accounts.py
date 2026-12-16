@@ -41,6 +41,20 @@ def link_to(base: str, slug: str) -> str:
     return f"{base}/?section={slug}"
 
 
+def assignees(request: Request) -> dict[str, dict[str, Any]]:
+    """Who each section is with this week, by first name, and whether that is the person asking. Empty without sign-in."""
+    if not sign_in_on():
+        return {}
+    email = str(auth.require_auth(request).get("email", "")).lower()
+    names = {u["email"].lower(): u["name"] for u in auto_store.list_users_for_notification(users_db())}
+    out = {}
+    for row in auto_store.list_assignments(users_db()):
+        holder = (row["current_analyst"] or "").lower()
+        if holder in names:
+            out[row["slug"]] = {"who": (names[holder].split() or [holder])[0], "mine": holder == email}
+    return out
+
+
 def assigned_mail(name: str, title: str, friday: str, link: str) -> tuple[str, str]:
     return (f"[Cytonn Weekly] {title} is yours for the week ending {friday}",
             f"Hi {name},\n\n{title} is assigned to you for the week ending {friday}.\n\nOpen the draft page:\n{link}\n\n-- Cytonn Weekly")

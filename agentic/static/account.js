@@ -123,6 +123,7 @@ async function assignmentsPage() {
     select.addEventListener("change", async () => {
       try {
         const done = await api("/api/assignments", json("PUT", { assignments: { [a.slug]: select.value || null } }));
+        loadPlan();
         toast(done.emailed.length ? `${a.title} assigned and the analyst emailed` : done.not_emailed.length ? `${a.title} assigned, but the email didn't send` : "Assignment saved");
       } catch (err) { toast(why(err)); }
     });

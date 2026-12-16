@@ -430,7 +430,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                 "weeks": [{"value": w.isoformat(), "label": day_text(w)} for w in weeks]}
 
     @app.get("/api/plan/{week_ending}")
-    def plan(week_ending: str) -> dict[str, Any]:
+    def plan(week_ending: str, request: Request) -> dict[str, Any]:
         """Each section's readiness for the week: what I fetch, what I need, and where its last draft stands."""
         week = week_of(week_ending)
         runs = report_sections.latest_runs(DB, WEEKLY, period_of(week))
@@ -446,6 +446,10 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                     hint = "REITs ready now; send snips for the sector news"
             out.append({"slug": slug, **meta, "needs": needs, "optional": [a["label"] for a in got["optional"]],
                         "hint": hint, "drafted": bool(run), "run_id": run and run["run_id"]})
+        if week.ending == assignment_friday():   # assignments are only about this week
+            held = accounts.assignees(request)
+            for s in out:
+                s.update(held.get(s["slug"], {}))
         order = sorted(out, key=lambda s: (s["drafted"], len(s["needs"])))
         return {"week_ending": week.ending.isoformat(), "week_label": day_text(week.ending), "sections": out,
                 "suggested": order[0]["slug"]}

@@ -176,7 +176,17 @@ async function loadPlan() {
     S.plan = await api(`/api/plan/${S.week}`);
   } catch (err) { $("#starters").replaceChildren(homeProblem(err.card)); return; }
   $("#week-label").textContent = `· week ending ${S.plan.week_label}`;
-  drawStarters(); drawRail(); drawChips(S.chip || S.plan.suggested);
+  drawMine(); drawStarters(); drawRail(); drawChips(S.chip || S.plan.suggested);
+}
+
+// Who has a section this week, in the words the card, the rail and the section's banner all use.
+const holder = (s) => (s.mine ? "yours" : s.who ? s.who : "");
+
+function banner(text, mine) { return el("p", { class: mine ? "assigned mine" : "assigned" }, text); }
+
+function drawMine() {
+  const mine = S.plan.sections.filter((s) => s.mine).map((s) => s.title);
+  $("#mine").replaceChildren(...(mine.length ? [banner(`You're assigned ${mine.join(" and ")} this week.`, true)] : []));
 }
 
 function need(s) {
@@ -190,7 +200,8 @@ function drawStarters() {
   const order = [...S.plan.sections].sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length));
   const cards = order.map((s) => el("button", { type: "button", class: "starter", onclick: () => introduce(s.slug) },
     s.slug === S.plan.suggested ? el("span", { class: "badge" }, "Quickest start") : null,
-    el("span", { class: "ico" }, icon(s.icon)), el("span", {}, el("b", {}, s.title), el("small", {}, need(s)))));
+    el("span", { class: "ico" }, icon(s.icon)), el("span", {}, el("b", {}, s.title), el("small", {}, need(s)),
+      holder(s) ? el("small", { class: "holder" }, s.mine ? "Assigned to you" : `Assigned to ${s.who}`) : null)));
   const left = order.filter((s) => !s.drafted).length;
   cards.push(el("button", { type: "button", class: "starter all", onclick: () => doAll() },
     el("span", { class: "ico" }, icon("all")),
@@ -204,7 +215,7 @@ function drawRail() {
   $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
     el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
       el("span", { class: `dot ${s.drafted ? "done" : s.needs.length ? "needs" : "ready"}`, "aria-hidden": "true" }), s.title,
-      el("small", {}, s.drafted ? "drafted" : s.needs.length ? `needs ${s.needs.length}` : "ready")))));
+      el("small", {}, [s.drafted ? "drafted" : s.needs.length ? `needs ${s.needs.length}` : "ready", holder(s)].filter(Boolean).join(" · "))))));
 }
 
 function drawChips(slug) {
@@ -334,6 +345,7 @@ function introduce(slug) {
   flush(); thread().replaceChildren();
   drawRail(); scoped(slug); beginSegment(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
+  if (s.who) thread().append(el("li", {}, banner(s.mine ? `${s.title} is assigned to you this week.` : `${s.who} is assigned ${s.title} this week.`, s.mine)));
   say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
     el("p", { class: "muted" }, `Send the message below and I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`));
   suggest(`Start ${title(slug)}`);
