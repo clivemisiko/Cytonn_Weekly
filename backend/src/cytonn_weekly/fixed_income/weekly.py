@@ -64,7 +64,7 @@ from cytonn_weekly.common.run_events import Observer, report_blocks
 from cytonn_weekly.charts.store import attach as attach_chart_files
 from cytonn_weekly.review.model import CoordinatorReview
 from cytonn_weekly.fixed_income import brent as brent_prices
-from cytonn_weekly.fixed_income import cbk_auctions, net_borrowing, tbond_prospectus
+from cytonn_weekly.fixed_income import cbk_auctions, mpc, net_borrowing, tbond_prospectus
 from cytonn_weekly.drafting.base import IN_THE_WEEK, NarrativeBrief, NarrativeProvider
 from cytonn_weekly.drafting.drafter import draft_pieces
 from cytonn_weekly.weekly import analyst, cbk_bulletin, cbk_rates, fi_workbook, previous_issue
@@ -184,6 +184,8 @@ class Fetchers:
     brent: Callable[[date], dict[str, Any]] = brent_prices.fetch_brent
     # CBK's treasury bond prospectuses whose period of sale opens in the week (start, end)
     prospectuses: Callable[[date, date], dict[str, Any]] = tbond_prospectus.fetch_prospectuses
+    # the Monetary Policy Committee's decision taken in the week (start, end), from CBK's press release
+    mpc: Callable[[date, date], dict[str, Any]] = mpc.fetch_decision
     # KNBS's Consumer Price Indices and Inflation Rates release of one month (the monthly report's reader)
     cpi: Callable[[date], dict[str, Any]] = lambda month: _fetch_cpi(month)
 
@@ -1634,6 +1636,75 @@ def _carried(issue: Optional[previous_issue.Issue], block_id: str, title: str,
 
 
 # ---------------------------------------------------------------------------
+# 7a. The Monetary Policy Committee's decision (first of the weekly highlights, in a week it met)
+# ---------------------------------------------------------------------------
+
+MPC_TITLE = "Monetary Policy Committee (MPC) Meeting Highlight"
+_FIGURE_IN_TEXT = re.compile(r"\b(?!20\d\d\b)(\d+(?:\.(\d+))?)( percent)?")   # a year is not a figure
+
+
+def _mpc_source(release: dict[str, Any]) -> str:
+    return f"CBK MPC press release, meeting of {ordinal(release['meeting'])}"
+
+
+def mpc_block(fetched: Optional[dict[str, Any]], problems: list[str]) -> Optional[dict[str, Any]]:
+    """The week's MPC decision as the issues word it (#32, #40 and #49.2026: "... met on 9th December, 2026, to review the outcome
+    of its previous policy decisions and decided to maintain the Central Bank Rate (CBR) at 8.75%, unchanged from the October 2026
+    meeting"), then the Committee's own conclusion and its next meeting, as the release states them.  None in a week it did not meet.
+
+    The rate is read against the previous meeting's release as its second reading.  The release's other points (growth, the
+    current account, credit and the rest) and any view of the next decision stay the analysts' to write."""
+    if fetched is None:
+        return None
+    release, previous = fetched["release"], fetched["previous"]
+    if release is None:
+        if not fetched["unread"]:
+            return None
+        return unavailable_block("mpc", MPC_TITLE, "CBK's press release of this week's MPC meeting could not be read: "
+                                 + "; ".join(fetched["unread"]) + ".", "Read the release on CBK's site and write the decision in.")
+    src, meeting = _mpc_source(release), release["meeting"]
+    second = {"source": _mpc_source(previous), "value": previous["rate"]} if previous else None
+    if previous is None:
+        problems.append(f"{MPC_TITLE}: the release of the meeting before {ordinal(meeting)} was not found, so the rate was not read "
+                        "against it.")
+    figs, hold = Figures(), release["decision"] == "hold"
+    now = published(release["rate"], src, second=second if hold else None, decimals=2)
+    rate = figs.add("cbr", "Central Bank Rate", PLAIN_PCT, 2, {"rate": now})
+    since = f"the {previous['meeting']:%B %Y} meeting" if previous else "the previous meeting"
+    lead = (f"During the week, the Monetary Policy Committee (MPC) met on {ordinal(meeting)[:-5]}, {meeting.year}, "
+            "to review the outcome of its previous policy decisions and decided to ")
+    before = release["previous_rate"] if release["previous_rate"] is not None else previous["rate"] if previous else None
+    if hold:
+        text = f"{lead}maintain the Central Bank Rate (CBR) at {rate}, unchanged from {since}."
+    elif before is None:
+        text = f"{lead}{'lower' if release['decision'] == 'cut' else 'raise'} the Central Bank Rate (CBR) to {rate}."
+    else:
+        was = (published(before, src, second=second, decimals=2) if release["previous_rate"] is not None
+               else published(before, _mpc_source(previous)))
+        bps = figs.add("cbr_change", "Central Bank Rate, change", BPS, 1, {"rate": now, "was": was}, ["mul", ["sub", "rate", "was"], 100])
+        old = figs.add("cbr_before", "Central Bank Rate before the meeting", PLAIN_PCT, 2, {"was": was})
+        text = (f"{lead}{'lower' if release['decision'] == 'cut' else 'raise'} the Central Bank Rate (CBR) by {bps} to {rate}, "
+                f"from {old} at {since}.")
+    more = []
+    if release["conclusion"]:
+        def figure(m: re.Match) -> str:
+            return figs.add(f"conclusion_{m.start()}", "Figure in the Committee's conclusion", PLAIN_PCT if m[3] else PLAIN,
+                            len(m[2] or ""), {"v": published(float(m[1]), src)})
+
+        more.append(f"The Committee concluded that {_FIGURE_IN_TEXT.sub(figure, release['conclusion'])}.")
+    else:
+        problems.append(f"{MPC_TITLE}: the Committee's conclusion was not found in the release, so it is left out.")
+    if release["next_meeting"]:
+        more.append(f"The next MPC meeting is scheduled for {release['next_meeting']}.")
+    notes = ["The release's detailed points and Cytonn's own expectation are not drafted; add them from the press release."]
+    if release["other_measures"]:
+        notes.append("The release also announces another measure (the interest rate corridor, the Discount Window or the Cash Reserve "
+                     "Ratio), which is not written here.")
+    return computed_block("mpc", f"{meeting:%B %Y} {MPC_TITLE}", "\n\n".join([text, " ".join(more)] if more else [text]), figs.items,
+                          sources=[{"name": _mpc_source(r), "url": r["url"]} for r in (release, previous) if r], notes=notes)
+
+
+# ---------------------------------------------------------------------------
 # 7b. Inflation (a sentence of the closing outlook)
 # ---------------------------------------------------------------------------
 
@@ -1890,8 +1961,12 @@ def borrowing_blocks(inputs: WeeklyInputs, week: Week, fetched: Optional[dict[st
 def compose_summary(blocks: list[dict[str, Any]], limit: int = 3000) -> str:
     """The section's summary for the CMS: its lead paragraphs, in order, never cut mid-paragraph."""
     lead = [b for b in blocks if b["kind"] in ("computed", "supplied") and b["id"].startswith(("tbills", "tbonds", "bidding_range", "tbond_prospectus", "inflation_projection"))]   # the published summary: T-bills, the bond on offer, then the projection
+    decision = next((b["body_md"].split("\n\n")[0] for b in blocks if b["id"] == "mpc" and b["kind"] == "computed"), None)
     first_piece = next((b for b in blocks if b["kind"] == "narrative"), None)
-    parts = [b["body_md"] for b in lead]
+    parts = [b["body_md"] for b in lead if b["id"] != "inflation_projection"]
+    if decision:   # the decision's own sentence, after the T-bond paragraphs, as #49.2026 prints it
+        parts.append(decision)
+    parts += [b["body_md"] for b in lead if b["id"] == "inflation_projection"]
     if first_piece is not None:
         parts.append(first_piece.get("body_md", "").split("\n\n")[0])
     out: list[str] = []
@@ -2054,9 +2129,18 @@ def build_fixed_income_review(
     if projection is not None:
         blocks.append(projection)
 
+    earlier = previous_issue.digest(issue, "fixed-income")
+    decision = mpc_block(try_fetch(on_event, mpc.SOURCE_NAME, fetchers.mpc, week.ending - timedelta(days=6), week.ending,
+                                   problems=problems), problems)
+    if decision is not None:
+        blocks.append(decision)
+    if decision is not None and decision["kind"] == "computed":   # already written above, so no drafted highlight repeats it
+        seen = earlier or {"headings": [], "urls": set()}
+        earlier = {"headings": [decision["title"], *seen["headings"]],
+                   "urls": seen["urls"] | {previous_issue.norm_url(decision["sources"][0]["url"])}}
     drafted = (draft or draft_pieces)(BRIEFS, N_HIGHLIGHTS, provider=provider, today=today,
                                       window=(week.ending - timedelta(days=6), week.ending), on_event=on_event,
-                                      earlier=previous_issue.digest(issue, "fixed-income"))
+                                      earlier=earlier)
     blocks += [narrative_block(f"highlight_{p['brief_id']}", p) for p in drafted["pieces"]]
     inflation = inflation_block(*cpi) if cpi is not None else None
     blocks.append(_carried(issue, "outlook", "Rates and outlook (closing paragraph)",

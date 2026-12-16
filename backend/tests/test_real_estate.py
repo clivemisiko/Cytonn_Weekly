@@ -30,9 +30,9 @@ def test_ibuka_url_follows_nse_naming():
 def test_parse_tables_repairs_kerned_digits_and_ignores_other_funds():
     got = fetcher.parse_tables(REAL_TABLE)
     assert got == {
-        "ACORN D-REIT": {"price": 29.65, "market_cap": 8674903573.0},
-        "ACORN I-REIT": {"price": 24.44, "market_cap": 9898749704.0},
-        "ILAM FAHARI-I REIT": {"price": 13.8, "market_cap": 2497417740.0},
+        "ACORN D-REIT": {"price": 29.65, "market_cap": 8674903573.0, "volume": 0.0},
+        "ACORN I-REIT": {"price": 24.44, "market_cap": 9898749704.0, "volume": 0.0},
+        "ILAM FAHARI-I REIT": {"price": 13.8, "market_cap": 2497417740.0, "volume": 0.0},
     }
 
 
@@ -52,19 +52,20 @@ def _getter(files):
 
 def test_fetch_reits_walks_back_to_the_latest_summary_and_computes_changes():
     files = {fetcher.ibuka_url(date(2026, 9, 25)): IBUKA_PDF, fetcher.ibuka_url(date(2026, 9, 18)): IBUKA_PDF,
-             fetcher.ibuka_url(date(2025, 12, 26)): IBUKA_PDF}
+             fetcher.ibuka_url(date(2025, 12, 26)): IBUKA_PDF, fetcher.ibuka_url(date(2025, 9, 19)): IBUKA_PDF}
     out = fetcher.fetch_reits(TODAY, get=_getter(files))
     d = {r["reit"]: r for r in out["rows"]}
     assert out["as_of"] == "2026-09-25" and out["warnings"] == []
     assert d["ACORN_D"]["price"] == 29.65 and d["ACORN_D"]["inception_gain_pct"] == 48.25
-    assert d["ACORN_D"]["wow_pct"] == 0.0 and d["ACORN_D"]["ytd_pct"] == 0.0  # still carried, not drafted
+    assert d["ACORN_D"]["wow_pct"] == 0.0 and d["ACORN_D"]["ytd_pct"] == 0.0  
+    assert out["year_ago_as_of"] == "2025-09-19" and d["ACORN_D"]["year_ago_price"] == 29.65 and d["ACORN_D"]["volume"] == 0.0
     assert d["FAHARI"]["market_cap_kes_bn"] == pytest.approx(2.49741774)
 
 
 def test_fetch_reits_leaves_changes_empty_rather_than_guessing():
     out = fetcher.fetch_reits(TODAY, get=_getter({fetcher.ibuka_url(date(2026, 9, 25)): IBUKA_PDF}))
-    assert all(r["wow_pct"] is None and r["ytd_pct"] is None for r in out["rows"])
-    assert len(out["warnings"]) == 2
+    assert all(r["wow_pct"] is None and r["ytd_pct"] is None and r["year_ago_price"] is None for r in out["rows"])
+    assert len(out["warnings"]) == 3
 
 
 def test_fetch_reits_with_no_summary_at_all_raises():
@@ -81,9 +82,9 @@ def test_review_closes_with_reits_and_checks_clean():
     blocks = review.section["blocks"]
     assert review.section["section"] == SECTION
     assert [b["id"] for b in blocks] == ["sector_industry", "industry_closing", "sector_residential", "sector_land",
-                                         "sector_hospitality", "sector_mixed_use", "sector_infrastructure", "reits_prices", "chart_reits_performance", "reits",
+                                         "sector_hospitality", "reits_prices", "chart_reits_performance", "reits",
                                          "standing", "outlook_reits"]
-    assert _reits_block(review)["numeral"] == "X" and _reits_block(review)["export"] is False
+    assert _reits_block(review)["numeral"] == "VIII" and _reits_block(review)["export"] is False
     assert _reits_block(review)["rows"][1] == {"reit": "ACORN_I", "name": "Acorn I-REIT", "price": "24.4", "inception_gain_pct": "22.2%"}
     rows = [i for i in review.review_items if i.kind == TABLE_ROW]
     assert len(rows) == 3 and all(i.status == CLEAN for i in rows)
@@ -160,3 +161,13 @@ def test_the_year_start_summary_is_found_among_earlier_fridays_and_dated(monkeyp
     out = fetcher.fetch_reits(date(2026, 9, 25), get=_getter(files))
     assert out["ytd_base_as_of"] == "2025-12-05" and out["rows"][0]["ytd_base_price"] == 27.36
     assert any("2025-12-05" in w and "not the year end" in w for w in out["warnings"])
+
+
+def test_a_weeks_volume_is_read_as_units_a_dash_as_none_traded_and_a_blank_as_not_known():
+    row = ["ACORN D-REIT", "Real Estate", "2 9.65", "2 9.59", "2 9.65", "4 9,228.00", "1,459,610", "292,576,849", "8 ,674,903,573"]
+    got = lambda cell: fetcher.parse_tables([[row[:5] + [cell] + row[6:]]])["ACORN D-REIT"]["volume"]   # noqa: E731
+    assert (got("4 9,228.00"), got("-"), got(""), got(None)) == (49228.0, 0.0, None, None)
+
+
+def test_a_year_before_a_leap_day_is_the_28th():
+    assert fetcher.year_before(date(2028, 2, 29)) == date(2027, 2, 28) and fetcher.year_before(date(2026, 11, 27)) == date(2025, 11, 27)

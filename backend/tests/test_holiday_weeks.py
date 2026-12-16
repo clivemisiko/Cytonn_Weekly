@@ -322,7 +322,7 @@ def test_the_digital_payments_table_year_is_the_as_at_days_year():
 
 def test_real_estate_walks_back_from_a_holiday_friday_to_the_summary_it_was_published_on():
     files = {reit.ibuka_url(date(2026, 12, 24)): re_tests.IBUKA_PDF, reit.ibuka_url(date(2026, 12, 18)): re_tests.IBUKA_PDF,
-             reit.ibuka_url(date(2025, 12, 31)): re_tests.IBUKA_PDF}
+             reit.ibuka_url(date(2025, 12, 31)): re_tests.IBUKA_PDF, reit.ibuka_url(date(2025, 12, 19)): re_tests.IBUKA_PDF}
     out = reit.fetch_reits(date(2026, 12, 25), get=re_tests._getter(files))
     assert out["as_of"] == "2026-09-25" and out["warnings"] == []     # the fixture's own page says 25 Sept; the files found are the 24th and the 18th
     assert out["source_url"].endswith("24-12-2026.pdf") and out["prior_url"].endswith("18-12-2026.pdf")

@@ -41,6 +41,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Callable, Iterator, Optional
+from urllib.parse import quote_plus
 
 import pdfplumber
 
@@ -492,14 +493,14 @@ def _is_bulletin(url: str) -> bool:
     return name.endswith(".pdf") and "bulletin" in name
 
 
-def _iter_media_urls(get: Getter, max_pages: int) -> Iterator[str]:
-    """Every file URL CBK's media library lists for "weekly bulletin", newest upload first, paged lazily.
+def iter_media_urls(get: Getter, max_pages: int, search: str = "weekly bulletin") -> Iterator[str]:
+    """Every file URL CBK's media library lists for ``search``, newest upload first, paged lazily.
 
     WordPress answers HTTP 400 for a page past the last (which ``http_get`` raises), so a failure after the first
     page simply ends the walk; a failure on the first page is a real problem and propagates.
     """
     for page in range(1, max_pages + 1):
-        query = (f"{MEDIA_API}?search=weekly+bulletin&orderby=date&order=desc"
+        query = (f"{MEDIA_API}?search={quote_plus(search)}&orderby=date&order=desc"
                  f"&per_page={_PER_PAGE}&page={page}&_fields=source_url")
         try:
             body = get(query)
@@ -528,7 +529,7 @@ def bulletin_links(get: Getter = http_get, *, max_pages: int = _MAX_PAGES) -> li
     of each date is kept, so there is one URL per issue date.
     """
     newest: dict[date, str] = {}
-    for url in _iter_media_urls(get, max_pages):
+    for url in iter_media_urls(get, max_pages):
         issued = link_date(url)
         if issued is not None and _is_bulletin(url) and issued not in newest:
             newest[issued] = url   # media is ordered newest upload first, so the first seen is the newest copy
@@ -541,7 +542,7 @@ def fetch_bulletin(issue_date: date, get: Getter = http_get) -> tuple[bytes, str
     The issue is found in CBK's media library by the date in its file name, taking the most recently uploaded copy
     (the caller parses it, which confirms the issue date).  LookupError if no issue of that date is listed yet.
     """
-    for url in _iter_media_urls(get, _MAX_PAGES):
+    for url in iter_media_urls(get, _MAX_PAGES):
         if _is_bulletin(url) and link_date(url) == issue_date:
             return get(url), url
     raise LookupError(f"CBK's weekly-bulletin media library lists no issue dated {issue_date.isoformat()}")

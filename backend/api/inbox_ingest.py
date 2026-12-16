@@ -301,7 +301,7 @@ def _store_attachment(
             continue
         if digest in existing_hashes and found["stored_name"] in manifest:
             return None
-        entry = weekly_inputs.store(week, slug, data, filename, root, db_path=db_path)
+        entry = weekly_inputs.store(week, slug, data, filename, root, db_path=db_path, from_mailbox=True)
         weekly_inputs.warm_in_background([week], root, (slug,))
         return entry
     return None

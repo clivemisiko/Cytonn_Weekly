@@ -12,10 +12,9 @@ kerns digits apart ("2 9.65", "8 ,674,903,573"), which common.formatting's
 clean_pdf_number repairs.
 
 The report-facing table shows what the report shows: the unit price and the
-gain (or loss) from the Kshs 20.0 inception price (see COLUMNS).  Week-on-week
-and YTD changes, the previous week's price and market cap are still carried in
-the raw rows for reference, but are not drafted into the table: the report
-prints none of them.  A summary that cannot be found leaves that change empty
+gain (or loss) from the Kshs 20.0 inception price (see COLUMNS).  The year-end
+and year-ago prices and the week's volume are carried in the raw rows for the
+REITs paragraph; week-on-week changes and market cap for reference only.  A summary that cannot be found leaves that change empty
 and says why; nothing is interpolated.
 """
 
@@ -82,8 +81,17 @@ def _norm_reit_name(s: str) -> str:
     return " ".join(s.replace("-", " ").split()).upper()
 
 
+def _volume(cell: Optional[str]) -> Optional[float]:
+    """Units traded in the week: NSE prints "-" for none, which is 0; an empty cell is not known."""
+    return 0.0 if (cell or "").strip() in ("-", "–", "—") else clean_pdf_number(cell)
+
+
+def year_before(day: date) -> date:
+    return day.replace(year=day.year - 1, day=28 if (day.month, day.day) == (2, 29) else day.day)
+
+
 def parse_tables(tables: list[list[list[Optional[str]]]]) -> dict[str, dict[str, Optional[float]]]:
-    """{PDF security name: {"price", "market_cap"}} for every REIT row in pdfplumber's tables."""
+    """{PDF security name: {"price", "market_cap", "volume"}} for every REIT row in pdfplumber's tables."""
     # Map normalised name -> canonical PDF name so small hyphen/spacing variations in the PDF still match.
     wanted = {_norm_reit_name(pdf_name): pdf_name for _, _, pdf_name in REITS}
     found: dict[str, dict[str, Optional[float]]] = {}
@@ -97,13 +105,14 @@ def parse_tables(tables: list[list[list[Optional[str]]]]) -> dict[str, dict[str,
                 continue
             if len(row) >= 9:
                 # Security | Segment | High | Low | Closing unit price | Volume | Turnover | Issued units | Market cap
-                price, cap = row[4], row[8]
+                price, volume, cap = row[4], row[5], row[8]
             elif len(row) == 8:
                 # The 2025 layout has no Segment column: Security | High | Low | Closing unit price | Volume | Turnover | Issued units | Market cap
-                price, cap = row[3], row[7]
+                price, volume, cap = row[3], row[4], row[7]
             else:
                 continue
-            found[canonical] = {"price": clean_pdf_number(price), "market_cap": clean_pdf_number(cap)}
+            found[canonical] = {"price": clean_pdf_number(price), "market_cap": clean_pdf_number(cap),
+                                "volume": _volume(volume)}
     return found
 
 
@@ -141,7 +150,7 @@ def latest_summary(on_or_before: date, get: Getter = http_get_pdf, lookback: int
 def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dict[str, Any]:
     """REIT rows for the week ending on or before ``today``.
 
-    Returns {"as_of", "source_url", "prior_url", "ytd_url", "rows", "warnings"}.
+    Returns {"as_of", "source_url", "prior_url", "ytd_url", the dates of the summaries compared with, "rows", "warnings"}.
     Raises LookupError if no summary at all is found for the current week.
     """
     today = today or date.today()
@@ -155,11 +164,14 @@ def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dic
     prior = latest_summary(cur_date - timedelta(days=7 if cur_date.weekday() == 4 else 6), get)
     year_end = date(cur_date.year - 1, 12, 31)
     base = latest_summary(year_end, get, fridays_up_to=BASE_FRIDAY_LOOKBACK_DAYS)
+    year_ago = latest_summary(year_before(cur_date), get)
+    if year_ago is None:
+        warnings.append(f"no Ibuka summary found for the two weeks to {year_before(cur_date).isoformat()}; the y/y change is left out")
     if prior is None:
         warnings.append("previous week's Ibuka summary not found; w/w change (not in the report table) left empty")
     if base is None:
         warnings.append(f"no Ibuka summary found for the end of {cur_date.year - 1}; "
-                        "YTD change (not in the report table) left empty")
+                        "the YTD change is left out")
     elif (year_end - base[0]).days > BASE_EXACT_WITHIN_DAYS:
         warnings.append(f"the last Ibuka summary of {cur_date.year - 1} is dated {base[0].isoformat()}, not the year end: "
                         "the YTD change runs from that date")
@@ -169,6 +181,7 @@ def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dic
         now = cur["reits"].get(pdf_name)
         row: dict[str, Any] = {"reit": key, "name": name, "price": None, "inception_gain_pct": None,
                                "prior_price": None, "ytd_base_price": None, "wow_pct": None, "ytd_pct": None,
+                               "year_ago_price": None, "volume": None,
                                "market_cap_kes_bn": None, "error": None}
         if not now or now["price"] is None:
             row["error"] = f"{pdf_name} not found in the {cur_date.isoformat()} summary"
@@ -178,6 +191,9 @@ def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dic
         row["inception_gain_pct"] = inception_gain_pct(now["price"])
         if now["market_cap"] is not None:
             row["market_cap_kes_bn"] = now["market_cap"] / 1e9
+        row["volume"] = now.get("volume")
+        if year_ago:
+            row["year_ago_price"] = (year_ago[2]["reits"].get(pdf_name) or {}).get("price")
         if prior:
             row["prior_price"] = (prior[2]["reits"].get(pdf_name) or {}).get("price")
             row["wow_pct"] = pct_change(row["price"], row["prior_price"])
@@ -189,5 +205,7 @@ def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dic
         "as_of": cur["as_of"] or cur_date.isoformat(), "source_url": cur_url,
         "prior_url": prior[1] if prior else None, "ytd_url": base[1] if base else None,
         "ytd_base_as_of": base[0].isoformat() if base else None,
+        "prior_as_of": prior[0].isoformat() if prior else None,
+        "year_ago_as_of": year_ago[0].isoformat() if year_ago else None,
         "rows": rows, "warnings": warnings,
     }

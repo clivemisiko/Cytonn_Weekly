@@ -205,17 +205,19 @@ def thin_borders(table) -> None:
 
 
 def executive_summary(doc, heading: str, items: list[tuple[str, str]]) -> None:
-    """``heading`` as a Heading 1, then one paragraph per (section name, plain summary text), the name in bold.
+    """``heading`` as a Heading 1, then each (section name, plain summary text), one paragraph to a line of the text,
+    the name in bold before the first.
 
     A section whose text is empty is left out.
     """
     doc.add_heading(heading, level=1)
     for name, text in items:
-        if text.strip():
+      
+        for n, line in enumerate(x.strip() for x in text.splitlines() if x.strip()):
             p = doc.add_paragraph()
-            p.add_run(f"{name}:").bold = True
-            p.add_run(f" {report_text(text.strip())}")   # no links or "[n]" markers: the issue prints none
-
+            if n == 0:
+                p.add_run(f"{name}:").bold = True
+            p.add_run(report_text(line) if n else f" {report_text(line)}")   # no links or "[n]" markers: the issue prints none
 
 def hyperlink_style(doc):
     """The "Hyperlink" character style (blue, underlined), added if the document lacks it."""

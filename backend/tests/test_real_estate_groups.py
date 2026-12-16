@@ -11,7 +11,7 @@ from docx import Document
 
 from api.serialize import serialize_review
 from cytonn_weekly.review.blocks import ROMAN, UNAVAILABLE_PART, grouped, letter, numbered, unavailable_block
-from cytonn_weekly.real_estate.review_run import GROUPS, NO_SNIP, REITS_GROUP, UNBLOCK, group_of, layout
+from cytonn_weekly.real_estate.review_run import GROUPS, REITS_GROUP, UNBLOCK, group_of, layout
 from cytonn_weekly.report_sections import BY_SLUG
 from cytonn_weekly.weekly import export
 from cytonn_weekly.weekly.summaries import section_summary
@@ -24,8 +24,8 @@ INDUSTRY, RES_SECTOR, LAND, HOSPITALITY, MIXED_USE, INFRA, REITS = (
 
 
 def _review():
-    """industry, residential, land, then hospitality (no story), mixed-use and infrastructure (no snip), so those three are not
-    included, then the REITs table, standing text and outlook."""
+    """industry, residential, land, then hospitality (snips but no story, so a part saying so); mixed-use and infrastructure
+    had no snip and are left out; then the REITs paragraph, chart, table, standing text and outlook."""
     review = sh.real_estate_review()
     review.report_type, review.period = "weekly", PERIOD
     return review
@@ -69,9 +69,7 @@ def test_the_weekly_layout_numbers_groups_and_letters_stories_with_reits_last():
         ("sector_residential", "a", f"II. {RES_SECTOR}"),
         ("sector_land", "a", f"III. {LAND}"),
         ("sector_hospitality", "a", f"IV. {HOSPITALITY}"),
-        ("sector_mixed_use", "a", f"V. {MIXED_USE}"),
-        ("sector_infrastructure", "a", f"VI. {INFRA}"),
-        ("reits_prices", "a", f"VII. {REITS}"),
+        ("reits_prices", "a", f"V. {REITS}"),
         ("chart_reits_performance", "b", None),
         ("reits", "c", None),
         ("standing", "d", None),
@@ -90,10 +88,9 @@ def test_markets_reviews_and_other_sections_are_left_as_they_are():
 
 def test_the_review_screen_gets_group_headings_and_letters():
     blocks = serialize_review(_review())["section"]["blocks"]
-    assert [b["numeral"] for b in blocks] == ["a", "b", "a", "a", "a", "a", "a", "a", "b", "c", "d", "e"]
+    assert [b["numeral"] for b in blocks] == ["a", "b", "a", "a", "a", "a", "b", "c", "d", "e"]
     assert [b.get("group_heading") for b in blocks] == [f"I. {INDUSTRY}", None, f"II. {RES_SECTOR}", f"III. {LAND}",
-                                                        f"IV. {HOSPITALITY}", f"V. {MIXED_USE}", f"VI. {INFRA}",
-                                                        f"VII. {REITS}", None, None, None, None]
+                                                        f"IV. {HOSPITALITY}", f"V. {REITS}", None, None, None, None]
     assert blocks[2]["group"] == RES_SECTOR
 
 
@@ -142,11 +139,11 @@ def test_the_export_prints_groups_as_heading_2_and_lettered_stories_as_heading_3
 def test_a_skipped_sector_is_not_mentioned_in_the_file_and_is_still_a_review_item_on_the_screen():
     review = _review()
     skipped = [b for b in review.section["blocks"] if b["kind"] == "unavailable"]
-    assert {b["sector"] for b in skipped} == {"hospitality", "mixed_use", "infrastructure"}
+    assert {b["sector"] for b in skipped} == {"hospitality"}
     paras = _paragraphs(review)
     text = [p.text for p in paras]
     body = "\n".join(text)
-    assert "Not included" not in body and NO_SNIP not in body and UNBLOCK not in body
+    assert "Not included" not in body and UNBLOCK not in body
     assert not any(b["reason"] in body for b in skipped)
     headings = [p.text for p in paras if p.style.name.startswith("Heading")]
     assert not any(h.endswith((HOSPITALITY, MIXED_USE, INFRA)) for h in headings)
@@ -161,11 +158,11 @@ def test_a_sector_skipped_in_the_middle_closes_the_gap_in_the_numerals():
     review = _review()
     blocks = review.section["blocks"]
     land = next(n for n, b in enumerate(blocks) if b.get("sector") == "land")
-    blocks[land] = {**unavailable_block(blocks[land]["id"], LAND, NO_SNIP, UNBLOCK), "sector": "land"}
+    blocks[land] = {**unavailable_block(blocks[land]["id"], LAND, "nothing drafted", UNBLOCK), "sector": "land"}
     h2 = [p.text for p in _paragraphs(review) if p.style.name == "Heading 2"]
     assert h2 == [f"I. {INDUSTRY}", f"II. {RES_SECTOR}", f"III. {REITS}"]
     screen = [b.get("group_heading") for b in serialize_review(review)["section"]["blocks"]]
-    assert f"III. {LAND}" in screen and f"VII. {REITS}" in screen   # the review screen's numerals do not move
+    assert f"III. {LAND}" in screen and f"V. {REITS}" in screen   # the review screen's numerals do not move
 
 
 def test_heading_3_has_the_report_look():

@@ -11,7 +11,7 @@ without it.
 import hashlib
 import json
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -72,13 +72,14 @@ def no_releases(start, end, folder):
 
 
 NO_PROSPECTUSES = {"listing_url": "https://www.centralbank.go.ke/bills-bonds/treasury-bonds/", "prospectuses": [], "unread": []}
+NO_MPC = {"release": None, "previous": None, "unread": []}
 
 
 def fetchers(**over):
     base = dict(usd_rates=lambda: RATES, bulletin=lambda day: (_ for _ in ()).throw(LookupError("no bulletin")),
                 tbonds=lambda start, end: TBONDS, previous_issue=lambda day, ref: ISSUE, releases=no_releases,
                 cpi=lambda month: (_ for _ in ()).throw(LookupError("KNBS's CPI is not fetched in this test")),
-                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None,
+                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None, mpc=lambda start, end: NO_MPC,
                 tbond_history=lambda start, end, folder: {"auctions": []})
     return fiw.Fetchers(**{**base, **over})
 
@@ -597,7 +598,8 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     kinds = Counter(e.kind for e in log.events)
     sources = [e.label for e in log.events if e.kind == "source_finished"]
     assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
-                       "CBK T-bond auction results, earlier months", "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)"]
+                       "CBK T-bond auction results, earlier months", "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)",
+                       "CBK MPC press releases"]
     # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range and the inflation projection are skipped
     assert [e.label for e in log.events if e.kind == "source_failed"] == [
         "CBK T-bill auction results, earlier weeks", "KNBS CPI release, September 2026", "CBK Treasury bill and bond auction results"]
@@ -622,7 +624,7 @@ def test_with_no_inputs_and_no_sources_every_part_is_a_named_unavailable_block(t
 
     review = build(tmp_path, fetchers=fiw.Fetchers(usd_rates=down, bulletin=down, tbonds=down, previous_issue=down, releases=down,
                                                    cpi=down, prospectuses=lambda start, end: NO_PROSPECTUSES,
-                                                   brent=lambda friday: None))
+                                                   brent=lambda friday: None, mpc=lambda start, end: NO_MPC))
     by = blocks(review)
     assert {b["kind"] for b in by.values()} == {"unavailable"}
     assert list(by) == ["tbills", "tbonds", "bidding_range", "money_market", "liquidity", "eurobonds", "shilling",
@@ -1434,3 +1436,31 @@ def test_other_weeks_have_no_inflation_or_drivers_part(root, monkeypatch):
     brent = brent_prices.fetch_brent(date(2026, 10, 2), _brent_history([(date(2026, 9, 30), 70.0), (date(2026, 10, 2), 72.0)]))
     by = blocks(build(root, fetchers=fetchers(brent=lambda friday: brent)))
     assert "inflation_drivers" not in by and "inflation" not in by
+
+
+# ---------------------------------------------------------------------------
+# The MPC decision in the draft (the parser and the wording are tested in test_mpc.py)
+# ---------------------------------------------------------------------------
+
+def test_the_weeks_mpc_decision_opens_the_highlights_and_no_drafted_highlight_repeats_it(root):
+    release = {"meeting": date(2026, 9, 30), "decision": "hold", "rate": 8.75, "previous_rate": None, "conclusion": "the stance remains appropriate",
+               "next_meeting": "December 2026", "other_measures": False, "url": "https://cbk.example/mpc.pdf"}
+    asked, told = [], {}
+
+    def decided(start, end):
+        asked.append((start, end))
+        return {"release": release, "previous": {**release, "meeting": date(2026, 8, 11)}, "unread": []}
+
+    def draft(briefs, target, **kwargs):
+        told.update(kwargs["earlier"])
+        return wh.no_draft(briefs, target, **kwargs)
+
+    review = fiw.build_fixed_income_review(WEEK.ending, inputs=inputs.WeeklyInputs(WEEK, root), fetchers=fetchers(mpc=decided), draft=draft)
+    order = [b["id"] for b in review.section["blocks"]]
+    assert asked == [(WEEK.ending - timedelta(days=6), WEEK.ending)]
+    assert order.index("shilling_pressure") < order.index("mpc") < order.index("outlook")
+    assert "decided to maintain the Central Bank Rate (CBR) at 8.75%, unchanged from the August 2026 meeting." in review.section["summary"]
+    assert "cbk.example/mpc.pdf" in told["urls"] and told["headings"][0].startswith("September 2026 Monetary Policy Committee")
+    assert "mpc" not in blocks(build(root))
+    down = build(root, fetchers=fetchers(mpc=lambda start, end: (_ for _ in ()).throw(ConnectionError("no route"))))
+    assert "mpc" not in blocks(down) and any("CBK MPC press releases" in w for w in down.section["warnings"])

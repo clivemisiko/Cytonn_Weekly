@@ -1,9 +1,9 @@
 """Drawing the import cover chart (months of import cover and forex reserves on two axes) from a series read out of the history store.
 
 The same matplotlib rules as the other drawers (``Figure`` and the Agg canvas directly, never pyplot, no global setting, the font named
-on every text), the same theme and title, the same 6.0 x 3.0 in at 200 dpi.  As the published chart (issue #38, looked at): months of
-cover on the left axis, reserves in USD billion on the right, a red dashed line at the statutory 4.0 months labelled "Statutory
-Requirement", an end label on each line (months to one decimal, reserves in billions to one), the legend below.  The end labels sit inside the picture, the higher line's above it and the lower's below.  The axis rules are
+on every text), the same theme and title, the same 6.0 x 3.0 in at 200 dpi.  As the published chart (issues #38 and #49, looked at): months of
+cover on the left axis in steps of 0.5, reserves in USD billion on the right, a red dashed line at the statutory 4.0 months labelled "4.0",
+a tick every month, an end label on each line (months to one decimal, reserves in billions to one), the legend stacked below.  The end labels sit inside the picture, the higher line's above it and the lower's below.  The axis rules are
 inferred from that one chart.  A float only places a point; the labels are worked out from the points' own Decimals and rounded half up.
 """
 
@@ -24,9 +24,14 @@ from cytonn_weekly.common import report_theme as theme
 from cytonn_weekly.common.formatting import round_half_up
 
 STATUTORY_MONTHS = 4.0
-STATUTORY_LABEL = "Statutory Requirement"
+# The legend, axis titles and colours as #38 and #49.2026 print them (checked 2026-12-15).
+STATUTORY_LABEL = "Statutory Requirement (4.0-months of import cover)"
+LEGEND = ("Months of Import Cover (MIC)", STATUTORY_LABEL, "Forex Reserves (USD bns)")
+AXIS_TITLES = ("Import Cover(Months)", "Forex Reserves (bn)")
 RESERVES_STEP = 2          # USD billion
-COLOURS = (theme.GREEN, theme.YELLOW)
+MONTHS_STEP = 0.5
+HEIGHT_IN = 3.6            # the published legend is stacked under the month labels
+COLOURS = (theme.BLUE, theme.GREEN)
 
 
 def months_axis(low: float, high: float) -> tuple[int, int, list[int]]:
@@ -34,7 +39,7 @@ def months_axis(low: float, high: float) -> tuple[int, int, list[int]]:
     line, to the whole number at or above the highest point (one more when it is within 0.15 of it).  Published: 2.0 to 7.0."""
     bottom = math.floor(min(low, STATUTORY_MONTHS)) - 2
     top = math.ceil(high) + (1 if math.ceil(high) - high < 0.15 else 0)
-    return bottom, top, list(range(bottom, top + 1))
+    return bottom, top, [bottom + MONTHS_STEP * n for n in range(int((top - bottom) / MONTHS_STEP) + 1)]
 
 
 def reserves_axis(high: float) -> tuple[int, list[int]]:
@@ -82,9 +87,9 @@ def figure(series: StoreSeries) -> Figure:
     font = draw.chart_font()
     text = {"fontfamily": font, "fontsize": theme.CHART_TEXT_PT, "fontweight": "bold", "color": theme.CHART_TEXT}
 
-    fig = Figure(figsize=(draw.WIDTH_IN, draw.HEIGHT_IN), dpi=draw.DPI)
+    fig = Figure(figsize=(draw.WIDTH_IN, HEIGHT_IN), dpi=draw.DPI)
     canvas = FigureCanvasAgg(fig)
-    fig.subplots_adjust(left=0.08, right=0.9, top=0.88, bottom=0.3)
+    fig.subplots_adjust(left=0.1, right=0.88, top=0.9, bottom=0.38)
     draw.title_block(fig, canvas, f"{theme.CHART_TITLE_PREFIX}{series.spec.name}", font)
 
     ax = fig.add_subplot()
@@ -97,8 +102,9 @@ def figure(series: StoreSeries) -> Figure:
     ax.set_xlim(marks[0] if first < marks[0] else first, max(months.points[-1].day, reserves.points[-1].day))
 
     requirement = ax.axhline(STATUTORY_MONTHS, color=theme.RED, linewidth=theme.AVERAGE_LINE_PT, linestyle="--", gid="statutory-line")
-    ax.annotate(STATUTORY_LABEL, (ax.get_xlim()[0], STATUTORY_MONTHS), xytext=(4, -3), textcoords="offset points", ha="left", va="top",
-                gid="statutory-label", **text)
+    left, right = ax.get_xlim()
+    ax.annotate(f"{STATUTORY_MONTHS:.1f}", (left + (right - left) * 0.2, STATUTORY_MONTHS), xytext=(4, 3), textcoords="offset points",
+                ha="left", va="bottom", gid="statutory-label", **text)
     ax.plot([p.day for p in months.points], month_values, color=COLOURS[0], linewidth=theme.CHART_LINE_PT)
     ax2.plot([p.day for p in reserves.points], bn_values, color=COLOURS[1], linewidth=theme.CHART_LINE_PT)
 
@@ -115,7 +121,9 @@ def figure(series: StoreSeries) -> Figure:
 
     ax.set_xticks(marks, labels=[f"{d:%b-%y}" for d in marks], rotation=90, **text)
     ax.set_yticks(month_marks, labels=[f"{v:.1f}" for v in month_marks], **text)
-    ax2.set_yticks(bn_marks, labels=[str(v) for v in bn_marks], **text)
+    ax2.set_yticks(bn_marks, labels=[f"{v:.1f}" for v in bn_marks], **text)
+    ax.set_ylabel(AXIS_TITLES[0], **text)
+    ax2.set_ylabel(AXIS_TITLES[1], **text)
     for a in (ax, ax2):
         a.tick_params(color=theme.CHART_AXIS_LINE)
         a.spines["top"].set_visible(False)
@@ -123,9 +131,9 @@ def figure(series: StoreSeries) -> Figure:
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_color(theme.CHART_AXIS_LINE)
     ax2.spines["right"].set_color(theme.CHART_AXIS_LINE)
-    handles = [Line2D([], [], color=COLOURS[0], linewidth=theme.CHART_LINE_PT, label="Months of import cover (left)"),
-               Line2D([], [], color=COLOURS[1], linewidth=theme.CHART_LINE_PT, label="Forex reserves, USD bn (right)"),
-               Line2D([], [], color=theme.RED, linewidth=theme.AVERAGE_LINE_PT, linestyle="--", label=STATUTORY_LABEL)]
-    fig.legend(handles=handles, loc=theme.LEGEND_LOC, ncol=len(handles), frameon=False,
+    handles = [Line2D([], [], color=COLOURS[0], linewidth=theme.CHART_LINE_PT, label=LEGEND[0]),
+               Line2D([], [], color=theme.RED, linewidth=theme.AVERAGE_LINE_PT, linestyle="--", label=LEGEND[1]),
+               Line2D([], [], color=COLOURS[1], linewidth=theme.CHART_LINE_PT, label=LEGEND[2])]
+    fig.legend(handles=handles, loc=theme.LEGEND_LOC, ncol=1, frameon=False,
                prop={"family": font, "size": theme.CHART_TEXT_PT - 1, "weight": "bold"})
     return fig

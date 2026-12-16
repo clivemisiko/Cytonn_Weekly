@@ -35,6 +35,7 @@ export interface ReadinessEntry {
 export interface KeptFile {
   storedName: string;
   name: string;
+  fromMailbox?: boolean;
 }
 export interface SnipCount {
   sector: string;
@@ -72,7 +73,7 @@ export function parseReadiness(data: unknown): Readiness | null {
       why: text(e.why),
       ...(e.other_week === true ? { otherWeek: true } : {}),
       ...(Array.isArray(e.files)
-        ? { files: list(e.files).filter((f) => text(f.stored_name)).map((f) => ({ storedName: text(f.stored_name), name: text(f.name) || text(f.stored_name) })) }
+        ? { files: list(e.files).filter((f) => text(f.stored_name)).map((f) => ({ storedName: text(f.stored_name), name: text(f.name) || text(f.stored_name), ...(f.from_mailbox === true ? { fromMailbox: true } : {}) })) }
         : {}),
     }));
   }

@@ -97,8 +97,8 @@ def test_three_falls_and_only_the_two_rises_there_are_from_the_sheet(root):
     review = build(root)
     b = blocks(review)["large_caps"]
     assert b["body_md"] == (
-        "The equities market performance was mainly driven by losses recorded by large-cap stocks such as NCBA, Standard "
-        "Chartered Bank and Equity of 2.2%, 1.5% and 1.4% respectively. However, the performance was supported by gains "
+        "The week-on-week equities market performance was mainly driven by losses recorded by large-cap stocks such as NCBA, Standard "
+        "Chartered Bank and Equity of 2.2%, 1.5% and 1.4% respectively. The performance was however supported by gains "
         "recorded by large-cap stocks such as EABL and Safaricom of 0.8% and 0.3% respectively.")
     # the sheet is the team's rule: no "check the names" flag; each change rests on typed prices, KCB agreeing
     assert {i.status for i in items(review, "Market Performance: large-cap movers:")} == {"not_auto_verified"}
@@ -112,15 +112,15 @@ def test_three_falls_and_only_the_two_rises_there_are_from_the_sheet(root):
 def test_a_change_of_exactly_zero_is_neither_and_no_gains_drops_the_however_clause(root):
     flat = {t: (-abs(v) if v else 0.0) for t, v in wh.GAINERS_LOSERS.items()}     # every rise turned into a fall; BAMB 0
     text = with_moves(root, flat)["large_caps"]["body_md"]
-    assert text == ("The equities market performance was mainly driven by losses recorded by large-cap stocks such as NCBA, "
+    assert text == ("The week-on-week equities market performance was mainly driven by losses recorded by large-cap stocks such as NCBA, "
                     "Standard Chartered Bank and Equity of 2.2%, 1.5% and 1.4% respectively.")
-    assert "Bamburi" not in text and "However" not in text
+    assert "Bamburi" not in text and "however" not in text
 
 
 def test_ties_go_by_the_unrounded_change_then_the_sheets_row_order(root):
     # SCOM and EABL tie exactly (alphabetical by printed name: EABL first); KCB's 0.94 prints 0.9 like theirs but is the larger rise
     text = with_moves(root, moves(SCOM=0.86, EABL=0.86, KCB=0.94))["large_caps"]["body_md"]
-    assert text.endswith("However, the performance was supported by gains recorded by large-cap stocks such as KCB, "
+    assert text.endswith("The performance was however supported by gains recorded by large-cap stocks such as KCB, "
                          "EABL and Safaricom of 0.9%, 0.9% and 0.9% respectively.")
 
 
@@ -200,8 +200,8 @@ def test_without_a_workbook_the_typed_list_and_kcb_are_used_as_before_and_flagge
     review = build(tmp_path)
     b = blocks(review)["large_caps"]
     assert b["body_md"] == (
-        "The equities market performance was mainly driven by losses recorded by large-cap stocks such as I&M Holdings, NCBA "
-        "and HFCB Group of 2.9%, 2.2% and 1.6% respectively. However, the performance was supported by gains recorded by "
+        "The week-on-week equities market performance was mainly driven by losses recorded by large-cap stocks such as I&M Holdings, NCBA "
+        "and HFCB Group of 2.9%, 2.2% and 1.6% respectively. The performance was however supported by gains recorded by "
         "large-cap stocks such as Safaricom of 0.3%.")
     assert "EABL" not in b["body_md"]   # EABL moved, but it is not on the typed large-cap list
     assert b["notes"][0].startswith("No equities workbook is among this week's inputs, so the movers are picked from the "

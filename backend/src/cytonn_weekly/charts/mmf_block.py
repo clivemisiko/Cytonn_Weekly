@@ -59,7 +59,7 @@ BARS = (
 
 
 def bars_from(figures: list[dict[str, Any]]) -> tuple[Optional[list[MmfBar]], Optional[str]]:
-    """The five bars from the paragraph's figures (``Figures.items``), or ``(None, why)`` when one is missing or implausible."""
+    """The five bars from the paragraph's figures (``Figures.items``), in the published order,, or ``(None, why)`` when one is missing or implausible."""
     by_key = {f["key"]: f for f in figures}
     missing = [name for key, _, name, _ in BARS if key not in by_key]
     if missing:
@@ -70,7 +70,9 @@ def bars_from(figures: list[dict[str, Any]]) -> tuple[Optional[list[MmfBar]], Op
         if not LOW <= value <= HIGH:
             return None, f"the figure for {name} ({value}%) is outside {LOW}% to {HIGH}%"
         out.append(MmfBar(key, label, name, value, basis, str(by_key[key]["display"])))
-    return out, None
+    # Cytonn's fund first, then the rest highest first, ties in BARS order: #49.2026 puts placements (9.0) before a 364-day yield of
+    # 8.98, and #46 and #48 the 364-day first when it is at or above placements.
+    return out[:1] + sorted(out[1:], key=lambda b: -b.value), None
 
 
 def shown(value: Decimal) -> str:

@@ -248,7 +248,8 @@ _SAFE_NAME = re.compile(r"[^A-Za-z0-9 ._()'&,-]")
 
 
 def store(week: Week, slug: str, data: bytes, filename: str = "", root: Optional[Path] = None,
-          fetched_from: Optional[str] = None, db_path: Optional[Path] = None, record: bool = True) -> dict[str, Any]:
+          fetched_from: Optional[str] = None, db_path: Optional[Path] = None, record: bool = True,
+          from_mailbox: bool = False) -> dict[str, Any]:
     """Check and keep one upload; returns its manifest entry.  InputError (nothing stored) if it is refused."""
     slot = BY_SLUG.get(slug)
     if slot is None:
@@ -260,6 +261,7 @@ def store(week: Week, slug: str, data: bytes, filename: str = "", root: Optional
         "note": found["note"], "notices": found["notices"], "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
         "original_name": _SAFE_NAME.sub("_", filename or "")[:160], "received_at": _now(),
         "fetched_from": fetched_from,
+        **({"from_mailbox": True} if from_mailbox else {}),
     }
     with atomic.GUARD:   # two uploads at once (five KCB days) must not each write a manifest without the other's entry
         atomic.write_atomic(folder / found["stored_name"], data)
@@ -323,7 +325,7 @@ def write_notes(week: Week, notes: dict[str, Optional[str]], root: Optional[Path
 
 def _file_view(entry: dict[str, Any]) -> dict[str, Any]:
     return {k: entry.get(k) for k in ("stored_name", "read_date", "matches", "note", "notices", "size", "original_name",
-                                      "received_at", "fetched_from")}
+                                      "received_at", "fetched_from", "from_mailbox")}
 
 
 def status(week: Week, root: Optional[Path] = None) -> dict[str, Any]:

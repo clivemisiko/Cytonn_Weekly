@@ -562,12 +562,12 @@ def _watermark(doc) -> None:
 
 
 def summary_text(section: dict[str, Any]) -> str:
-    """The section's summary as one plain paragraph: links keep their words only, "[n]" markers and addresses are
-    dropped (see ``report_text``), bullets and paragraph breaks become spaces."""
+      """The section's summary as plain text, one item to a line: links keep their words only, "[n]" markers and
+    addresses are dropped (see ``report_text``), and bullets and line breaks inside an item become spaces."""
     text = report_text(section_summary(section))
-    return " ".join(_plain(line.strip().removeprefix("- ")) for line in text.split("\n") if line.strip())
-
-
+    return "\n".join(" ".join(_plain(line.strip().removeprefix("- ")) for line in item.split("\n") if line.strip())
+                     for item in text.split("\n\n"))
+  
 def report_title(period: str) -> str:
     week = week_ending_of(period)
     if week is not None:

@@ -35,6 +35,11 @@ def test_bars_come_in_the_published_order_with_their_labels():
     assert [mmf_block.shown(b.value) for b in bars] == ["11.1%", "11.0%", "9.0%", "9.0%", "8.7%"]     # 10.96 rounds half up to 11.0
 
 
+def test_the_bars_after_cytonns_run_highest_first_as_issue_49_has_placements_before_a_lower_364_day_yield():
+    bars, _ = mmf_block.bars_from(figures((("cmmf", 11.2), ("top5", 10.8), ("yield_364", 8.98), ("placements", 9.0), ("yield_91", 8.74))))
+    assert [b.key for b in bars] == ["cmmf", "top5", "placements", "yield_364", "yield_91"]
+
+
 @pytest.mark.parametrize("drop", ["cmmf", "yield_91", "yield_364", "placements", "top5"])
 def test_a_missing_figure_means_no_chart(drop):
     block, files, why = mmf_block.build(figures([p for p in PUBLISHED if p[0] != drop]), WEEK)
