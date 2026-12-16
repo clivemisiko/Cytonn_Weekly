@@ -20,6 +20,7 @@ os.environ.setdefault("CYTONN_DATA_DIR", str(HERE / "data"))
 os.environ["CYTONN_DATABASE_URL"] = ""
 os.environ["CYTONN_REQUIRE_POSTGRES"] = "0"
 sys.path.insert(0, str(HERE.parent / "backend" / "src"))
+sys.path.insert(0, str(HERE))
 
 import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
@@ -44,6 +45,8 @@ from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text, latest_friday  # noqa: E402
+
+import mmf  # noqa: E402
 
 log = logging.getLogger("agentic")
 
@@ -181,6 +184,13 @@ def _history_db() -> sqlite3.Connection:
                 "started TEXT, updated TEXT, html TEXT NOT NULL)")
     return con
 
+
+
+TOOLS = ("mmf", "tbill", "tbond")   # the pages that are not a weekly section; each keeps its own conversations too
+
+
+def history_key(slug: str) -> str:
+    return slug if slug in TOOLS else section_of(slug)
 
 
 def period_of(week: Week) -> str:
@@ -518,7 +528,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
 
     @app.post("/api/history/{section}/{cid}")
     async def save_history(section: str, cid: str, request: Request) -> dict[str, Any]:
-        section_of(section)
+        history_key(section)
         body = await request.json()
         html = str(body.get("html", ""))
         if not re.fullmatch(r"[a-z0-9]{8,40}", cid) or len(html) > MAX_HISTORY:
@@ -532,7 +542,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
 
     @app.get("/api/history/{section}")
     def read_history(section: str, exclude: str = "") -> dict[str, Any]:
-        section_of(section)
+        history_key(section)
         with _HISTORY_LOCK, _history_db() as con:
             rows = con.execute("SELECT cid, week_label, started, html FROM history WHERE section = ? AND cid != ? ORDER BY started, updated",
                                (section, exclude)).fetchall()
@@ -565,6 +575,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         return FileResponse(path, filename=path.name,
                             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
+    mmf.register(app, card, refuse, lambda e: card("I couldn't read that snip", f"The reader couldn't get a fund table out of it ({user_message(e)}).", ["Send a clearer, tighter crop of just the table."], actions=[{"label": "Reload", "do": "reload"}]))
     app.mount("/", StaticFiles(directory=HERE / "static", html=True), name="static")
     return app
 

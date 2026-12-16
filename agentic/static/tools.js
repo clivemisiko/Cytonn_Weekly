@@ -1,0 +1,147 @@
+"use strict";
+
+// The pages that are not a weekly section. Each is its own chat, kept like a section's, and is asked about one thing at a time.
+const TOOLS = [{ slug: "mmf", title: "MMF ranking", note: "today's fund table" }];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const todayIso = () => new Date().toLocaleDateString("en-CA");
+
+function drawTools() {
+  $("#rail-tools").replaceChildren(...TOOLS.map((t) => el("li", {},
+    el("button", { type: "button", "aria-current": S.tool === t.slug ? "true" : false, onclick: () => openTool(t.slug) },
+      el("span", { class: "dot ready", "aria-hidden": "true" }), t.title, el("small", {}, t.note)))));
+}
+
+function openTool(slug, quiet = false) {
+  if (slug === "mmf") return mmfOpen(quiet);
+}
+
+// One card at a time; the newest is the one the tour points at.
+function toolSay(...content) {
+  document.querySelectorAll("[data-tour=ask]").forEach((n) => n.removeAttribute("data-tour"));
+  const b = say(...content);
+  b.closest(".msg").dataset.tour = "ask";
+  return b;
+}
+
+// ---------- MMF ranking -----------------------------------------------------------------------------------------------------
+
+async function mmfOpen(quiet = false) {
+  stopPoll();
+  Object.assign(S, { all: false, convo: S.convo + 1, section: null, tool: "mmf", active: null, mmf: null, day: todayIso() });
+  $("#home").hidden = true; $("#chat").hidden = false;
+  if (!quiet) { flush(); thread().replaceChildren(); }
+  drawRail();
+  $("#ask-chat").placeholder = "Reply to the MMF ranking assistant…";
+  beginSegment("mmf");
+  const still = current();
+  let v;
+  try { v = await api(`/api/mmf/${S.day}`); } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  say(p(`MMF ranking for ${v.day_label}. I read the paper's fund table, ask only about what I can't settle myself, and make the one-page ranking.`));
+  mmfNext(v);
+}
+
+function mmfNext(v) {
+  S.mmf = v;
+  const a = v.next;
+  if (a.kind === "snip") return mmfSnipCard();
+  if (a.kind === "read") return mmfRead();
+  if (a.kind === "cell") {
+    const read = [a.name || "no name", a.currency || "no currency", a.rate ? `${a.rate}%` : "no rate"].join(", ");
+    return toolSay(p(`I couldn't read the ${a.missing} on row ${a.row}. I have: ${read}. What is the ${a.missing}? Type it, or say “ignore” to leave the row out.`));
+  }
+  if (a.kind === "duplicate") {
+    return toolSay(p(`${a.fund} is on the page more than once: ${a.rows.map((r) => `row ${r.id} (${r.rate}%)`).join(" and ")}. Which row should I ignore? Type its number.`));
+  }
+  if (a.kind === "new_fund") {
+    toolSay(p(`“${a.name}” (${a.currency}, ${a.rate}%) isn't on your list. Say “add” to put it on the list, “leave out” to skip it for good, or “same as” and the name of the listed fund it is.`));
+    return suggest("leave out");
+  }
+  if (a.kind === "missing_rate") {
+    const more = a.left > 1 ? ` ${a.left - 1} more after this.` : "";
+    return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “not in today's paper”.${more}`));
+  }
+  if (a.kind === "ready") {
+    toolSay(p(`Everything is in: ${plural(v.kes, "shilling fund")} and ${plural(v.usd, "USD fund")}. Shall I make the ranking?`));
+    return suggest("Make the ranking");
+  }
+  return mmfResult(v);
+}
+
+function mmfSnipCard() {
+  const source = el("input", { type: "text", value: "Daily Nation", "aria-label": "The newspaper's name", maxlength: "80" });
+  const a = { kind: "upload", key: "mmf", label: "Today's fund table snip", accept: ".png,.jpg,.jpeg", limit: "up to 10 MB",
+    send: async (files) => {
+      const f = files[0], still = current();
+      if (!/\.(png|jpe?g)$/i.test(f.name)) return problem({ title: `${f.name} isn't an image I can read`, tone: "warn", why: "The fund table must come as a PNG or JPEG snip.",
+        fix: ["Take a snip of the table and save it as PNG or JPEG.", "Send it again."] });
+      me(f.name);
+      try {
+        const v = await api(`/api/mmf/${S.day}/snip?source=${encodeURIComponent(source.value.trim())}`, { method: "PUT", body: f });
+        if (still()) mmfNext(v);
+      } catch (err) { if (still()) fail(err); }
+    } };
+  S.active = a;
+  toolSay(el("div", { class: "card" }, el("h3", {}, a.label),
+    p("Send me the part of today's paper with the money market fund table: drop it here, or press + below. A PNG or JPEG is fine."),
+    uploadZone(a), el("label", { class: "fine" }, "Which newspaper is it? ", source)));
+}
+
+async function mmfRead() {
+  const still = current(), t0 = Date.now();
+  const b = toolSay(p("Reading the table from the snip. This takes about a minute."), el("p", { class: "pulse" }));
+  const pulse = b.querySelector(".pulse");
+  try { await api(`/api/mmf/${S.day}/read`, { method: "POST" }); } catch (err) { if (still()) fail(err); return; }
+  while (still()) {
+    await sleep(2000);
+    let v;
+    try { v = await api(`/api/mmf/${S.day}`); } catch (err) { if (still()) fail(err); return; }
+    if (!still()) return;
+    pulse.textContent = `Reading… ${mmss(Date.now() - t0)}`;
+    if (v.reading?.state === "failed") { pulse.remove(); problem(v.reading.error); S.mmf = v; return mmfSnipCard(); }
+    if (v.reading?.state === "done" || v.read) { pulse.remove(); b.append(p("Read.")); return mmfNext(v); }
+  }
+}
+
+async function mmfGenerate() {
+  const still = current();
+  try {
+    const v = await api(`/api/mmf/${S.day}/generate`, { method: "POST" });
+    if (still()) mmfNext(v);
+  } catch (err) { if (still()) fail(err); }
+}
+
+function mmfResult(v) {
+  const r = v.ranking || {};
+  const href = `/api/mmf/${v.day}/pdf`;
+  document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
+  say(el("div", { class: "card", "data-tour": "result" }, el("h3", {}, "The ranking is made"),
+    el("div", { class: "stats" }, el("div", { class: "stat" }, el("b", {}, r.shilling ?? v.kes), "shilling funds"),
+      el("div", { class: "stat" }, el("b", {}, r.usd ?? v.usd), "USD funds"),
+      el("div", { class: "stat" }, el("b", {}, r.cytonn ? `#${r.cytonn}` : "–"), "Cytonn's rank")),
+    r.source ? p(`From ${r.source}.`) : null,
+    el("div", { class: "actions" }, el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none",
+      onclick: (e) => checkDownload(e, href) }, "Download the PDF"))));
+  suggest("Make the ranking again");
+}
+
+async function mmfHeard(t) {
+  me(t);
+  const v = S.mmf, a = v?.next, still = current();
+  if (/^(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page.")); }
+  if (!a) return say(p("One moment, I'm still getting today's page ready."));
+  if (INTENTS.some(([re]) => re.test(t)) || /\b(everything|do them all|draft all)\b/i.test(t)) {
+    return say(p("This chat is for the MMF ranking only. To draft a section, pick it in the rail or start from the home screen."));
+  }
+  if (a.kind === "ready" || a.kind === "done") {
+    if (/\b(download|pdf)\b/i.test(t) && v.ranking) return checkDownload(new Event("click"), `/api/mmf/${v.day}/pdf`);
+    if (/\b(make|rank|yes|go|again|redo|ready)\b/i.test(t)) return mmfGenerate();
+    return say(p(a.kind === "done" ? "Today's ranking is made. Say “make the ranking again” to redo it, or “download”." : "Say “make the ranking” when you're ready."));
+  }
+  if (a.kind === "snip") return say(p("Send me the snip first: drop it on the card above, or press + below."));
+  if (a.kind === "read") return /\b(again|retry|read)\b/i.test(t) ? mmfRead() : say(p("I'm reading the snip. Say “try again” if it seems stuck."));
+  try {
+    const next = await api(`/api/mmf/${S.day}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: a.kind, value: t }) });
+    if (still()) mmfNext(next);
+  } catch (err) { if (still()) { fail(err); mmfNext(S.mmf); } }
+}

@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import os
+import threading
+import time
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+
+from cytonn_weekly.fixed_income import mmf_daily
+from cytonn_weekly.weekly import fund_snip
+from cytonn_weekly.weekly.fund_snip import match_key
+from cytonn_weekly.weekly.inputs import InputError
+
+# The ranking is the main tool's own data (the fund list, every earlier day and its PDF), so this page replaces its page without losing any of it.
+MAIN_DATA = Path(os.environ.get("CYTONN_MAIN_DATA") or Path(__file__).resolve().parent.parent / "backend" / "data")
+ROOT = MAIN_DATA / "inputs" / "weekly"
+
+READS: dict[str, dict[str, Any]] = {}
+_LOCK = threading.Lock()
+
+
+def _currency(text: str) -> str | None:
+    t = text.strip().lower()
+    if t in ("usd", "us", "dollar", "dollars", "$"):
+        return "USD"
+    return "KES" if t in ("kes", "ksh", "kshs", "shilling", "shillings") else None
+
+
+def next_ask(s: dict[str, Any]) -> dict[str, Any]:
+    """The one thing still open, in the order I ask: the snip, an unreadable cell, a repeated fund, a fund not on the list, a listed fund the paper lacks."""
+    if not s["image"]:
+        return {"kind": "snip"}
+    if not s["read"]:
+        return {"kind": "read"}
+    for r in s["rows"]:
+        if r["unresolved"]:
+            return {"kind": "cell", "row": r["id"], "missing": r["unresolved"][0], "name": r["name"], "currency": r["currency"], "rate": r["rate"]}
+    if s["duplicates"]:
+        fund = s["duplicates"][0]
+        return {"kind": "duplicate", "fund": fund,
+                "rows": [{"id": r["id"], "rate": r["rate"]} for r in s["rows"] if r["duplicate"] and (r["list_name"] or r["name"]) == fund]}
+    for r in s["rows"]:
+        if r["group"] in ("new", "new_usd"):
+            listed = s["settings"]["include_usd" if r["currency"] == "USD" else "include"]
+            return {"kind": "new_fund", "name": r["name"], "currency": r["currency"], "rate": r["rate"], "listed": listed}
+    if s["not_on_page"]:
+        return {"kind": "missing_rate", **s["not_on_page"][0], "left": len(s["not_on_page"])}
+    return {"kind": "done" if s["ranking"] else "ready"}
+
+
+def view(day: date) -> dict[str, Any]:
+    s = mmf_daily.state(day, ROOT)
+    reading = READS.get(day.isoformat())
+    return {"day": day.isoformat(), "day_label": f"{day.strftime('%A')} {day.day} {day.strftime('%B %Y')}",
+            "source": (s["image"] or {}).get("source", ""), "read": s["read"], "kes": s["kes"], "usd": s["usd"], "ranking": s["ranking"],
+            "next": next_ask(s), "reading": reading and {"state": reading["state"], "seconds": int(time.time() - reading["t0"]), "error": reading.get("error")}}
+
+
+def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exception], failure: Callable[[Exception], dict]) -> None:
+    def day_of(text: str) -> date:
+        try:
+            return mmf_daily.parse_day(text)
+        except InputError as exc:
+            raise refuse(422, card("That isn't a day I can use", str(exc), ["Write it like 2026-12-16."], tone="warn"))
+
+    HINT = {"cell": "Type it again, or say “ignore” to leave that row out.", "duplicate": "Type the number of the row to ignore.",
+            "new_fund": "Say “add”, “leave out”, or “same as” and a listed fund.",
+            "missing_rate": "Type the percentage, or say “not in today's paper”."}
+
+    def refused(exc: InputError, kind: str) -> Exception:
+        return refuse(422, card("That didn't pass my checks", str(exc), [HINT.get(kind, "Try again.")], tone="warn"))
+
+    def keep(day: date, fixes: dict | None = None, typed: list | None = None, absent: list | None = None) -> None:
+        entry = mmf_daily._entry(day, ROOT)
+        have = mmf_daily._edits(day, entry, ROOT)
+        merged = {**have["fixes"]}
+        for rid, fix in (fixes or {}).items():
+            merged[rid] = {**merged.get(rid, {}), **fix}
+        mmf_daily.set_edits(day, merged, have["typed"] + (typed or []), ROOT, have["absent"] + (absent or []))
+
+    @app.get("/api/mmf-days")
+    def days() -> dict[str, Any]:
+        return {"days": mmf_daily.history(ROOT)}
+
+    @app.get("/api/mmf/{day}")
+    def get_day(day: str) -> dict[str, Any]:
+        return view(day_of(day))
+
+    @app.put("/api/mmf/{day}/snip")
+    async def put_snip(day: str, request: Request, source: str = "") -> dict[str, Any]:
+        when = day_of(day)
+        data = await request.body()
+        if len(data) > mmf_daily.MAX_BYTES:
+            raise refuse(413, card("That image is too big", f"The limit is {mmf_daily.MAX_BYTES // 1_048_576} MB.",
+                                   ["Save a smaller copy of the snip and send that."], tone="warn"))
+        try:
+            await run_in_threadpool(mmf_daily.store, when, data, source, ROOT)
+        except InputError as exc:
+            raise refuse(422, card("I can't use that file", str(exc), ["Send the snip as a PNG or JPEG."], tone="warn"))
+        READS.pop(when.isoformat(), None)
+        return view(when)
+
+    @app.post("/api/mmf/{day}/read")
+    def start_read(day: str) -> dict[str, Any]:
+        when = day_of(day)
+        key = when.isoformat()
+
+        def work() -> None:
+            try:
+                mmf_daily.read(when, ROOT)
+                outcome = {"state": "done"}
+            except InputError as exc:
+                outcome = {"state": "failed", "error": card("I can't read that yet", str(exc), ["Send the snip again."])}
+            except Exception as exc:  # noqa: BLE001 - shown to the analyst as a card
+                outcome = {"state": "failed", "error": failure(exc)}
+            with _LOCK:
+                READS[key].update(outcome)
+
+        with _LOCK:
+            if READS.get(key, {}).get("state") != "reading":
+                READS[key] = {"state": "reading", "t0": time.time()}
+                threading.Thread(target=work, daemon=True).start()
+        return view(when)
+
+    @app.post("/api/mmf/{day}/answer")
+    async def answer(day: str, request: Request) -> dict[str, Any]:
+        when, body = day_of(day), await request.json()
+        ask, value = next_ask(mmf_daily.state(when, ROOT)), str(body.get("value", "")).strip()
+        if body.get("kind") != ask["kind"]:
+            raise refuse(409, card("That question has already been answered", "The page was showing an older question.",
+                                   ["I'll ask the current one."], tone="info"))
+        kind, low = ask["kind"], value.lower()
+        try:
+            if kind == "cell":
+                rid = str(ask["row"])
+                if low in ("ignore", "skip", "leave out"):
+                    keep(when, {rid: {"ignore": True}})
+                elif ask["missing"] == "currency":
+                    cur = _currency(value)
+                    if not cur:
+                        raise InputError("Say USD or KES.")
+                    keep(when, {rid: {"currency": cur}})
+                else:
+                    keep(when, {rid: {ask["missing"]: value.rstrip("% ")}})
+            elif kind == "duplicate":
+                ids = [str(r["id"]) for r in ask["rows"]]
+                if value not in ids:
+                    raise InputError(f"Say which row to ignore: {' or '.join(ids)}.")
+                keep(when, {value: {"ignore": True}})
+            elif kind == "new_fund":
+                cur = ask["currency"] or "KES"
+                if low in ("add", "add it", "put on the list", "include"):
+                    fund_snip.decide(ask["name"], "include", root=ROOT, currency=cur)
+                elif low in ("leave out", "leave it out", "exclude", "no"):
+                    fund_snip.decide(ask["name"], "exclude", root=ROOT, currency=cur)
+                elif low.startswith("same as "):
+                    target = next((n for n in ask["listed"] if match_key(n) == match_key(value[8:])), None)
+                    if not target:
+                        raise InputError(f"{value[8:].strip()!r} is not on the list of funds.")
+                    fund_snip.decide(ask["name"], "alias", to=target, root=ROOT, currency=cur)
+                else:
+                    raise InputError("Say “add”, “leave out”, or “same as” and the fund's name on the list.")
+            elif kind == "missing_rate":
+                cur = ask["currency"]
+                if low in ("not in today's paper", "not in todays paper", "absent", "skip", "not there"):
+                    keep(when, absent=[{"fund": ask["fund"], "currency": cur}])
+                else:
+                    keep(when, typed=[{"fund": ask["fund"], "rate": value.rstrip("% "), "currency": cur}])
+            else:
+                raise InputError("There is nothing waiting for an answer.")
+        except InputError as exc:
+            raise refused(exc, kind)
+        return view(when)
+
+    @app.post("/api/mmf/{day}/generate")
+    def make(day: str) -> dict[str, Any]:
+        when = day_of(day)
+        try:
+            mmf_daily.generate(when, ROOT)
+        except InputError as exc:
+            raise refuse(422, card("I can't make the ranking yet", str(exc), ["Answer what is still open, then ask again."], tone="warn"))
+        return view(when)
+
+    @app.get("/api/mmf/{day}/pdf")
+    def pdf(day: str) -> Response:
+        when = day_of(day)
+        data = mmf_daily.pdf(when, ROOT)
+        if data is None:
+            raise refuse(404, card("There's no ranking for that day yet", "I haven't made one.", ["Send the day's snip and I'll make it."], tone="info"))
+        name = f"MMF Ranking {when.strftime('%d %B %Y').lstrip('0')}.pdf"
+        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})

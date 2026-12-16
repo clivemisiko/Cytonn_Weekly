@@ -65,8 +65,33 @@ const AIDS = {
   },
 };
 
+AIDS.mmf = {
+  label: "MMF ranking",
+  purpose: "Today's money market fund ranking, one page. Send me the newspaper's fund table, and I read it, ask about only what I can't settle, and make the PDF.",
+  does: [
+    { what: "Send today's snip", how: "Drop the PNG or JPEG of the fund table on the card, or press + beside the message box. Tell me which newspaper it is." },
+    { what: "Answer one question at a time", how: "I ask about a cell I couldn't read, a fund that appears twice, a fund that isn't on your list, and a listed fund missing from today's paper. Type the percentage, or a short answer like “leave out”." },
+    { what: "Make the ranking", how: "When nothing is open, say “make the ranking” (the words are already in the message box). Then download the PDF." },
+  ],
+  watch: [
+    "Reading the snip takes about a minute. The timer shows it is working.",
+    "A fund you add, leave out or match to another is remembered for every later day. Say “same as” and the listed fund's name to match one.",
+    "“Not in today's paper” is kept for today only; the fund is asked about again tomorrow.",
+    "I never guess a figure. A cell I couldn't read twice the same way is left for you to type.",
+    "This uses the same fund list and the same earlier rankings as the old MMF page, so nothing was lost by moving here.",
+  ],
+  tour: [
+    { anchor: "#rail-tools", title: "Tools", body: "The MMF ranking lives here, under the sections. Each tool keeps its own conversations, so you can scroll up to earlier days.", side: "right" },
+    { anchor: "[data-tour=ask]", title: "What I'm asking", body: "One question at a time. Answer in the message box below.", side: "top" },
+    { anchor: "#attach", title: "Attach the snip", body: "The + sends an image when I'm waiting for the snip. You can also drop it on the card.", side: "top" },
+    { anchor: "#ask-chat", title: "Type your answer", body: "A percentage, a name, or a short answer like “leave out”. Some of them are already filled in for you to send.", side: "top" },
+    { anchor: "[data-tour=result]", title: "The result", body: "How many funds were ranked, and where Cytonn came.", side: "top" },
+    { anchor: "[data-tour=download]", title: "Download", body: "The one-page PDF for the day.", side: "top" },
+  ],
+};
+
 const HELP = { opener: null, step: 0, steps: [], onKey: null };
-const pageKey = () => ($("#home").hidden ? "section" : "picker");
+const pageKey = () => ($("#home").hidden ? (S.tool || "section") : "picker");
 const onScreen = (n) => !!n && n.getClientRects().length > 0;
 const find = (sel) => { try { return document.querySelector(sel); } catch { return null; } };
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;

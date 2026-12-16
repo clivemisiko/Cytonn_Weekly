@@ -42,3 +42,7 @@ Every failure is a card with what happened, why, what to do, a command to copy w
 cd agentic
 python -m pytest -q -p no:cacheprovider test_server.py
 ```
+
+## Tools (replacing the old pages)
+
+The side panel has a **Tools** group. **MMF ranking** asks for today's newspaper snip, reads it (about a minute), then asks one question at a time about what it cannot settle (an unreadable cell, a fund on the page twice, a fund not on the list, a listed fund missing from today's paper), and makes the one-page PDF. Tools use the **main tool's data folder** (`backend/data`, or the folder in `CYTONN_MAIN_DATA`), so the fund list and every earlier ranking carry over. Everything else the assistant writes stays in `agentic/data`.

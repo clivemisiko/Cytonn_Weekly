@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const S = { all: false, convo: 0, week: "", plan: null, hello: null, section: null, asks: [], optional: [], skipped: new Set(), active: null,
+const S = { all: false, tool: null, convo: 0, week: "", plan: null, hello: null, section: null, asks: [], optional: [], skipped: new Set(), active: null,
             queue: [], extras: false, chip: null, poll: null };
 const ICONS = {
   trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
@@ -29,7 +29,7 @@ const icon = (name) => el("span", { html: `<svg viewBox="0 0 24 24" aria-hidden=
 // Each new conversation gets a number; an answer that arrives after the analyst moved on is dropped, not posted into the new chat.
 const current = () => { const n = S.convo; return () => n === S.convo; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const title = (slug) => S.plan?.sections.find((s) => s.slug === slug)?.title || slug;
+const title = (slug) => S.plan?.sections.find((s) => s.slug === slug)?.title || TOOLS.find((t) => t.slug === slug)?.title || slug;
 
 function drawMarks() {
   const svg = `<svg viewBox="0 0 96 96" style="width:100%;height:100%;stroke:none" aria-hidden="true">
@@ -171,6 +171,7 @@ function drawStarters() {
 }
 
 function drawRail() {
+  drawTools();
   $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
     el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
       el("span", { class: `dot ${s.drafted ? "done" : s.needs.length ? "needs" : "ready"}`, "aria-hidden": "true" }), s.title,
@@ -194,7 +195,7 @@ function goHome() {
   stopPoll();
   flush(); S.cid = null; S.hsec = null;
   S.convo++;
-  Object.assign(S, { all: false, section: null, active: null, queue: [], skipped: new Set(), extras: false });
+  Object.assign(S, { all: false, tool: null, section: null, active: null, queue: [], skipped: new Set(), extras: false });
   $("#chat").hidden = true; $("#home").hidden = false; thread().replaceChildren();
   $("#ask-home").focus();
   loadPlan();
@@ -275,7 +276,7 @@ const scoped = (slug) => { $("#ask-chat").placeholder = S.all ? 'Type an answer,
 // Pressing a section opens its chat and says what will happen; nothing is fetched or drafted until the analyst presses Start.
 function introduce(slug) {
   stopPoll();
-  Object.assign(S, { all: false, convo: S.convo + 1, section: slug, active: null, skipped: new Set(), extras: false });
+  Object.assign(S, { all: false, tool: null, convo: S.convo + 1, section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
   flush(); thread().replaceChildren();
   drawRail(); scoped(slug); beginSegment(slug);
@@ -299,7 +300,7 @@ async function start(slug, quiet = false, chain = false) {
   S.convo++;
   scoped(slug);
   const still = current();
-  Object.assign(S, { section: slug, active: null, skipped: new Set(), extras: false });
+  Object.assign(S, { tool: null, section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
   drawRail();
   const s = S.plan.sections.find((x) => x.slug === slug);
@@ -379,7 +380,7 @@ const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? 
 function uploadZone(a) {
   const zone = el("div", { class: "drop" }, `Drop ${a.multiple ? "the files" : "the file"} here, or `,
     el("button", { type: "button", class: "ghost", onclick: () => pick(a) }, "choose " + (a.multiple ? "files" : "a file")),
-    el("div", { class: "fine" }, `${a.accept.toUpperCase().slice(1)} · up to 30 MB`));
+    el("div", { class: "fine" }, `${a.accept.split(",").map((x) => x.slice(1).toUpperCase()).join(", ")} · ${a.limit || "up to 30 MB"}`));
   zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("over"));
   zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); sendFiles(a, [...e.dataTransfer.files]); });
@@ -395,6 +396,7 @@ function pick(a) {
 
 async function sendFiles(a, files) {
   if (!files.length) return;
+  if (a.send) return a.send(files);
   const wrong = files.filter((f) => a.accept && !f.name.toLowerCase().endsWith(a.accept));
   if (wrong.length) {
     return problem({ title: `${wrong[0].name} isn't a ${a.accept.slice(1).toUpperCase()} file`, tone: "warn",
@@ -653,6 +655,8 @@ async function heard(text) {
   const fromHome = $("#chat").hidden;
   if (fromHome) S.all = false;
   if ($("#chat").hidden) { $("#home").hidden = true; $("#chat").hidden = false; thread().replaceChildren(); }
+  if (S.tool === "mmf" && !fromHome) return mmfHeard(t);
+  if (fromHome && /\b(mmf|money market|fund ranking|ranking)\b/i.test(t)) { me(t); return openTool("mmf", true); }
   const a = S.active;
   if (a && a.kind === "field" && !/^(skip|draft|help|download)\b/i.test(t)) {
     me(t); return saveForm({ fields: { [a.key]: t } }, `Saved ${a.label}: ${t}${a.unit || ""}.`);

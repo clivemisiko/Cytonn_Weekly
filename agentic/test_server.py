@@ -20,6 +20,9 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
     server = importlib.import_module("server")
+    import mmf
+
+    monkeypatch.setattr(mmf, "ROOT", tmp_path / "main" / "inputs" / "weekly")   # never the main tool's real data
     for name, sub in (("DATA", ""), ("DB", "agentic.db"), ("ROOT", "inputs/weekly"), ("SNIPS", "inputs/snips"), ("EXPORTS", "exports")):
         monkeypatch.setattr(server, name, tmp_path / sub if sub else tmp_path)
     from fastapi.testclient import TestClient
@@ -156,3 +159,40 @@ def test_a_sections_conversations_are_kept_and_listed(client):
     assert c.get("/api/history/equities?exclude=abcd1234efgh").json()["conversations"] == []
     assert c.post("/api/history/equities/NOT VALID", json={"html": "x"}).status_code == 422
     assert c.get("/api/history/focus").json()["detail"]["card"]["title"] == "I don't draft that section"
+
+
+def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
+    import json
+
+    import mmf
+    from cytonn_weekly.common import atomic
+    from cytonn_weekly.weekly import fund_snip
+
+    _, c = client
+    day = "2026-12-16"
+    assert c.get(f"/api/mmf/{day}").json()["next"]["kind"] == "snip"
+    assert c.put(f"/api/mmf/{day}/snip?source=Daily%20Nation", content=b"not an image").status_code == 422
+    seen = c.put(f"/api/mmf/{day}/snip?source=Daily%20Nation", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20).json()
+    assert seen["next"]["kind"] == "read" and seen["source"] == "Daily Nation"
+    folder = mmf.ROOT.parent / "mmf_daily" / day
+    sha = json.loads((folder / "snip.json").read_text())["sha256"]
+    listed = fund_snip.DEFAULT_INCLUDE[0]
+    rows = [{"id": 0, "name": listed, "currency": "KES", "rate": None}, {"id": 1, "name": "Zzyx Money Market Fund", "currency": "KES", "rate": "10.10"}]
+    atomic.write_atomic(folder / f"{sha}.read.json", json.dumps(rows))
+
+    ask = c.get(f"/api/mmf/{day}").json()["next"]
+    assert (ask["kind"], ask["missing"]) == ("cell", "rate")
+    bad = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "500"})
+    assert bad.status_code == 422 and "rate" in bad.json()["detail"]["card"]["why"].lower()
+    assert c.post(f"/api/mmf/{day}/answer", json={"kind": "snip", "value": "x"}).status_code == 409
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "11.2%"}).json()["next"]
+    assert (ask["kind"], ask["name"]) == ("new_fund", "Zzyx Money Market Fund")
+    assert c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "maybe"}).status_code == 422
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "leave out"}).json()["next"]
+    assert ask["kind"] == "missing_rate"
+    for _ in range(80):
+        if ask["kind"] != "missing_rate":
+            break
+        ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "not in today's paper"}).json()["next"]
+    assert ask["kind"] == "ready"
+    assert c.get(f"/api/mmf/{day}/pdf").status_code == 404
