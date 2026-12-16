@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const S = { convo: 0, week: "", plan: null, hello: null, section: null, asks: [], optional: [], skipped: new Set(), active: null,
+const S = { all: false, convo: 0, week: "", plan: null, hello: null, section: null, asks: [], optional: [], skipped: new Set(), active: null,
             queue: [], extras: false, chip: null, poll: null };
 const ICONS = {
   trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
@@ -193,7 +193,7 @@ function drawChips(slug) {
 function goHome() {
   stopPoll();
   S.convo++;
-  Object.assign(S, { section: null, active: null, queue: [], skipped: new Set(), extras: false });
+  Object.assign(S, { all: false, section: null, active: null, queue: [], skipped: new Set(), extras: false });
   $("#chat").hidden = true; $("#home").hidden = false; thread().replaceChildren();
   $("#ask-home").focus();
   loadPlan();
@@ -201,9 +201,13 @@ function goHome() {
 
 // ---------- a section: prepare, ask, draft ------------------------------------------------------------------------------
 
-async function start(slug, quiet = false) {
+// A section's chat is for that section alone. Only "Draft them all" (S.all) walks from one section to the next, and only the
+// home screen's message box or the rail start another section.
+async function start(slug, quiet = false, chain = false) {
   stopPoll();
+  if (!chain) S.all = false;
   S.convo++;
+  $("#ask-chat").placeholder = S.all ? 'Type an answer, or "skip", "draft", "download"…' : `Type an answer for ${title(slug)}, or "skip", "draft", "download"…`;
   const still = current();
   Object.assign(S, { section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
@@ -518,10 +522,8 @@ function result(slug, r) {
       el("button", { type: "button", class: "ghost", onclick: () => draft(slug) }, "Redraft")));
   say(box);
   const next = S.queue.shift();
-  if (next) { say(p(`Next up: ${title(next)}.`)); start(next, true); return; }
-  const rest = S.plan.sections.filter((s) => !s.drafted && s.slug !== slug).sort((a, b) => a.needs.length - b.needs.length)[0];
-  if (rest) say(p(`Want to keep going? ${rest.title} is next easiest. ${need(rest)}.`),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: () => start(rest.slug) }, `Start ${rest.title}`)));
+  if (next) { say(p(`Next up: ${title(next)}.`)); start(next, true, true); return; }
+  if (S.all) say(p("That's every section drafted. Download each one's Word file from the rail."));
 }
 
 // A refused download comes back as JSON; check first so the analyst sees a card, not a broken file.
@@ -544,7 +546,8 @@ function doAll() {
   me("Draft them all, quickest first");
   say(p(`Here's the order: ${order.map(title).join(", then ")}. I'll stop only when I need something from you.`));
   S.queue = order.slice(1);
-  start(order[0], true);
+  S.all = true;
+  start(order[0], true, true);
 }
 
 // ---------- the message box -------------------------------------------------------------------------------------------------
@@ -559,6 +562,8 @@ const INTENTS = [
 async function heard(text) {
   const t = text.trim();
   if (!t) return;
+  const fromHome = $("#chat").hidden;
+  if (fromHome) S.all = false;
   if ($("#chat").hidden) { $("#home").hidden = true; $("#chat").hidden = false; thread().replaceChildren(); }
   const a = S.active;
   if (a && a.kind === "field" && !/^(skip|draft|help|download)\b/i.test(t)) {
@@ -567,15 +572,21 @@ async function heard(text) {
   if (a && a.kind === "table" && a.mode === "paste" && t.includes("\n")) { me(t); return saveForm({ tables: { [a.key]: { text: t } } }, `Saved the ${a.label}.`); }
   me(t);
   if (/^skip\b/i.test(t)) return skipActive();
-  if (/\b(all|everything|whole)\b/i.test(t)) return doAll();
+  const here = S.section && !S.all && !fromHome;   // inside one section's own chat
+  if (!here && /\b(all|everything|whole)\b/i.test(t)) return doAll();
   if (/\b(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page. Close it whenever you're ready.")); }
   if (/\b(download|word)\b/i.test(t)) {
     if (!S.section) return say(p("Which section's Word file? Say the section, for example “equities”."));
     return checkDownload(new Event("click"), `/api/download/${S.week}/${S.section}`);
   }
   const hit = INTENTS.find(([re]) => re.test(t));
+  if (here && ((hit && hit[1] !== S.section) || /\b(all|everything|whole)\b/i.test(t))) {
+    return say(p(`This chat is for ${title(S.section)} only. To work on another section, pick it in the rail or start from the home screen.`),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: goHome }, "Back to all sections")));
+  }
   if (hit) return /\b(draft|write|go)\b/i.test(t) && S.section === hit[1] ? draft() : start(hit[1], true);
   if (/\b(draft|go|start|yes|ready)\b/i.test(t) && S.section) return draft();
+  if (here) return say(p(`I didn't catch that. For ${title(S.section)} you can answer the card above, or say “skip”, “draft” or “download”.`));
   say(p("I draft one weekly section at a time. Tell me which one, or tap a suggestion:"),
     el("div", { class: "actions" }, S.plan.sections.map((s) => el("button", { type: "button", class: "ghost", onclick: () => start(s.slug, true) }, s.title)),
       el("button", { type: "button", class: "ghost", onclick: doAll }, "All of them")));

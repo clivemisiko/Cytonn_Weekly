@@ -47,6 +47,7 @@ const AIDS = {
       "Not auto-verified is not a failure. It is a figure nobody could check mechanically, usually one you typed.",
       "A value you type is kept exactly as typed. A value I carried from last week is not used until you confirm it.",
       "Nothing in a draft is recalled from memory. Every figure traces to a document I fetched or you gave me.",
+      "A section's chat is only about that section. To work on another, pick it in the rail or go back to the home screen; only “Draft them all” walks through every section.",
       "Redraft writes a new draft from the same inputs. The download always gives the newest one.",
       "A draft made on the local model is marked DEV MODE in the app and in the Word file, and is never for circulation.",
     ],
