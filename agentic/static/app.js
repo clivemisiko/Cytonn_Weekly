@@ -87,13 +87,19 @@ function typeOut(li) {
   while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("button, select, option, textarea, table, svg, code, .steps, .stats, ul.ticks")) texts.push(walker.currentNode);
   const total = texts.reduce((n, t) => n + t.data.split(/\s+/).filter(Boolean).length, 0);
   const step = Math.min(35, 1800 / (total || 1));   // a long reply types faster, so none takes more than about two seconds
-  const now = performance.now(), from = Math.min(Math.max(now, typedUntil), now + 2000) - now + THINK;
+  // its turn comes when the reply before it has finished, so two never think at once
+  const now = performance.now(), start = Math.min(Math.max(now, typedUntil), now + 8000) - now, from = start + THINK;
   let n = 0;
   texts.forEach((t) => t.replaceWith(...t.data.split(/(\s+)/).filter(Boolean).map((part) =>
     (/^\s+$/.test(part) ? part : el("span", { class: "w", style: `animation-delay:${Math.round(from + step * n++)}ms` }, part)))));
   const end = from + step * n;
   typedUntil = now + end;
-  bubble.querySelectorAll("button, input, select, textarea, table, code, .steps, .stats, ul.ticks").forEach((x) => { x.classList.add("after"); x.style.animationDelay = `${Math.round(end)}ms`; });
+  // a box, a card or a button shows with its first word, or after the words if it has none of its own
+  bubble.querySelectorAll("*:not(.w, .spin, svg *)").forEach((x) => {
+    x.classList.add("after");
+    x.style.animationDelay = x.querySelector(".w")?.style.animationDelay || `${Math.round(end)}ms`;
+  });
+  li.style.setProperty("--start", `${Math.round(start)}ms`);
   li.classList.add("typing");
   li.style.setProperty("--think", `${Math.round(from)}ms`);
   setTimeout(() => li.classList.remove("typing"), end + 400);

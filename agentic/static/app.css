@@ -342,6 +342,7 @@ details li { margin-bottom: 4px; }
 a.ghost { text-decoration: none; color: inherit; }
 
 /* an assistant reply arriving: dots while it "thinks", then its words one by one */
+.msg.typing { animation: arrive .15s ease-out var(--start) both; }
 .msg.typing .bubble { position: relative; }
 .msg.typing .bubble::after { content: "\2022 \2022 \2022"; position: absolute; top: 10px; left: 16px; color: var(--teal); font-size: 20px; letter-spacing: 1px;
   animation: think .6s ease-in-out infinite alternate, gone 1ms linear var(--think) forwards; }
@@ -356,3 +357,4 @@ a.ghost { text-decoration: none; color: inherit; }
 [data-theme="dark"], .rail { color-scheme: dark; }
 .rail, .thread, .home, .aid-body { scrollbar-width: thin; }
 .rail-foot { position: sticky; bottom: -16px; background: var(--rail); padding: 6px 0 16px; margin-bottom: -16px; }
+.thread a:not(.primary, .ghost) { color: var(--teal); }
