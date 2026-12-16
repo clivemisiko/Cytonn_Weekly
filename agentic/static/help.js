@@ -41,6 +41,7 @@ const AIDS = {
       { what: "Give me what I ask for", how: "One card at a time. Drop or choose a file, press the + beside the message box, type a value, paste a table, or confirm what I carried from last week." },
       { what: "Skip and come back", how: "Say “skip” or press Skip for now. A skipped part is marked missing in the draft, and you can go back to it before drafting." },
       { what: "Draft it", how: "Press Draft now. Each real step shows as it happens, with a timer. You can leave the page open and come back." },
+      { what: "Add charts", how: "After a draft I ask for each chart I couldn't draw. Send the team's image or skip it; a skipped one shows as “Chart to add” in the Word file." },
       { what: "Read the result and download", how: "The result card counts what matched, what is flagged and what to check by eye, then gives you the Word file." },
     ],
     watch: [

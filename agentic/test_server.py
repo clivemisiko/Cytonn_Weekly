@@ -445,3 +445,18 @@ def test_each_section_says_who_has_it_this_week(client, tmp_path, monkeypatch):
     now = held(friday)
     assert now["fixed_income"] == ("Jane", True) and now["digital_payments"] == ("Sam", False) and now["equities"] == (None, None)
     assert set(held(friday - timedelta(weeks=1)).values()) == {(None, None)}
+
+
+def test_charts_the_tool_cannot_draw_are_asked_for(client):
+    _, c = client
+    week = "2026-12-11"
+
+    def states(section):
+        return {x["key"]: x["state"] for x in c.get(f"/api/charts/{week}/{section}").json()["charts"]}
+
+    assert states("equities") == {"nasi_pe": "needed", "nasi_yield": "needed"}
+    assert set(states("fixed_income").values()) == {"needed"} and states("digital_payments") == {}
+    assert c.put(f"/api/charts/{week}/nasi_pe", content=b"not an image").status_code == 422
+    assert c.put(f"/api/charts/{week}/nope", content=b"x").status_code == 404
+    assert c.put(f"/api/charts/{week}/nasi_pe", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20).status_code == 200
+    assert states("equities")["nasi_pe"] == "uploaded"

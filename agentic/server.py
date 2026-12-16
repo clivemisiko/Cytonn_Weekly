@@ -34,6 +34,7 @@ from cytonn_weekly import env, paths, report_sections, sections  # noqa: E402
 from cytonn_weekly.agent import read_tools  # noqa: E402
 from cytonn_weekly.agent.tools import ToolContext  # noqa: E402
 from cytonn_weekly.charts import store as chart_store  # noqa: E402
+from cytonn_weekly.weekly import chart_uploads  # noqa: E402
 from cytonn_weekly.common.run_events import (SOURCE_FAILED, SOURCE_FINISHED, SOURCE_STARTED, EventLog, current_observer,  # noqa: E402
                                               emit, review_counts, user_message)
 from cytonn_weekly.digital_payments.delivery import is_dev_mode_review  # noqa: E402
@@ -565,6 +566,32 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                                    tone="warn"))
         note = "" if entry["matches"] else (entry.get("note") or "It looks like it is for another week.")
         return {"ok": True, "stored": entry["stored_name"], "note": note}
+
+    @app.get("/api/charts/{week_ending}/{section}")
+    def charts(week_ending: str, section: str) -> dict[str, Any]:
+        """The section's charts: drawn by the tool, uploaded by the team, or still needed for the Word file."""
+        week, section = week_of(week_ending), section_of(section)
+        review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
+        blocks = review.section.get("blocks", []) if review else []
+        drawn = {b["caption"] for b in blocks if b.get("kind") == "chart" and b.get("status") == "drawn"}
+        out = []
+        for s in chart_uploads.slots():
+            if s["section"] == section:
+                state = "uploaded" if chart_uploads.image(week, s["key"], ROOT) else "drawn" if s["caption"] in drawn else "needed"
+                out.append({"key": s["key"], "title": s["title"], "state": state})
+        return {"charts": out}
+
+    @app.put("/api/charts/{week_ending}/{key}")
+    async def put_chart(week_ending: str, key: str, request: Request) -> dict[str, Any]:
+        week = week_of(week_ending)
+        if key not in chart_uploads.KEYS:
+            raise refuse(404, card("I don't know that chart", f"{key!r} is not one of the report's charts.", ["Draft the section again."], tone="warn"))
+        data = await request.body()
+        try:
+            chart_uploads.store(week, key, data, ROOT)
+        except weekly_inputs.InputError as exc:
+            raise refuse(422, card("I couldn't use that image", str(exc), ["Save the chart as a PNG or JPEG under 5 MB and send it again."], tone="warn"))
+        return {"ok": True}
 
     @app.post("/api/form/{week_ending}")
     async def form(week_ending: str, request: Request) -> dict[str, Any]:

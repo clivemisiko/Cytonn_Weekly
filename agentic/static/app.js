@@ -432,7 +432,36 @@ function nextAsk(first = false) {
   askCard(S.active);
 }
 
+// Charts the tool couldn't draw: asked for one at a time, each optional. An uploaded one goes into the Word file.
+async function chartAsk(slug, skipped = new Set()) {
+  const still = current(), week = S.week;
+  let got;
+  try { got = await api(`/api/charts/${week}/${slug}`); } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  const left = got.charts.filter((c) => c.state === "needed" && !skipped.has(c.key));
+  if (!left.length) {
+    if (S.active?.chart) S.active = null;
+    if (skipped.size) say(p("That's all the charts. Any you skipped show as “Chart to add” in the Word file."));
+    return;
+  }
+  const c = left[0];
+  const drawn = got.charts.filter((x) => x.state === "drawn").length;
+  const a = { kind: "upload", chart: true, key: `chart-${c.key}`, label: `${c.title} chart`, accept: ".png,.jpg,.jpeg", limit: "up to 5 MB",
+    skip: () => { say(p(`Skipped the ${c.title} chart.`)); chartAsk(slug, skipped.add(c.key)); },
+    send: async (files) => {
+      const f = files[0];
+      me(f.name);
+      try { await api(`/api/charts/${week}/${c.key}`, { method: "PUT", body: f }); } catch (err) { if (still()) fail(err); return; }
+      if (still()) { say(p(`Got it. The ${c.title} chart will be in the Word file.`)); chartAsk(slug, skipped); }
+    } };
+  S.active = a;
+  say(el("div", { class: "card" }, el("h3", {}, a.label),
+    p(`${drawn ? `I drew ${plural(drawn, "chart")}. ` : ""}I can't draw this one (${left.length} left). Send the team's image, or say “skip”.`),
+    uploadZone(a), el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: a.skip }, "Skip this chart"))));
+}
+
 function skipActive() {
+  if (S.active?.skip) return S.active.skip();
   if (!S.active) return say(p("There's nothing waiting for an answer. Say “draft” when you're ready."));
   S.skipped.add(askKey(S.active));
   say(p(`Skipped ${S.active.label}. ${S.active.required ? "The draft will mark it missing unless you come back to it." : ""}`));
@@ -703,6 +732,7 @@ function result(slug, r) {
   const next = S.queue.shift();
   if (next) { say(p(`Next up: ${title(next)}.`)); start(next, true, true); return; }
   if (S.all) say(p("That's every section drafted. Download each one's Word file from the rail."));
+  if (!S.queue.length) chartAsk(slug);
 }
 
 // A refused download comes back as JSON; check first so the analyst sees a card, not a broken file.
