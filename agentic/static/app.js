@@ -294,6 +294,7 @@ async function reopen() {
 }
 
 async function beginSegment(slug) {
+  $("#ask-chat").value = "";   // a suggested message belongs to the page it was made on
   remember(slug);
   const saved = flush();
   Object.assign(S, { cid: newId(), hsec: slug, started: new Date().toISOString() });
