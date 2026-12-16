@@ -219,10 +219,10 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
         return view(when)
 
     @app.get("/api/mmf/{day}/pdf")
-    def pdf(day: str) -> Response:
+    def pdf(day: str, inline: bool = False) -> Response:
         when = day_of(day)
         data = mmf_daily.pdf(when, ROOT)
         if data is None:
             raise refuse(404, card("There's no ranking for that day yet", "I haven't made one.", ["Send the day's snip and I'll make it."], tone="info"))
         name = f"MMF Ranking {when.strftime('%d %B %Y').lstrip('0')}.pdf"
-        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+        return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{name}"', "Cache-Control": "no-store"})

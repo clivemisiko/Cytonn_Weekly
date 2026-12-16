@@ -70,6 +70,7 @@ AIDS.mmf = {
   label: "MMF ranking",
   purpose: "Today's money market fund ranking, one page. Send me the newspaper's fund table, and I read it, ask about only what I can't settle, and make the PDF.",
   does: [
+    { what: "Use an earlier paper", how: "Pick the paper's date before you send the snip. The ranking is filed under that day, not under Week ending." },
     { what: "Change a rate", how: "Say “edit” and part of the fund's name, or “change absa usd to 5.2”, then make the ranking again." },
     { what: "Send today's snip", how: "Drop the PNG or JPEG of the fund table on the card, or press + beside the message box. Tell me which newspaper it is." },
     { what: "Answer one question at a time", how: "I ask about a cell I couldn't read, a fund that appears twice, a fund that isn't on your list, and a listed fund missing from today's paper. Type the percentage, or a short answer like “leave out”." },

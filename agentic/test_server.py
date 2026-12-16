@@ -411,6 +411,9 @@ def test_a_rate_already_given_can_be_changed(client):
     assert edit(listed).json() == {"funds": [{"fund": listed, "currency": "KES", "rate": "10.10", "row": 0}], "view": None}
     assert edit(listed, "500").status_code == 422
     assert edit("no such fund", "9").json() == {"funds": [], "view": None}
+    other_day = "2026-12-04"   # an earlier day's paper is kept under its own day
+    c.put(f"/api/mmf/{other_day}/snip?source=Daily%20Nation", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    assert c.get(f"/api/mmf/{other_day}").json()["next"]["kind"] == "read"
     assert edit(listed, "11.5%").json()["view"] and edit(listed).json()["funds"][0]["rate"] == "11.5"
     other = c.get(f"/api/mmf/{day}").json()["next"]["fund"]   # a fund typed because the paper lacks it can be changed too
     c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "9"})

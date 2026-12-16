@@ -81,6 +81,8 @@ function mmfNext(v) {
 }
 
 function mmfSnipCard() {
+  // the paper can be an earlier day's: the ranking is filed and dated under the day chosen here
+  const when = el("input", { type: "date", value: S.day, max: todayIso() });
   const source = el("input", { type: "text", value: "Daily Nation", "aria-label": "The newspaper's name", maxlength: "80" });
   const a = { kind: "upload", key: "mmf", label: "Today's fund table snip", accept: ".png,.jpg,.jpeg", limit: "up to 10 MB",
     send: async (files) => {
@@ -88,6 +90,7 @@ function mmfSnipCard() {
       if (!/\.(png|jpe?g)$/i.test(f.name)) return problem({ title: `${f.name} isn't an image I can read`, tone: "warn", why: "The fund table must come as a PNG or JPEG snip.",
         fix: ["Take a snip of the table and save it as PNG or JPEG.", "Send it again."] });
       me(f.name);
+      S.day = when.value && when.value <= todayIso() ? when.value : todayIso();
       try {
         const v = await api(`/api/mmf/${S.day}/snip?source=${encodeURIComponent(source.value.trim())}`, { method: "PUT", body: f });
         if (still()) mmfNext(v);
@@ -96,12 +99,13 @@ function mmfSnipCard() {
   S.active = a;
   toolSay(el("div", { class: "card" }, el("h3", {}, a.label),
     p("Send me the part of today's paper with the money market fund table: drop it here, or press + below. A PNG or JPEG is fine."),
-    uploadZone(a), el("label", { class: "fine" }, "Which newspaper is it? ", source)));
+    uploadZone(a), el("label", { class: "fine" }, "Which day's paper is it? ", when), " ",
+    el("label", { class: "fine" }, "Which newspaper? ", source)));
 }
 
 async function mmfRead() {
   const still = current(), t0 = Date.now();
-  const b = toolSay(p("Reading the table from the snip. This takes about a minute."), el("p", { class: "pulse" }));
+  const b = toolSay(p(`Reading the table from the snip for ${S.mmf.day_label}. This takes about a minute.`), el("p", { class: "pulse" }));
   const pulse = b.querySelector(".pulse");
   try { await api(`/api/mmf/${S.day}/read`, { method: "POST" }); } catch (err) { if (still()) fail(err); return; }
   while (still()) {
@@ -149,13 +153,15 @@ function mmfResult(v) {
   const r = v.ranking || {};
   const href = `/api/mmf/${v.day}/pdf`;
   document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
-  say(el("div", { class: "card", "data-tour": "result" }, el("h3", {}, "The ranking is made"),
+  say(el("div", { class: "card", "data-tour": "result" }, el("h3", {}, `The ranking for ${v.day_label} is made`),
     el("div", { class: "stats" }, el("div", { class: "stat" }, el("b", {}, r.shilling ?? v.kes), "shilling funds"),
       el("div", { class: "stat" }, el("b", {}, r.usd ?? v.usd), "USD funds"),
-      el("div", { class: "stat" }, el("b", {}, r.cytonn ? `#${r.cytonn}` : "–"), "Cytonn's rank")),
+      el("div", { class: "stat" }, el("b", {}, r.cytonn || "–"), "Cytonn's yield")),
     r.source ? p(`From ${r.source}.`) : null,
+    el("iframe", { class: "preview", src: `${href}?inline=1#view=FitH`, title: `Preview of the ranking for ${v.day_label}` }),
     el("div", { class: "actions" }, el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none",
-      onclick: (e) => checkDownload(e, href) }, "Download the PDF"))));
+      onclick: (e) => checkDownload(e, href) }, "Download the PDF"),
+      el("button", { type: "button", class: "ghost", onclick: mmfSnipCard }, "Use another day's paper"))));
   suggest("Make the ranking again");
 }
 
