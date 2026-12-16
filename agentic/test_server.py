@@ -327,3 +327,21 @@ def test_a_pasted_list_of_focus_titles_is_taken_past_eight(client):
     week = c.get("/api/hello").json()["weeks"][0]["value"]
     assert c.post(f"/api/focus/{week}", json={"text": "Banks Report\n" + banks}).status_code == 200
     assert len(c.get(f"/api/sources/{week}/focus").json()["pieces"]) >= 11
+
+
+def test_a_focus_draft_is_given_its_topic_and_titles(client, monkeypatch):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    c.post(f"/api/focus/{week}", json={"text": "Banks: KCB; Equity"})
+    seen = []
+
+    class Spec:
+        def build(self, ctx):
+            seen.append(ctx)
+            raise RuntimeError("stop here")
+
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda *a: Spec())
+    server.BUSY.acquire()
+    d = server.Draft("x", "focus", server.week_of(week))
+    server.work(d)
+    assert (seen[0].topic, seen[0].sections) == ("Banks", ("KCB", "Equity")) and d.state == "failed"

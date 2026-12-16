@@ -193,6 +193,7 @@ function drawChips(slug) {
 }
 
 function goHome() {
+  remember("");
   stopPoll();
   flush(); S.cid = null; S.hsec = null;
   S.convo++;
@@ -247,7 +248,19 @@ function cleanHtml(html) {
 
 const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 
+// The address says which chat is open, so a refresh comes back to it.
+const remember = (slug) => history.replaceState(null, "", slug ? `/?section=${slug}&week=${S.week}` : "/");
+
+async function reopen() {
+  const q = new URLSearchParams(location.search), slug = q.get("section"), week = q.get("week");
+  if (!slug || !S.plan || S.section) return;   // S.section: a running draft was already picked up
+  if (week && week !== S.week && S.hello.weeks.some((w) => w.value === week)) { S.week = week; $("#week").value = week; await loadPlan(); }
+  if (TOOLS.some((t) => t.slug === slug)) return openTool(slug);
+  if (S.plan.sections.some((x) => x.slug === slug)) introduce(slug);
+}
+
 async function beginSegment(slug) {
+  remember(slug);
   const saved = flush();
   Object.assign(S, { cid: newId(), hsec: slug, started: new Date().toISOString() });
   const mine = S.cid, still = current();
@@ -288,7 +301,8 @@ function introduce(slug) {
   const s = S.plan.sections.find((x) => x.slug === slug);
   say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
     el("p", { class: "muted" }, `Send the message below and I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`));
-  suggest(`Start ${title(slug)}`);
+  if (s.drafted) say(p("It's already drafted. Send “review” to go through it, or “Start” to draft it again."));
+  suggest(s.drafted ? "Review" : `Start ${title(slug)}`);
 }
 
 // Words the analyst can send as they are (or change): the message box is filled in, never the conversation.

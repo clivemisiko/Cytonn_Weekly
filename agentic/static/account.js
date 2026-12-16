@@ -128,7 +128,7 @@ async function enter() {
   applyTheme(localStorage.getItem("cwa-theme") || "light");
   let s;
   try { s = await api("/api/session"); } catch (err) { return boot(); }   // boot shows the card for a server that isn't answering
-  if (!s.sign_in) return boot();
+  if (!s.sign_in) { await boot(); return reopen(); }
   const token = new URLSearchParams(location.search).get("token");
   if (location.pathname === "/set-password" && token) return setPasswordPage(token);
   if (!s.user) return signInPage(s.no_accounts);
@@ -139,8 +139,7 @@ async function enter() {
   $("#rail-account").replaceChildren(el("p", { class: "rail-who" }, `${ME.name} · ${ME.role}`),
     ...(ME.role === "admin" ? [link("Assignments", assignmentsPage), link("Admin", adminPage)] : []), link("Sign out", signOut));
   await boot();
-  const section = new URLSearchParams(location.search).get("section");
-  if (section && S.plan?.sections.some((x) => x.slug === section)) introduce(section);
+  await reopen();
 }
 
 enter();

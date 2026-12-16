@@ -144,7 +144,7 @@ def setup_problem() -> Optional[dict[str, Any]]:
 
 def failure_card(exc: BaseException, section: str) -> dict[str, Any]:
     """A draft that stopped, in plain words, with what to do next."""
-    retry = [{"label": "Try again", "do": f"draft:{section}"}, {"label": "Pick another section", "do": "home"}]
+    retry = [{"label": "Try again", "do": f"draft:{section}"}, {"label": "Go to all sections", "do": "home"}]
     if isinstance(exc, local.SearchKeyError):
         return card("Web search refused the key", str(exc), ["Put a valid Exa key in .env.", "Restart this app, then try again."],
                     command="EXA_API_KEY=<your key>", actions=retry)
@@ -348,11 +348,10 @@ def work(d: Draft) -> None:
         current_observer.set(d.log)
         if d.section == "fixed_income":
             fetch_cbk_tables(d.week, d.log)
+        saved = focus_of(d.week) if d.section == "focus" else {}
         ctx = DraftContext(report_type=WEEKLY, period=period_of(d.week), db_path=DB, week_ending=d.week.ending,
-                           inputs_root=ROOT, on_event=d.log)
-        if d.section == "focus":
-            saved = focus_of(d.week)
-            ctx.topic, ctx.sections = saved.get("topic"), tuple(clean_sections(saved.get("sections")) if saved.get("sections") else ())
+                           inputs_root=ROOT, on_event=d.log, topic=saved.get("topic"),
+                           sections=tuple(clean_sections(saved["sections"])) if saved.get("sections") else ())
         review = spec.build(ctx)
         review.report_type, review.period = WEEKLY, ctx.period   # a weekly build knows nothing of report types (api/deps.py stamp)
         review_store.save_review(review, section=d.section, db_path=DB)
