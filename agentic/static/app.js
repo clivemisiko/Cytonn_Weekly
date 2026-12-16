@@ -655,8 +655,9 @@ async function heard(text) {
   const fromHome = $("#chat").hidden;
   if (fromHome) S.all = false;
   if ($("#chat").hidden) { $("#home").hidden = true; $("#chat").hidden = false; thread().replaceChildren(); }
-  if (S.tool === "mmf" && !fromHome) return mmfHeard(t);
-  if (fromHome && /\b(mmf|money market|fund ranking|ranking)\b/i.test(t)) { me(t); return openTool("mmf", true); }
+  if (S.tool && !fromHome) return S.tool === "mmf" ? mmfHeard(t) : noticeHeard(t);
+  const tool = fromHome && [["mmf", /\b(mmf|money market|fund ranking|ranking)\b/i], ["tbill", /\bt[- ]?bills?\b/i], ["tbond", /\bt[- ]?bonds?\b/i]].find(([, re]) => re.test(t));
+  if (tool) { me(t); return openTool(tool[0], true); }
   const a = S.active;
   if (a && a.kind === "field" && !/^(skip|draft|help|download)\b/i.test(t)) {
     me(t); return saveForm({ fields: { [a.key]: t } }, `Saved ${a.label}: ${t}${a.unit || ""}.`);

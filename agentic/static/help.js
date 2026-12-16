@@ -90,6 +90,28 @@ AIDS.mmf = {
   ],
 };
 
+for (const [kind, name] of [["tbill", "T-bills"], ["tbond", "T-bonds"]]) {
+  AIDS[kind] = {
+    label: name,
+    purpose: `CBK's ${name} results: when it was last checked, a Word notice on request, and the history of emails.`,
+    does: [
+      { what: "Check CBK", how: "Send “check CBK now” (already in the message box). For another day, say “check 2026-12-10”." },
+      { what: "Get the notice", how: "Each drafted notice is in the history with its Word file." },
+      { what: "See what was emailed", how: "The history shows the date and time, and who it went to. Say “history” to see it again." },
+    ],
+    watch: [
+      "Checking by hand drafts the notice and never emails anyone.",
+      "Automatic checks and emails are off in this assistant until the old page's watch is switched off, so the team is not emailed twice.",
+      "This is the same history as the old page, so nothing was lost by moving here.",
+    ],
+    tour: [
+      { anchor: "#rail-tools", title: "Tools", body: `${name} lives here, with its own conversations.`, side: "right" },
+      { anchor: "[data-tour=notice]", title: "Status and history", body: "When CBK was last checked, and every notice drafted or emailed.", side: "top" },
+      { anchor: "#ask-chat", title: "Ask for a check", body: "Send the words already here.", side: "top" },
+    ],
+  };
+}
+
 const HELP = { opener: null, step: 0, steps: [], onKey: null };
 const pageKey = () => ($("#home").hidden ? (S.tool || "section") : "picker");
 const onScreen = (n) => !!n && n.getClientRects().length > 0;

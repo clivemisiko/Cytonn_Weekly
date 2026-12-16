@@ -46,3 +46,5 @@ python -m pytest -q -p no:cacheprovider test_server.py
 ## Tools (replacing the old pages)
 
 The side panel has a **Tools** group. **MMF ranking** asks for today's newspaper snip, reads it (about a minute), then asks one question at a time about what it cannot settle (an unreadable cell, a fund on the page twice, a fund not on the list, a listed fund missing from today's paper), and makes the one-page PDF. Tools use the **main tool's data folder** (`backend/data`, or the folder in `CYTONN_MAIN_DATA`), so the fund list and every earlier ranking carry over. Everything else the assistant writes stays in `agentic/data`.
+
+**T-bills** and **T-bonds** show when CBK was last checked and the history of notices and emails; "check CBK now" drafts the Word notice and never emails. The automatic watch and its emails are **off**. Set `CYTONN_NOTICE_WATCH=1` only after the old tool's watch is stopped, or the team is emailed twice. It emails the Fixed Income recipients kept in the main tool's `app.db` (local SQLite; recipients kept only in the hosted database are not read), using the SMTP settings in `.env`.

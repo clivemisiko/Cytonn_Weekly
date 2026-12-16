@@ -47,6 +47,7 @@ from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text, latest_friday  # noqa: E402
 
 import mmf  # noqa: E402
+import notices  # noqa: E402
 
 log = logging.getLogger("agentic")
 
@@ -576,6 +577,9 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
     mmf.register(app, card, refuse, lambda e: card("I couldn't read that snip", f"The reader couldn't get a fund table out of it ({user_message(e)}).", ["Send a clearer, tighter crop of just the table."], actions=[{"label": "Reload", "do": "reload"}]))
+    notices.register(app, card, refuse, user_message)
+    if notices.watching():
+        notices.start_watch(threading.Event())
     app.mount("/", StaticFiles(directory=HERE / "static", html=True), name="static")
     return app
 

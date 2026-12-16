@@ -1,7 +1,11 @@
 "use strict";
 
 // The pages that are not a weekly section. Each is its own chat, kept like a section's, and is asked about one thing at a time.
-const TOOLS = [{ slug: "mmf", title: "MMF ranking", note: "today's fund table" }];
+const TOOLS = [
+  { slug: "mmf", title: "MMF ranking", note: "today's fund table" },
+  { slug: "tbill", title: "T-bills", note: "CBK check and emails" },
+  { slug: "tbond", title: "T-bonds", note: "CBK check and emails" },
+];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const todayIso = () => new Date().toLocaleDateString("en-CA");
 
@@ -12,7 +16,18 @@ function drawTools() {
 }
 
 function openTool(slug, quiet = false) {
-  if (slug === "mmf") return mmfOpen(quiet);
+  return slug === "mmf" ? mmfOpen(quiet) : noticeOpen(slug, quiet);
+}
+
+// The shared start of a tool's chat: its own thread, its own history, nothing carried over from a section.
+function toolStart(slug, quiet) {
+  stopPoll();
+  Object.assign(S, { all: false, convo: S.convo + 1, section: null, tool: slug, active: null });
+  $("#home").hidden = true; $("#chat").hidden = false;
+  if (!quiet) { flush(); thread().replaceChildren(); }
+  drawRail();
+  $("#ask-chat").placeholder = `Reply to the ${title(slug)} assistant…`;
+  beginSegment(slug);
 }
 
 // One card at a time; the newest is the one the tour points at.
@@ -26,13 +41,8 @@ function toolSay(...content) {
 // ---------- MMF ranking -----------------------------------------------------------------------------------------------------
 
 async function mmfOpen(quiet = false) {
-  stopPoll();
-  Object.assign(S, { all: false, convo: S.convo + 1, section: null, tool: "mmf", active: null, mmf: null, day: todayIso() });
-  $("#home").hidden = true; $("#chat").hidden = false;
-  if (!quiet) { flush(); thread().replaceChildren(); }
-  drawRail();
-  $("#ask-chat").placeholder = "Reply to the MMF ranking assistant…";
-  beginSegment("mmf");
+  toolStart("mmf", quiet);
+  Object.assign(S, { mmf: null, day: todayIso() });
   const still = current();
   let v;
   try { v = await api(`/api/mmf/${S.day}`); } catch (err) { if (still()) fail(err); return; }
@@ -144,4 +154,71 @@ async function mmfHeard(t) {
     const next = await api(`/api/mmf/${S.day}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: a.kind, value: t }) });
     if (still()) mmfNext(next);
   } catch (err) { if (still()) { fail(err); mmfNext(S.mmf); } }
+}
+
+// ---------- T-bills and T-bonds ---------------------------------------------------------------------------------------------
+
+const stamp = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function noticeFile(kind, date) {
+  const href = `/api/notice/${kind}/${date}.docx`;
+  return el("a", { href, download: "", onclick: (e) => checkDownload(e, href) }, "Word file");
+}
+
+function noticeCard(kind, page) {
+  const c = page.check;
+  const rows = page.history.map((h) => el("li", {}, el("span", { class: h.emailed_at ? "" : "wait", "aria-hidden": "true" }, h.emailed_at ? "✓" : "•"),
+    el("span", {}, el("b", {}, `Value date ${h.value_date}`), el("br"),
+      el("small", {}, h.emailed_at ? `Emailed ${stamp(h.emailed_at)} to ${h.emailed_to.join(", ")}` : "Drafted, not emailed"), " ", noticeFile(kind, h.value_date))));
+  return el("div", { class: "card", "data-tour": "notice" }, el("h3", {}, page.title),
+    p(c ? `CBK last checked ${stamp(c.at)}. ${c.detail}` : "CBK has not been checked yet."),
+    el("p", { class: "src" }, page.watching ? "Automatic checks and emails are on here." : "Automatic checks and emails are off here. I check when you ask."),
+    el("h3", {}, "History"), rows.length ? el("ul", { class: "ticks" }, rows) : p("No notices yet."));
+}
+
+async function noticeShow(kind, lead) {
+  const still = current();
+  let page;
+  try { page = await api(`/api/notice/${kind}`); } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  if (lead) say(p(lead));
+  toolSay(noticeCard(kind, page));
+  suggest("Check CBK now");
+}
+
+function noticeOpen(kind, quiet = false) {
+  toolStart(kind, quiet);
+  return noticeShow(kind, `I look up CBK's ${title(kind) === "T-bills" ? "T-bill" : "T-bond"} results, draft the Word notice, and keep the history of what was emailed.`);
+}
+
+async function noticeCheck(kind, day) {
+  const still = current(), t0 = Date.now();
+  const steps = el("ul", { class: "ticks" }), pulse = el("p", { class: "pulse" }, "Looking at CBK…");
+  const b = toolSay(p("Checking CBK. This can take a minute or two."), steps, pulse);
+  let id;
+  try { id = (await api(`/api/notice/${kind}/check${day ? `?day=${day}` : ""}`, { method: "POST" })).id; } catch (err) { if (still()) { pulse.remove(); fail(err); } return; }
+  while (still()) {
+    await sleep(1500);
+    let job;
+    try { job = await api(`/api/notice-job/${id}`); } catch (err) { if (still()) { pulse.remove(); fail(err); } return; }
+    if (!still()) return;
+    pulse.textContent = `Looking at CBK… ${mmss(Date.now() - t0)}`;
+    steps.replaceChildren(...job.steps.map((s) => el("li", {}, el("span", { class: s.status === "done" ? "" : "wait", "aria-hidden": "true" }, s.status === "done" ? "✓" : s.status === "failed" ? "!" : "…"),
+      el("span", {}, s.label, s.detail ? el("small", {}, ` ${s.detail}`) : null))));
+    if (job.status === "running") continue;
+    pulse.remove();
+    if (job.status === "failed") return problem(job.error);
+    job.warnings.forEach((w) => b.append(p(w)));
+    return noticeShow(kind, job.found.length ? `Drafted the notice for ${job.found.join(", ")}. It has not been emailed; the Word file is in the history below.` : "Nothing to draft yet.");
+  }
+}
+
+function noticeHeard(t) {
+  me(t);
+  const kind = S.tool;
+  if (/^(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page.")); }
+  const day = t.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  if (day || /\b(check|look|cbk|again|yes|go|draft)\b/i.test(t)) return noticeCheck(kind, day);
+  if (/\b(history|status|email|sent|last)\b/i.test(t)) return noticeShow(kind);
+  return say(p(`This chat is for ${title(kind)} only. Say “check CBK now”, “check 2026-12-10” for another day, or “history”.`));
 }

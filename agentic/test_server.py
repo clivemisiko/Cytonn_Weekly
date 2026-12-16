@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CYTONN_DATA_DIR", str(tmp_path))
-    for k in ("CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
+    for k in ("CYTONN_NOTICE_WATCH", "CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
         monkeypatch.delenv(k, raising=False)
     sys.modules.pop("server", None)
     import importlib
@@ -196,3 +196,38 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
         ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "not in today's paper"}).json()["next"]
     assert ask["kind"] == "ready"
     assert c.get(f"/api/mmf/{day}/pdf").status_code == 404
+
+
+def test_cbk_page_checks_on_request_keeps_history_and_the_watch_is_off(client, monkeypatch):
+    import time
+
+    import mmf
+    import notices
+
+    _, c = client
+    assert not notices.watching()
+    page = c.get("/api/notice/tbill").json()
+    assert page["check"] is None and page["history"] == [] and page["watching"] is False
+    assert c.get("/api/notice/nonsense").status_code == 404
+    assert c.post("/api/notice/tbill/check?day=soon").status_code == 422
+
+    def fake(day, folder, fetchers, progress):
+        with progress.step("Looking up CBK"):
+            pass
+        return {"day": day.isoformat(), "notices": [{"value_date": "2026-12-14"}], "warnings": []}
+
+    module = notices.notice_store.MODULES["tbill"]
+    monkeypatch.setattr(module, "build_notices", fake)
+    monkeypatch.setattr(module, "write_docx", lambda notice: b"docx")
+    job = c.post("/api/notice/tbill/check?day=2026-12-10").json()["id"]
+    for _ in range(100):
+        state = c.get(f"/api/notice-job/{job}").json()
+        if state["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert state["status"] == "done" and state["found"] == ["2026-12-14"]
+    page = c.get("/api/notice/tbill").json()
+    assert page["check"]["state"] == "found" and page["history"][0]["emailed_at"] is None
+    assert c.get("/api/notice/tbill/2026-12-14.docx").content == b"docx"
+    assert c.get("/api/notice/tbill/2026-12-07.docx").status_code == 404
+    assert (mmf.ROOT.parent / "notices").is_dir()   # the shared folder, here a temporary one
