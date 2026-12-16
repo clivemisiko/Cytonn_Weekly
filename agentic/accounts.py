@@ -24,7 +24,6 @@ from cytonn_weekly import auto_store, db as database, sections  # noqa: E402
 import mmf  # noqa: E402
 
 log = logging.getLogger("agentic")
-AUTO_HOUR = (0, 15)   # Saturday, when the old tool had Digital Payments ready
 
 
 def users_db() -> Path:
@@ -105,7 +104,7 @@ def register(app: Any, index: Path) -> None:
             conn.close()
         return {"sign_in": True, "no_accounts": empty,
                 "user": row and {"name": row["name"], "email": row["email"], "role": row["role"], "user_id": row["user_id"]},
-                "auto": os.environ.get("CYTONN_AUTO_WEEKLY", "").strip() == "1"}
+                "auto": os.environ.get("CYTONN_AUTO_DRAFT_ENABLED", "").strip() == "1"}
 
     app.get("/set-password")(lambda: FileResponse(index))
 
@@ -131,52 +130,6 @@ def register(app: Any, index: Path) -> None:
             subject, body = assigned_mail(names[email], row["title"], friday, link_to(auth._base_url(request), row["slug"]))
             (sent if send_plain_email([email], subject, body) else failed).append(row["title"])
         return {"assignments": updated, "emailed": sent, "not_emailed": failed}
-
-
-def weekly_round(friday: Any, draft_dp: Callable[[Any], Any], state: Path, send: Callable[..., bool] = send_plain_email) -> list[str]:
-    """Once per week: tell each assignee where their draft page is, and draft Digital Payments, which needs no input, and send it.
-
-    ``draft_dp(friday)`` returns (the Word file, whether it is a local-model draft); a local-model draft is never sent."""
-    try:
-        done = json.loads(state.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        done = []
-    names = {u["email"].lower(): u["name"] for u in auto_store.list_users_for_notification(users_db())}
-    sent = []
-    for row in auto_store.list_assignments(users_db()):
-        slug, email = row["slug"], (row["current_analyst"] or "").lower()
-        if slug in done or email not in names:
-            continue
-        subject, body = assigned_mail(names[email], row["title"], friday.isoformat(), link_to(app_base_url(), slug))
-        files = []
-        if slug == "digital_payments":
-            path, dev = draft_dp(friday)
-            if dev:
-                log.warning("Digital Payments was drafted by the local model, so it is not sent to anyone")
-                continue
-            files = [path]
-        if send([email], subject, body, attachments=files):
-            done.append(slug)
-            sent.append(slug)
-            state.parent.mkdir(parents=True, exist_ok=True)
-            state.write_text(json.dumps(done), encoding="utf-8")
-    return sent
-
-
-def start_weekly(data: Path, draft_dp: Callable[[Any], Any], stop: threading.Event) -> None:
-    """Off unless CYTONN_AUTO_WEEKLY=1: the old tool's scheduler, while it still runs, sends the same mail."""
-    def loop() -> None:
-        while not stop.wait(600):
-            now = datetime.now(NAIROBI_TZ)
-            if now.weekday() != 5 or (now.hour, now.minute) < AUTO_HOUR:
-                continue
-            friday = assignment_friday(now.date())
-            try:
-                weekly_round(friday, draft_dp, data / "auto" / f"{friday.isoformat()}.json")
-            except Exception as exc:  # noqa: BLE001 - tried again at the next look
-                log.warning("the weekly round failed: %s", type(exc).__name__)
-
-    threading.Thread(target=loop, daemon=True).start()
 
 
 def make_admin(email: str, name: str) -> None:

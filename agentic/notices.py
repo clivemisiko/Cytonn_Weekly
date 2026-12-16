@@ -27,7 +27,7 @@ WATCH_EVERY = 600  # seconds between looks
 
 def watching() -> bool:
     """Off unless asked for: while the old tool is still running its own watch, a second one would email the team twice."""
-    return os.environ.get("CYTONN_NOTICE_WATCH", "").strip() == "1"
+    return "1" in (os.environ.get("CYTONN_NOTICE_WATCH", "").strip(), os.environ.get("CYTONN_AUTO_DRAFT_ENABLED", "").strip())
 
 
 def start_watch(stop: threading.Event) -> None:

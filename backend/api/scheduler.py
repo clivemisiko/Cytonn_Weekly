@@ -203,6 +203,8 @@ class AutoScheduler:
         ingest_fn: Optional[Callable[..., dict[str, Any]]] = None,
     ) -> None:
         self._deps = deps
+        # where accounts and assignments are kept, when that is not where reviews are (the assistant)
+        self._people = getattr(deps, "people_db", None) or getattr(deps, "db_path", None)
         self._now_fn = now_fn or (lambda: datetime.now(NAIROBI_TZ))
         self._ingest_fn = ingest_fn or inbox_ingest.ingest_week
         self._lock = threading.Lock()
@@ -315,8 +317,8 @@ class AutoScheduler:
         root = self._deps.root
         state = load_assign_state(root, week)
         reviews = latest_runs(self._deps.db_path, WEEKLY, period)
-        assigned = {a["slug"]: (a["current_analyst"] or "").lower() for a in auto_store.list_assignments(self._deps.db_path)}
-        users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(self._deps.db_path)}
+        assigned = {a["slug"]: (a["current_analyst"] or "").lower() for a in auto_store.list_assignments(self._people)}
+        users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(self._people)}
         saturday = week.ending + timedelta(days=1)
         due = [f"{h:02d}:{m:02d}" for h, m in reminder_times()
                if local_now >= datetime(saturday.year, saturday.month, saturday.day, h, m, tzinfo=NAIROBI_TZ)]
@@ -349,7 +351,7 @@ class AutoScheduler:
             state["reminded"][key] = local_now.isoformat(timespec="seconds")
             changed = True
         if unassigned and "reviewers_asked" not in state:
-            if notify_unassigned_sections(self._deps.db_path, period=period, titles=unassigned, send_email=self._deps.send_email):
+            if notify_unassigned_sections(self._people, period=period, titles=unassigned, send_email=self._deps.send_email):
                 state["reviewers_asked"] = local_now.isoformat(timespec="seconds")
                 changed = True
         if changed:
@@ -374,7 +376,7 @@ class AutoScheduler:
                 gaps[spec.slug] = {"title": spec.title, "missing": missing}
         if not gaps:
             return
-        sent = notify_source_gaps(self._deps.db_path, period=period, gaps=gaps, send_email=self._deps.send_email)
+        sent = notify_source_gaps(self._people, period=period, gaps=gaps, send_email=self._deps.send_email)
         if sent:  # an unsent alert is tried again on the next tick
             atomic.write_atomic(marker, json.dumps({"sent_at": local_now.isoformat(timespec="seconds"), "gaps": gaps}, indent=1))
         else:
@@ -403,7 +405,7 @@ class AutoScheduler:
             }
         if not late:
             return
-        sent = notify_drafts_late(self._deps.db_path, period=period, late=late, send_email=self._deps.send_email)
+        sent = notify_drafts_late(self._people, period=period, late=late, send_email=self._deps.send_email)
         if sent:  # an unsent alert is tried again on the next tick
             atomic.write_atomic(marker, json.dumps({"sent_at": local_now.isoformat(timespec="seconds"), "late": late}, indent=1))
         else:

@@ -319,6 +319,7 @@ def ingest_week(
     imap_factory: Optional[Callable[[str, int], Any]] = None,
     snips_root: Optional[Path] = None,
     send_reply: Optional[Callable[..., bool]] = None,
+    people_db: Optional[Path] = None,
 ) -> dict[str, Any]:
     """Poll the configured Google Workspace/IMAP mailbox for KCB PDFs and workbooks matching ``week``."""
     cfg = _ingest_settings()
@@ -410,7 +411,7 @@ def ingest_week(
             if send_reply is not None:
                 try:
                     _reply_to_sender(week, msg, subject, msg_filed, msg_unplaced, [n for n in msg_unused if n not in msg_unplaced],
-                                     db_path=db_path, send_reply=send_reply)
+                                     db_path=people_db or db_path, send_reply=send_reply)
                 except Exception as exc:  # noqa: BLE001 - a receipt that cannot be sent never stops the intake
                     log.warning("intake receipt failed for %s: %s", week.ending.isoformat(), type(exc).__name__)
 

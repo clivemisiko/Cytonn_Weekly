@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CYTONN_DATA_DIR", str(tmp_path))
-    for k in ("CYTONN_JWT_SECRET", "CYTONN_REQUIRE_AUTH", "CYTONN_AUTO_WEEKLY", "CYTONN_SMTP_HOST", "CYTONN_SMTP_EMAIL", "CYTONN_NOTICE_WATCH", "CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
+    for k in ("CYTONN_JWT_SECRET", "CYTONN_REQUIRE_AUTH", "CYTONN_AUTO_DRAFT_ENABLED", "CYTONN_SMTP_HOST", "CYTONN_SMTP_EMAIL", "CYTONN_NOTICE_WATCH", "CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
         monkeypatch.delenv(k, raising=False)
     sys.modules.pop("server", None)
     import importlib
@@ -305,22 +305,6 @@ def test_sign_in_gates_the_api_and_roles_hold(client, tmp_path, monkeypatch):
         monkeypatch.delenv("CYTONN_REQUIRE_AUTH", raising=False)
 
 
-def test_weekly_round_links_each_assignee_and_never_sends_a_dev_draft(client, tmp_path, monkeypatch):
-    import accounts
-    import mmf
-
-    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
-    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
-    accounts.make_admin("a@example.com", "A")
-    accounts.auto_store.set_assignments({"equities": "a@example.com", "digital_payments": "a@example.com"}, accounts.users_db())
-    out, friday = [], date(2026, 12, 11)
-    send = lambda to, subject, body, attachments=(): out.append((to, body, list(attachments))) or True
-    assert accounts.weekly_round(friday, lambda f: (tmp_path / "dp.docx", True), tmp_path / "s.json", send) == ["equities"]
-    assert "/?section=equities" in out[0][1] and len(out) == 1
-    assert accounts.weekly_round(friday, lambda f: (tmp_path / "dp.docx", False), tmp_path / "s.json", send) == ["digital_payments"]
-    assert out[-1][2] == [tmp_path / "dp.docx"] and len(out) == 2
-
-
 def test_a_pasted_list_of_focus_titles_is_taken_past_eight(client):
     server, c = client
     banks = "\n".join(f"{n}. Bank {n} Earnings Note" for n in range(1, 12))
@@ -460,3 +444,43 @@ def test_charts_the_tool_cannot_draw_are_asked_for(client):
     assert c.put(f"/api/charts/{week}/nope", content=b"x").status_code == 404
     assert c.put(f"/api/charts/{week}/nasi_pe", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20).status_code == 200
     assert states("equities")["nasi_pe"] == "uploaded"
+
+
+def test_automatic_work_asks_for_files_drafts_and_tells_the_assigned_analyst(client, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    import accounts
+    import auto
+    import mmf
+    from api.scheduler import NAIROBI_TZ
+    from fastapi.testclient import TestClient
+
+    server, c = client
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    monkeypatch.delenv("CYTONN_INGEST_EMAIL", raising=False)
+    accounts.make_admin("a@example.com", "A")
+    accounts.auto_store.set_assignments({"fixed_income": "a@example.com"}, accounts.users_db())
+    out = []
+    send = lambda to, subject, body, attachments=(), **_: out.append((to, subject)) or True
+    scheduler = auto.build(server, send)
+
+    scheduler.tick(now=datetime(2026, 12, 11, 18, 30, tzinfo=NAIROBI_TZ))   # Friday evening: ask for the files
+    assert [to for to, _ in out if to == ["a@example.com"]], out
+
+    def failing(d):
+        d.state, d.error = "failed", {"title": "no"}
+        server.BUSY.release()
+
+    monkeypatch.setattr(server, "work", failing)
+    monkeypatch.setenv("CYTONN_AUTO_MAX_RETRIES", "1")
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")   # the faked worker never reaches a model
+    monkeypatch.setenv("EXA_API_KEY", "test-key")
+    out.clear()
+    scheduler.tick(now=datetime(2026, 12, 12, 9, 0, tzinfo=NAIROBI_TZ), force=True)
+    assert any("fixed" in subject.lower() and "failed" in subject.lower() for _, subject in out), out
+    assert not server.BUSY.locked()
+
+    # links made for the old pages still land somewhere
+    for old, new in (("/tbill-notice", "/?section=tbill"), ("/overview", "/"), ("/reviews/999999", "/")):
+        assert c.get(old, follow_redirects=False).headers["location"] == new

@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE))
 
 import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+from fastapi.responses import RedirectResponse, FileResponse, JSONResponse  # noqa: E402
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
@@ -59,6 +59,7 @@ import mmf  # noqa: E402
 import notices  # noqa: E402
 import review_chat  # noqa: E402
 import accounts  # noqa: E402
+import auto  # noqa: E402
 from accounts import assignment_friday  # noqa: E402
 
 log = logging.getLogger("agentic")
@@ -749,24 +750,27 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     def where(week_ending: str, section: str) -> tuple[str, str]:
         return section_of(section), period_of(week_of(week_ending))
 
-    review_chat.register(app, card, refuse, where, lambda: DB, lambda request, review, decision: None)
+    review_chat.register(app, card, refuse, where, lambda: DB,
+                         lambda request, review, decision: decision == "approved" and auto.approved(sys.modules[__name__], review))
+
+    # links in emails and bookmarks made for the old pages
+    def to(page: str) -> Any:
+        return lambda: RedirectResponse(page)
+
+    for old, new in (("/overview", "/"), ("/assignments", "/"), ("/mmf-ranking", "/?section=mmf"), ("/tbill-notice", "/?section=tbill"),
+                     ("/tbond-notice", "/?section=tbond")):
+        app.get(old)(to(new))
+
+    @app.get("/reviews/{run_id}")
+    def old_review(run_id: int) -> RedirectResponse:
+        try:
+            review = review_store.load_review(run_id, db_path=DB)
+        except KeyError:
+            return RedirectResponse("/")
+        return RedirectResponse(f"/?section={review.section.get('section', 'digital_payments')}&week={review.period.rsplit(' ', 1)[-1]}")
     accounts.register(app, HERE / "static" / "index.html")
 
-    def draft_dp(friday: date) -> tuple[Path, bool]:
-        week = Week(friday)
-        review = review_store.load_latest_review("digital_payments", period=period_of(week), db_path=DB)
-        if review is None:
-            d = Draft(uuid.uuid4().hex[:12], "digital_payments", week)
-            BUSY.acquire()
-            work(d)   # releases BUSY
-            review = review_store.load_latest_review("digital_payments", period=period_of(week), db_path=DB)
-        if review is None:
-            raise RuntimeError("Digital Payments could not be drafted")
-        path = weekly_export.write_weekly_report(DB, period_of(week), EXPORTS, section="digital_payments", inputs_root=ROOT)
-        return path, is_dev_mode_review(review)
-
-    if os.environ.get("CYTONN_AUTO_WEEKLY", "").strip() == "1":
-        accounts.start_weekly(DATA, draft_dp, threading.Event())
+    auto.start(sys.modules[__name__], threading.Event())
     mmf.register(app, card, refuse, lambda e: card("I couldn't read that snip", f"The reader couldn't get a fund table out of it ({user_message(e)}).", ["Send a clearer, tighter crop of just the table."], actions=[{"label": "Reload", "do": "reload"}]))
     notices.register(app, card, refuse, user_message)
     if notices.watching():
