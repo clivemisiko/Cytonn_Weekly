@@ -51,7 +51,7 @@ def test_plan_covers_the_five_sections(client):
 
 
 @pytest.mark.parametrize("week,title", [("2026-12-10", "A week ends on a Friday"), ("not-a-date", "That isn't a date I can read"),
-                                        ("2099-01-02", "That week hasn't ended yet")])
+                                        ("2099-01-02", "That week hasn't started yet")])
 def test_bad_weeks_are_cards(client, week, title):
     _, c = client
     res = c.get(f"/api/plan/{week}")
@@ -374,3 +374,11 @@ def test_each_downloaded_word_file_is_listed_and_kept_as_it_was(client, monkeypa
     assert [(f["title"], f["week"], f["name"]) for f in files] == [("Equities", week, "Equities.docx")] * 2
     assert [c.get(f"/api/downloads/{f['id']}").content for f in files] == [b"second", b"first"]
     assert c.get("/api/downloads/nothing").status_code == 404
+
+
+def test_the_chat_starts_on_the_week_assignments_are_for(client):
+    server, c = client
+    first = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert first == server.assignment_friday().isoformat()
+    assert c.get(f"/api/plan/{first}").status_code == 200
+    assert c.get(f"/api/plan/{server.assignment_friday() + timedelta(weeks=1)}").status_code == 422

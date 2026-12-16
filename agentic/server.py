@@ -47,7 +47,7 @@ from cytonn_weekly.review.model import FLAGGED, NOT_AUTO_VERIFIED  # noqa: E402
 from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E402
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
-from cytonn_weekly.weekly.week import Week, day_text, latest_friday  # noqa: E402
+from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
 from cytonn_weekly.common import sources as source_store  # noqa: E402
 from cytonn_weekly.focus import review_run as focus_engine  # noqa: E402
@@ -58,6 +58,7 @@ import mmf  # noqa: E402
 import notices  # noqa: E402
 import review_chat  # noqa: E402
 import accounts  # noqa: E402
+from accounts import assignment_friday  # noqa: E402
 
 log = logging.getLogger("agentic")
 
@@ -174,9 +175,9 @@ def week_of(text: str) -> Week:
     if day.weekday() != 4:
         raise refuse(422, card("A week ends on a Friday", f"{day_text(day)} is a {day.strftime('%A')}.",
                                ["Pick the Friday the week ends on."], tone="warn"))
-    if day > date.today():
-        raise refuse(422, card("That week hasn't ended yet", f"The week ending {day_text(day)} is still to come.",
-                               ["Pick a week that has ended."], tone="warn"))
+    if day > assignment_friday():
+        raise refuse(422, card("That week hasn't started yet", f"The week ending {day_text(day)} is still to come.",
+                               ["Pick this week or an earlier one."], tone="warn"))
     return Week(day)
 
 
@@ -421,7 +422,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
 
     @app.get("/api/hello")
     def hello() -> dict[str, Any]:
-        friday = latest_friday(date.today())
+        friday = assignment_friday()   # the week assignments and their emails are about
         weeks = [friday - timedelta(weeks=n) for n in range(8)]
         name = _provider()
         return {"provider": name, "model": model_name() if name == "local" else ("Claude on Bedrock" if name == "bedrock" else ""),
