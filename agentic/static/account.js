@@ -120,6 +120,19 @@ async function adminPage() {
     el("div", { class: "desk-card" }, el("table", { class: "desk-table" }, el("thead", {}, el("tr", {}, ["Member", "Role", "Status", ""].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rows))));
 }
 
+// One row for who is signed in; everything else opens from it, so the foot of the rail stays quiet.
+function accountMenu() {
+  const link = (text, onclick) => el("button", { type: "button", class: "rail-link", onclick }, text);
+  const initials = ME.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  const menu = el("details", { class: "account" },
+    el("summary", {}, el("span", { class: "avatar", "aria-hidden": "true" }, initials),
+      el("span", { class: "who" }, el("b", {}, ME.name), el("small", {}, ME.role))),
+    el("div", { class: "account-menu" }, ME.role === "admin" ? [link("Assignments", assignmentsPage), link("Admin", adminPage)] : null,
+      $("#theme"), link("Sign out", signOut)));
+  menu.addEventListener("click", (e) => { if (e.target.closest("button")) menu.open = false; });
+  $("#rail-account").replaceChildren(menu);
+}
+
 // ---------- the way in ------------------------------------------------------------------------------------------------------
 
 async function enter() {
@@ -134,10 +147,7 @@ async function enter() {
   if (!s.user) return signInPage(s.no_accounts);
   ME = s.user;
   if (ME.role === "reviewer") return assignmentsPage();
-  const link = (text, onclick) => el("button", { type: "button", class: "rail-link", onclick }, text);
-  // spread, not nested: replaceChildren writes an array or a null out as text
-  $("#rail-account").replaceChildren(el("p", { class: "rail-who" }, `${ME.name} · ${ME.role}`),
-    ...(ME.role === "admin" ? [link("Assignments", assignmentsPage), link("Admin", adminPage)] : []), link("Sign out", signOut));
+  accountMenu();
   await boot();
   await reopen();
 }
