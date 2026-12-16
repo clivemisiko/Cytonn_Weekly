@@ -47,6 +47,7 @@ from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text, latest_friday  # noqa: E402
+from cytonn_weekly import env  # noqa: E402
 from cytonn_weekly.common import sources as source_store  # noqa: E402
 from cytonn_weekly.focus.review_run import clean_sections, clean_topic  # noqa: E402
 from cytonn_weekly.source_pieces import pieces_for  # noqa: E402
@@ -54,6 +55,7 @@ from cytonn_weekly.source_pieces import pieces_for  # noqa: E402
 import mmf  # noqa: E402
 import notices  # noqa: E402
 import review_chat  # noqa: E402
+import accounts  # noqa: E402
 
 log = logging.getLogger("agentic")
 
@@ -648,6 +650,23 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         return section_of(section), period_of(week_of(week_ending))
 
     review_chat.register(app, card, refuse, where, lambda: DB, lambda request, review, decision: None)
+    accounts.register(app, HERE / "static" / "index.html")
+
+    def draft_dp(friday: date) -> tuple[Path, bool]:
+        week = Week(friday)
+        review = review_store.load_latest_review("digital_payments", period=period_of(week), db_path=DB)
+        if review is None:
+            d = Draft(uuid.uuid4().hex[:12], "digital_payments", week)
+            BUSY.acquire()
+            work(d)   # releases BUSY
+            review = review_store.load_latest_review("digital_payments", period=period_of(week), db_path=DB)
+        if review is None:
+            raise RuntimeError("Digital Payments could not be drafted")
+        path = weekly_export.write_weekly_report(DB, period_of(week), EXPORTS, section="digital_payments", inputs_root=ROOT)
+        return path, is_dev_mode_review(review)
+
+    if os.environ.get("CYTONN_AUTO_WEEKLY", "").strip() == "1":
+        accounts.start_weekly(DATA, draft_dp, threading.Event())
     mmf.register(app, card, refuse, lambda e: card("I couldn't read that snip", f"The reader couldn't get a fund table out of it ({user_message(e)}).", ["Send a clearer, tighter crop of just the table."], actions=[{"label": "Reload", "do": "reload"}]))
     notices.register(app, card, refuse, user_message)
     if notices.watching():
@@ -662,6 +681,7 @@ def _received(week: Week, slug: str) -> bool:
 
 def __getattr__(name: str) -> Any:   # uvicorn server:app builds the app on first use, so importing this file loads no .env
     if name == "app":
+        env.load_env(quiet=True)   # here, not in create_app, so tests never read a real .env; a blank database URL set above still wins
         globals()["app"] = create_app()
         return globals()["app"]
     raise AttributeError(name)

@@ -48,3 +48,15 @@ python -m pytest -q -p no:cacheprovider test_server.py
 The side panel has a **Tools** group. **MMF ranking** asks for today's newspaper snip, reads it (about a minute), then asks one question at a time about what it cannot settle (an unreadable cell, a fund on the page twice, a fund not on the list, a listed fund missing from today's paper), and makes the one-page PDF. Tools use the **main tool's data folder** (`backend/data`, or the folder in `CYTONN_MAIN_DATA`), so the fund list and every earlier ranking carry over. Everything else the assistant writes stays in `agentic/data`.
 
 **T-bills** and **T-bonds** show when CBK was last checked and the history of notices and emails; "check CBK now" drafts the Word notice and never emails. The automatic watch and its emails are **off**. Set `CYTONN_NOTICE_WATCH=1` only after the old tool's watch is stopped, or the team is emailed twice. It emails the Fixed Income recipients kept in the main tool's `app.db` (local SQLite; recipients kept only in the hosted database are not read), using the SMTP settings in `.env`.
+
+## Sign-in, roles and the weekly round
+
+Sign-in is **on** when `CYTONN_JWT_SECRET` is set (`CYTONN_REQUIRE_AUTH=0` turns it off). Accounts, roles and section assignments are kept in the main tool's local `app.db`; accounts that exist only in the hosted database are not read. Create the first admin from this folder, then invite the rest from the Admin page:
+
+    python accounts.py you@example.com "Your Name"
+
+Analysts get the chat, reviewers get "Who drafts what" only, admins get both plus Admin. Assigning a section emails that analyst a link to its draft page. `CYTONN_AUTO_WEEKLY=1` (off by default, so the old tool cannot send the same mail) sends each assignee their link on Saturday just after midnight, and drafts Digital Payments and attaches it; a local-model draft is never sent. Saved conversations are shared by everyone who signs in.
+
+## Review and approval
+
+After a draft, send "review": each flagged item is shown with keep, needs fixing, change to, remove and skip, then "approve" or "reject". A file downloaded before approval says it is a draft for review.

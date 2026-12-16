@@ -53,6 +53,7 @@ async function api(path, opts = {}) {
       fix: ["Check the terminal where you started the assistant is still running.", "Start it again with the command below, then reload this page."],
       command: "python -m uvicorn server:app --port 8010", actions: [{ label: "Reload", do: "reload" }] } };
   }
+  if (res.status === 401 && ME) { location.reload(); }   // the sign-in ran out
   if (res.ok) return res.headers.get("content-type")?.includes("json") ? res.json() : res;
   let body = null;
   try { body = await res.json(); } catch { /* not JSON */ }
@@ -745,4 +746,3 @@ $("#theme").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   localStorage.setItem("cwa-theme", next); applyTheme(next);
 });
-boot();

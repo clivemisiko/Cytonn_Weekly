@@ -1,0 +1,146 @@
+"use strict";
+
+// Sign-in, set-password, and the Assignments and Admin screens. They sit over the chat, in the same colours.
+
+let ME = null;
+const json = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const why = (err) => err?.card?.why || "That didn't work. Try again.";
+
+function screen(...content) {
+  const s = $("#screen");
+  s.replaceChildren(...content);
+  s.hidden = false;
+  document.querySelector(".shell").inert = true;
+  s.querySelector("input, select, button")?.focus();
+}
+function closeScreen() { $("#screen").hidden = true; document.querySelector(".shell").inert = false; }
+
+function field(label, attrs) {
+  const id = `f-${attrs.name}`;
+  return el("label", { class: "auth-field", for: id }, label, el("input", { id, required: "", ...attrs }));
+}
+
+function authPage(heading, lead, fields, button, onSubmit, ...after) {
+  const note = el("p", { class: "auth-note", role: "alert" });
+  const form = el("form", { class: "auth-form" }, el("h1", {}, heading), el("p", { class: "muted" }, lead), fields,
+    note, el("button", { type: "submit", class: "primary" }, button), ...after);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    note.textContent = "";
+    try { await onSubmit(Object.fromEntries(new FormData(form)), note); } catch (err) { note.textContent = why(err); }
+  });
+  screen(el("div", { class: "auth" },
+    el("div", { class: "auth-brand" }, el("span", { class: "mark", "data-mark": "" }), el("h2", {}, "Cytonn Weekly"),
+      el("p", {}, "The week's report, drafted with you. Every figure checked, nothing sent before you approve it.")),
+    form));
+  drawMarks();
+}
+
+function signInPage(noAccounts) {
+  authPage("Sign in", noAccounts ? "No account can sign in yet. On this computer, in the agentic folder, run: python accounts.py you@example.com \"Your Name\"" : "Use your Cytonn Weekly account.",
+    [field("Email", { name: "email", type: "email", autocomplete: "username" }), field("Password", { name: "password", type: "password", autocomplete: "current-password" })],
+    "Sign in", async (v) => {
+      const got = await api("/api/auth/login", json("POST", v));
+      sessionStorage.setItem("cwa-toast", `Signed in as ${got.user.name}`);
+      location.assign(location.pathname === "/set-password" ? "/" : location.href);
+    },
+    el("button", { type: "button", class: "auth-link", onclick: forgotPage }, "Forgot your password?"));
+}
+
+function forgotPage() {
+  authPage("Reset your password", "I'll email you a link if the address has an account.", [field("Email", { name: "email", type: "email" })],
+    "Send the link", async (v, note) => { await api("/api/auth/forgot-password", json("POST", v)); toast("Check your email"); note.textContent = "If that address has an account, the link is on its way."; },
+    el("button", { type: "button", class: "auth-link", onclick: () => signInPage(false) }, "Back to sign in"));
+}
+
+function setPasswordPage(token) {
+  authPage("Set your password", "At least 8 characters.", [field("New password", { name: "password", type: "password", minlength: "8", autocomplete: "new-password" })],
+    "Save and sign in", async (v) => {
+      const got = await api("/api/auth/set-password", json("POST", { token, password: v.password }));
+      await api("/api/auth/login", json("POST", { email: got.user.email, password: v.password }));
+      sessionStorage.setItem("cwa-toast", "Password saved. You're signed in");
+      location.assign("/");
+    });
+}
+
+async function signOut() {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch (err) { fail(err); return; }
+  sessionStorage.setItem("cwa-toast", "Signed out");
+  location.assign("/");
+}
+
+// ---------- assignments and admin ------------------------------------------------------------------------------------------
+
+function panel(heading, lead, ...content) {
+  screen(el("div", { class: "desk" },
+    el("header", { class: "desk-top" }, el("span", { class: "mark small", "data-mark": "" }), el("strong", {}, "Cytonn Weekly"),
+      el("span", { class: "desk-who" }, `${ME.name} · ${ME.role}`),
+      ME.role !== "reviewer" ? el("button", { type: "button", class: "ghost", onclick: closeScreen }, "Back to the chat") : null,
+      el("button", { type: "button", class: "ghost", onclick: signOut }, "Sign out")),
+    el("main", { class: "desk-main" }, el("h1", {}, heading), el("p", { class: "muted" }, lead), ...content)));
+  drawMarks();
+}
+
+async function assignmentsPage() {
+  let got;
+  try { got = await api("/api/assignments"); } catch (err) { toast(why(err)); return; }
+  const cards = got.assignments.map((a) => {
+    const select = el("select", { "aria-label": `Who drafts ${a.title}` }, el("option", { value: "" }, "Nobody yet"),
+      got.analysts.map((u) => el("option", { value: u.email }, u.name)));
+    select.value = (a.current_analyst || "").toLowerCase();
+    select.addEventListener("change", async () => {
+      try {
+        const done = await api("/api/assignments", json("PUT", { assignments: { [a.slug]: select.value || null } }));
+        toast(done.emailed.length ? `${a.title} assigned and the analyst emailed` : done.not_emailed.length ? `${a.title} assigned, but the email didn't send` : "Assignment saved");
+      } catch (err) { toast(why(err)); }
+    });
+    return el("div", { class: "desk-card" }, el("h3", {}, a.title), select);
+  });
+  panel("Who drafts what", `For the week ending ${got.week_ending}. The person you choose is emailed a link to the draft page.`,
+    got.analysts.length ? null : el("p", { class: "why" }, "No analyst accounts yet. An admin adds them under Admin."), el("div", { class: "desk-grid" }, cards));
+}
+
+async function adminPage() {
+  let got;
+  try { got = await api("/api/auth/users"); } catch (err) { toast(why(err)); return; }
+  const act = async (path, method, done) => { try { await api(path, { method }); toast(done); adminPage(); } catch (err) { toast(why(err)); } };
+  const rows = got.users.map((u) => el("tr", {}, el("td", {}, el("b", {}, u.name), el("br"), el("small", {}, u.email)), el("td", {}, el("span", { class: "tag" }, u.role)),
+    el("td", {}, u.password_set_at || u.invite_sent_at === null ? "Active" : "Invited"),
+    el("td", { class: "desk-acts" },
+      el("button", { type: "button", class: "ghost", onclick: () => act(`/api/auth/users/${u.user_id}/reset-password`, "POST", `Reset link sent to ${u.name}`) }, "Reset password"),
+      u.user_id !== ME.user_id ? el("button", { type: "button", class: "ghost", onclick: () => confirm(`Remove ${u.name}? They will no longer be able to sign in.`) && act(`/api/auth/users/${u.user_id}`, "DELETE", "Member removed") }, "Remove") : null)));
+  const form = el("form", { class: "desk-card desk-add" }, field("Name", { name: "name" }), field("Email", { name: "email", type: "email" }),
+    el("label", { class: "auth-field" }, "Role", el("select", { name: "role" }, ["analyst", "reviewer", "admin"].map((r) => el("option", { value: r }, r)))),
+    el("button", { type: "submit", class: "primary" }, "Add member"));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await api("/api/auth/users", json("POST", Object.fromEntries(new FormData(form)))); toast("Member added"); adminPage(); } catch (err) { toast(why(err)); }
+  });
+  panel("Team", "Add people by email; they get a link to set their password.", form,
+    el("div", { class: "desk-card" }, el("table", { class: "desk-table" }, el("thead", {}, el("tr", {}, ["Member", "Role", "Status", ""].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rows))));
+}
+
+// ---------- the way in ------------------------------------------------------------------------------------------------------
+
+async function enter() {
+  const waiting = sessionStorage.getItem("cwa-toast");
+  if (waiting) { sessionStorage.removeItem("cwa-toast"); setTimeout(() => toast(waiting), 50); }
+  applyTheme(localStorage.getItem("cwa-theme") || "light");
+  let s;
+  try { s = await api("/api/session"); } catch (err) { return boot(); }   // boot shows the card for a server that isn't answering
+  if (!s.sign_in) return boot();
+  const token = new URLSearchParams(location.search).get("token");
+  if (location.pathname === "/set-password" && token) return setPasswordPage(token);
+  if (!s.user) return signInPage(s.no_accounts);
+  ME = s.user;
+  if (ME.role === "reviewer") return assignmentsPage();
+  $("#rail-account").replaceChildren(
+    el("p", { class: "rail-who" }, `${ME.name} · ${ME.role}`),
+    ME.role === "admin" ? [el("button", { type: "button", class: "rail-link", onclick: assignmentsPage }, "Assignments"), el("button", { type: "button", class: "rail-link", onclick: adminPage }, "Admin")] : null,
+    el("button", { type: "button", class: "rail-link", onclick: signOut }, "Sign out"));
+  await boot();
+  const section = new URLSearchParams(location.search).get("section");
+  if (section && S.plan?.sections.some((x) => x.slug === section)) introduce(section);
+}
+
+enter();

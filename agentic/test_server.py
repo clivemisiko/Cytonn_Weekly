@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("CYTONN_DATA_DIR", str(tmp_path))
-    for k in ("CYTONN_NOTICE_WATCH", "CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
+    for k in ("CYTONN_JWT_SECRET", "CYTONN_REQUIRE_AUTH", "CYTONN_AUTO_WEEKLY", "CYTONN_SMTP_HOST", "CYTONN_SMTP_EMAIL", "CYTONN_NOTICE_WATCH", "CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
         monkeypatch.delenv(k, raising=False)
     sys.modules.pop("server", None)
     import importlib
@@ -269,3 +269,52 @@ def test_review_is_walked_and_only_then_approved(client):
     done = c.post(url + "/decide", json={"run_id": after["run_id"], "decision": "approved", "flagged": len(after["flagged"])}).json()
     assert done["decision"] == "approved"
     assert c.post(url + "/decide", json={"run_id": done["run_id"], "decision": "rejected"}).status_code == 409
+
+
+def test_sign_in_gates_the_api_and_roles_hold(client, tmp_path, monkeypatch):
+    server, _ = client
+    import accounts
+    import mmf
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-test-secret-test-secret")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("boss@example.com", "Boss")
+    c = TestClient(server.create_app())
+    try:
+        assert c.get("/api/hello").status_code == 401
+        assert c.get("/api/session").json()["user"] is None
+        assert c.post("/api/auth/login", json={"email": "boss@example.com", "password": "wrong-password"}).status_code == 401
+        assert c.post("/api/auth/login", json={"email": "boss@example.com", "password": "a-long-password"}).status_code == 200
+        assert c.get("/api/session").json()["user"]["role"] == "admin"
+        assert c.get("/api/hello").status_code == 200
+        made = c.post("/api/auth/users", json={"email": "r@example.com", "name": "R", "role": "reviewer"})
+        assert made.status_code == 201
+        accounts.make_admin("r@example.com", "R")
+        conn = accounts.database.open_db(accounts.users_db())
+        with conn.transaction():
+            conn.execute("UPDATE users SET role = 'reviewer' WHERE email = 'r@example.com'")
+        conn.close()
+        c.post("/api/auth/login", json={"email": "r@example.com", "password": "a-long-password"})
+        assert c.get("/api/plan/2026-12-11").status_code == 403
+        assert c.get("/api/assignments").status_code == 200
+        assert c.get("/api/auth/users").status_code == 403
+    finally:
+        monkeypatch.delenv("CYTONN_REQUIRE_AUTH", raising=False)
+
+
+def test_weekly_round_links_each_assignee_and_never_sends_a_dev_draft(client, tmp_path, monkeypatch):
+    import accounts
+    import mmf
+
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("a@example.com", "A")
+    accounts.auto_store.set_assignments({"equities": "a@example.com", "digital_payments": "a@example.com"}, accounts.users_db())
+    out, friday = [], date(2026, 12, 11)
+    send = lambda to, subject, body, attachments=(): out.append((to, body, list(attachments))) or True
+    assert accounts.weekly_round(friday, lambda f: (tmp_path / "dp.docx", True), tmp_path / "s.json", send) == ["equities"]
+    assert "/?section=equities" in out[0][1] and len(out) == 1
+    assert accounts.weekly_round(friday, lambda f: (tmp_path / "dp.docx", False), tmp_path / "s.json", send) == ["digital_payments"]
+    assert out[-1][2] == [tmp_path / "dp.docx"] and len(out) == 2
