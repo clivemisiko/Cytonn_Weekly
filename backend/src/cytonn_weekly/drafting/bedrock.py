@@ -21,7 +21,7 @@ import anthropic
 from cytonn_weekly.common import content_dates, run_events, source_policy
 from cytonn_weekly.common import sources as source_store
 from cytonn_weekly.review.checks import check_sourced_claim
-from cytonn_weekly.common.plain_style import no_dashes
+from cytonn_weekly.common.plain_style import house_style
 from cytonn_weekly.common.run_events import frames
 from cytonn_weekly.drafting.highlight_contract import OUTLOOK_SYSTEM, DraftingProvider, outlook_user_message
 from cytonn_weekly.drafting.results import HighlightResult, OutlookResult, strip_links
@@ -601,7 +601,7 @@ class BedrockProvider(_Chat, DraftingProvider):
              {"role": "user", "content": outlook_user_message(table_stats, highlights, prior_avg_pe=prior_avg_pe,
                                                               companies=companies)}],
             max_tokens=OUTLOOK_MAX_TOKENS).strip()
-        return OutlookResult(text=no_dashes(text), stats=table_stats, drafted_by=self.drafted_by)
+        return OutlookResult(text=house_style(text), stats=table_stats, drafted_by=self.drafted_by)
 
 
 class BedrockNarrativeProvider(_Chat, NarrativeProvider):
@@ -628,7 +628,7 @@ class BedrockNarrativeProvider(_Chat, NarrativeProvider):
 
     def complete(self, system: str, prompt: str, *, max_tokens: int) -> str:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-        return no_dashes(self._chat(messages, max_tokens=max_tokens).strip())
+        return house_style(self._chat(messages, max_tokens=max_tokens).strip())
 
     def read_snip(self, image: bytes, media_type: str) -> str:
         """One call: the image as it was uploaded (never decoded or resized here) plus the transcription instruction.

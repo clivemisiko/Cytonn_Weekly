@@ -33,7 +33,7 @@ from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
-from cytonn_weekly.common.plain_style import report_text, scrub_dashes
+from cytonn_weekly.common.plain_style import house_numbers, report_text, scrub_dashes
 from cytonn_weekly.common.word_layout import keep_together, report_table
 from cytonn_weekly.review import store as review_store
 from cytonn_weekly.review.model import APPROVED, CoordinatorReview
@@ -285,8 +285,8 @@ def build_summary_document(review: CoordinatorReview):
 
     for it in sec["items"]:
         if it["kind"] == "highlight":
-            doc.add_heading(it["headline"], level=2)
-            doc.add_paragraph(report_text(it.get("body_md") or it["body"]))   # no "[n]" markers, links or Sources list
+            doc.add_heading(house_numbers(it["headline"]), level=2)
+            doc.add_paragraph(report_text(it.get("body_md") or it["body"], numbers=True))   # no "[n]" markers, links or Sources list
         elif it["kind"] == "stock_table":
             doc.add_heading(TABLE_TITLE, level=2)
             if table_intro(it["rows"]):
@@ -328,8 +328,8 @@ def build_draft_document(review: CoordinatorReview):
 
     for it in sec["items"]:
         if it["kind"] == "highlight":
-            doc.add_heading(it["headline"], level=2)
-            doc.add_paragraph(report_text(it.get("body_md") or it["body"]))   # no "[n]" markers, links or Sources list
+            doc.add_heading(house_numbers(it["headline"]), level=2)
+            doc.add_paragraph(report_text(it.get("body_md") or it["body"], numbers=True))   # no "[n]" markers, links or Sources list
         elif it["kind"] == "stock_table":
             rows = it["rows"]
             doc.add_heading(TABLE_TITLE, level=2)

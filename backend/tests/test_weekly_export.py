@@ -599,6 +599,6 @@ def test_a_focus_saved_before_the_structure_still_opens_and_exports_as_before(we
     assert path.name == "ssa-eurobonds-cytonn-weekly.docx" and doc.core_properties.title == "SSA Eurobonds: a development, Cytonn Weekly"
     focus = [p for p in doc.paragraphs][max(n for n, p in enumerate(doc.paragraphs) if p.text == "Focus of the Week") + 1:]
     assert (focus[0].style.name, focus[0].text) == ("Heading 2", "SSA Eurobonds: a development")
-    assert focus[1].text == "During the week, SSA Eurobonds grew 8.75% in 2026. Lending rose to Sh30.1 billion."
+    assert focus[1].text == "During the week, SSA Eurobonds grew 8.75% in 2026. Lending rose to Kshs 30.1 bn."   # house style
     assert text[text.index("Executive Summary:") + 1:text.index("Fixed Income")][-1] == (
         "Focus of the Week: During the week, SSA Eurobonds grew 8.75% in 2026. Lending rose to Sh30.1 billion.")

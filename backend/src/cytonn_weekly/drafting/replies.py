@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
-from cytonn_weekly.common.plain_style import no_dashes
+from cytonn_weekly.common.plain_style import house_style
 from cytonn_weekly.drafting.highlight_contract import BODY_WORDS, OPENER
 from cytonn_weekly.drafting.reply_models import DraftReply, _decoded
 from cytonn_weekly.drafting.results import LINK_RE, SNIP, HighlightResult, is_about_company, strip_links, word_count
@@ -68,8 +68,8 @@ def highlight_from_reply(
         reason = " ".join((out.reasoning or "").split())
         warnings.append(f"{company}: {who} judged the {scope} results not a genuine announcement ({reason})")
         return None
-    paragraph_md = no_dashes((out.paragraph or "").strip())   # the team never writes an em/en dash as punctuation
-    headline = no_dashes((out.headline or "").strip().strip("*").strip())
+    paragraph_md = house_style((out.paragraph or "").strip())   # no em/en dash; mn, bn, USD, one decimal place
+    headline = house_style((out.headline or "").strip().strip("*").strip())
     if not paragraph_md or not headline:
         warnings.append(f"{company}: {who} said genuine but returned no headline/paragraph; discarded")
         return None
@@ -154,8 +154,8 @@ def piece_from_reply(
             company=brief.label, search_scope=scope, ir_domain=", ".join(brief.preferred_domains), drafted_by=drafted_by,
             headline=brief.label, paragraph="", paragraph_md="", word_count=0, links=[], claims=claims,
             citations=citations, warnings=hl)
-    headline = no_dashes((out.headline or "").strip().strip("*").strip()) if brief.headed else brief.label
-    paragraph_md = no_dashes((out.paragraph or "").strip())   # as in highlight_from_reply
+    headline = house_style((out.headline or "").strip().strip("*").strip()) if brief.headed else brief.label
+    paragraph_md = house_style((out.paragraph or "").strip())   # as in highlight_from_reply
     if not brief.headed:   # a heading line never cuts a Focus section; it is dropped
         lines = paragraph_md.splitlines()
         paragraph_md = "\n".join(ln for ln in lines if not ln.lstrip().startswith("#")).strip()
