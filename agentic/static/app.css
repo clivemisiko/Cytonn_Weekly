@@ -63,12 +63,13 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .rail-select { background: var(--rail-2); border: 1px solid #3a463e; border-radius: 10px; padding: 9px 10px; color: var(--rail-ink); }
 .rail-sections { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .rail-sections button { width: 100%; text-align: left; background: transparent; border: 0; border-radius: 10px; padding: 9px 10px;
-  display: grid; grid-template-columns: 10px 1fr; gap: 2px 10px; align-items: center; cursor: pointer; }
+  display: grid; grid-template-columns: 18px 1fr; gap: 2px 10px; align-items: center; cursor: pointer; }
 .rail-sections button:hover, .rail-sections button[aria-current="true"] { background: var(--rail-2); }
-.rail-sections .dot { width: 10px; height: 10px; border-radius: 50%; background: #5a5f5c; }
-.rail-sections .dot.ready { background: var(--green); }
-.rail-sections .dot.needs { background: #f0b55b; }
-.rail-sections .dot.done { background: #29a8e0; }
+.rail-sections .ri, .rail-sections .ri svg { width: 18px; height: 18px; display: block; }
+.rail-sections .ri svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rail-sections .ri.ready { color: var(--green); }
+.rail-sections .ri.needs { color: #f0b55b; }
+.rail-sections .ri.done { color: #29a8e0; }
 .rail-sections small { grid-column: 2; color: var(--rail-muted); font-size: 12px; }
 .rail-foot { margin-top: auto; display: grid; gap: 6px; }
 .rail-link { background: none; border: 0; color: var(--rail-muted); text-align: left; padding: 6px; cursor: pointer; }

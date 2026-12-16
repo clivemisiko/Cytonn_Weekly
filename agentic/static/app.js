@@ -9,6 +9,11 @@ const ICONS = {
   card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   all: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  rank: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4a4 4 0 0 0 4 4M16 6h4a4 4 0 0 1-4 4M12 13v4M8 21h8M9 21l1-4h4l1 4"/>',
+  bill: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+  bank: '<path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 21h18"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
 };
 const STEPS = ["Fetch", "Your inputs", "Draft", "Check", "Word file"];
 
@@ -26,6 +31,8 @@ function el(tag, attrs = {}, ...kids) {
   return n;
 }
 const icon = (name) => el("span", { html: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.all}</svg>` });
+// The side list's icon; its colour says where the page stands, and the words beside it say the same.
+function railIcon(name, state) { const n = icon(name); n.className = `ri ${state}`; return n; }
 // Each new conversation gets a number; an answer that arrives after the analyst moved on is dropped, not posted into the new chat.
 const current = () => { const n = S.convo; return () => n === S.convo; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -214,7 +221,7 @@ function drawRail() {
   drawTools();
   $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
     el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
-      el("span", { class: `dot ${s.drafted ? "done" : s.needs.length ? "needs" : "ready"}`, "aria-hidden": "true" }), s.title,
+      railIcon(s.icon, s.drafted ? "done" : s.needs.length ? "needs" : "ready"), s.title,
       el("small", {}, [s.drafted ? "drafted" : s.needs.length ? `needs ${s.needs.length}` : "ready", holder(s)].filter(Boolean).join(" · "))))));
 }
 

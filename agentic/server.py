@@ -86,7 +86,7 @@ SECTIONS: dict[str, dict[str, Any]] = {
     "digital_payments": {"title": "Digital Payments", "icon": "card",
                          "blurb": "The payments stocks table, four highlights and the outlook.",
                          "fetches": ["Prices and forward P/E from Yahoo Finance", "Company investor-relations pages"]},
-    "focus": {"title": "Focus of the Week", "icon": "trend",
+    "focus": {"title": "Focus of the Week", "icon": "target",
               "blurb": "The team's structure and research notes on your topic. You write the text.",
               "fetches": ["Research on each section of your topic", "The carried disclaimer"]},
 }
@@ -198,6 +198,7 @@ def _history_db() -> sqlite3.Connection:
     con = sqlite3.connect(DATA / "history.db")
     con.execute("CREATE TABLE IF NOT EXISTS history (cid TEXT PRIMARY KEY, section TEXT NOT NULL, week_label TEXT, "
                 "started TEXT, updated TEXT, html TEXT NOT NULL)")
+    con.execute("CREATE TABLE IF NOT EXISTS drafters (section TEXT NOT NULL, week TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (section, week))")
     return con
 
 
@@ -325,6 +326,7 @@ class Draft:
     state: str = "drafting"
     result: Optional[dict[str, Any]] = None
     error: Optional[dict[str, Any]] = None
+    by: str = ""   # who asked for it
 
 
 DRAFTS: dict[str, Draft] = {}
@@ -335,6 +337,8 @@ BUSY = threading.Lock()
 def _downloads_db() -> sqlite3.Connection:
     con = _history_db()
     con.execute("CREATE TABLE IF NOT EXISTS downloads (id TEXT PRIMARY KEY, at TEXT, section TEXT NOT NULL, week TEXT NOT NULL, name TEXT NOT NULL)")
+    if "drafted_by" not in [c[1] for c in con.execute("PRAGMA table_info(downloads)")]:
+        con.execute("ALTER TABLE downloads ADD COLUMN drafted_by TEXT NOT NULL DEFAULT ''")
     return con
 
 
@@ -344,7 +348,10 @@ def keep_download(section: str, week: Week, path: Path) -> None:
     (DATA / "downloads").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, DATA / "downloads" / f"{key}.docx")
     with _HISTORY_LOCK, _downloads_db() as con:
-        con.execute("INSERT INTO downloads VALUES (?, datetime('now'), ?, ?, ?)", (key, section, week.ending.isoformat(), path.name))
+        rows = con.execute("SELECT DISTINCT name FROM drafters WHERE week = ? AND (section = ? OR ? = 'all') ORDER BY name",
+                           (week.ending.isoformat(), section, section)).fetchall()
+        con.execute("INSERT INTO downloads (id, at, section, week, name, drafted_by) VALUES (?, datetime('now'), ?, ?, ?, ?)",
+                    (key, section, week.ending.isoformat(), path.name, ", ".join(r[0] for r in rows)))
 
 
 def summarize(review: Any) -> dict[str, Any]:
@@ -374,6 +381,8 @@ def work(d: Draft) -> None:
         review.report_type, review.period = WEEKLY, ctx.period   # a weekly build knows nothing of report types (api/deps.py stamp)
         review_store.save_review(review, section=d.section, db_path=DB)
         chart_store.persist(review)
+        with _HISTORY_LOCK, _history_db() as con:
+            con.execute("INSERT OR REPLACE INTO drafters VALUES (?, ?, ?)", (d.section, d.week.ending.isoformat(), d.by))
         d.result, d.state = summarize(review), "done"
     except Exception as exc:  # noqa: BLE001 - every failure becomes a card on the screen
         log.warning("draft of %s failed: %s: %s", d.section, type(exc).__name__, exc)
@@ -612,7 +621,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         return {"ok": True}
 
     @app.post("/api/draft/{week_ending}/{section}")
-    def draft(week_ending: str, section: str) -> dict[str, Any]:
+    def draft(week_ending: str, section: str, request: Request) -> dict[str, Any]:
         week, section = week_of(week_ending), section_of(section)
         problem = setup_problem()
         if problem:
@@ -628,7 +637,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                                    [f"Watch {what} finish, or keep giving me this section's inputs meanwhile.",
                                     "Then ask me to draft this one."], tone="info",
                                    actions=watch + [{"label": "Try again", "do": f"draft:{section}"}]))
-        d = Draft(id=uuid.uuid4().hex, section=section, week=week)
+        d = Draft(id=uuid.uuid4().hex, section=section, week=week, by=accounts.user_name(request))
         DRAFTS[d.id] = d
         threading.Thread(target=work, args=(d,), daemon=True).start()
         return {"id": d.id}
@@ -698,9 +707,9 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     @app.get("/api/downloads")
     def downloads() -> dict[str, Any]:
         with _HISTORY_LOCK, _downloads_db() as con:
-            rows = con.execute("SELECT id, at, section, week, name FROM downloads ORDER BY at DESC, rowid DESC").fetchall()
+            rows = con.execute("SELECT id, at, section, week, name, drafted_by FROM downloads ORDER BY at DESC, rowid DESC").fetchall()
         return {"files": [{"id": i, "at": f"{at.replace(' ', 'T')}Z", "title": SECTIONS[s]["title"] if s in SECTIONS else "Whole report",
-                           "week": w, "name": n} for i, at, s, w, n in rows]}
+                           "week": w, "name": n, "drafted_by": by} for i, at, s, w, n, by in rows]}
 
     @app.get("/api/downloads/{key}")
     def downloaded(key: str) -> FileResponse:

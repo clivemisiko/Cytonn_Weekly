@@ -107,11 +107,11 @@ async function downloadsPage() {
   try { got = await api("/api/downloads"); } catch (err) { toast(why(err)); return; }
   const day = (iso, opts) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", ...opts });
   const rows = got.files.map((f) => el("tr", {},
-    el("td", {}, day(f.at, { hour: "2-digit", minute: "2-digit" })), el("td", {}, f.title), el("td", {}, day(f.week)),
+    el("td", {}, day(f.at, { hour: "2-digit", minute: "2-digit" })), el("td", {}, f.title), el("td", {}, day(f.week)), el("td", {}, f.drafted_by || "–"),
     el("td", {}, el("div", { class: "desk-acts" }, el("a", { class: "ghost", href: `/api/downloads/${f.id}`, download: "", "aria-label": `Download ${f.name}` }, "Download")))));
   panel("downloads", "Downloads", "Every section Word file downloaded here, newest first. Each one is the version as it was that day.",
     rows.length ? el("div", { class: "desk-card" }, el("table", { class: "desk-table" },
-      el("thead", {}, el("tr", {}, ["Downloaded", "Section", "Week ending", "File"].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rows)))
+      el("thead", {}, el("tr", {}, ["Downloaded", "Section", "Week ending", "Drafted by"].map((h) => el("th", { scope: "col" }, h)), el("th", { scope: "col" }, el("span", { class: "sr-only" }, "File")))), el("tbody", {}, rows)))
       : el("p", {}, "Nothing downloaded yet. A section's file appears here the first time you download it."));
 }
 

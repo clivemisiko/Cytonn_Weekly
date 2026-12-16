@@ -373,6 +373,11 @@ def test_each_downloaded_word_file_is_listed_and_kept_as_it_was(client, monkeypa
         assert c.get(f"/api/download/{week}/equities").content == text
     files = c.get("/api/downloads").json()["files"]
     assert [(f["title"], f["week"], f["name"]) for f in files] == [("Equities", week, "Equities.docx")] * 2
+    assert [f["drafted_by"] for f in files] == [""] * 2   # no sign-in here, so no name to give
+    with server._HISTORY_LOCK, server._history_db() as con:
+        con.execute("INSERT INTO drafters VALUES ('equities', ?, 'Jane Doe')", (week,))
+    c.get(f"/api/download/{week}/equities")
+    assert c.get("/api/downloads").json()["files"][0]["drafted_by"] == "Jane Doe"
     assert [c.get(f"/api/downloads/{f['id']}").content for f in files] == [b"second", b"first"]
     assert c.get("/api/downloads/nothing").status_code == 404
 

@@ -2,9 +2,9 @@
 
 // The pages that are not a weekly section. Each is its own chat, kept like a section's, and is asked about one thing at a time.
 const TOOLS = [
-  { slug: "mmf", title: "MMF ranking", note: "today's fund table" },
-  { slug: "tbill", title: "T-bills", note: "CBK check and emails" },
-  { slug: "tbond", title: "T-bonds", note: "CBK check and emails" },
+  { slug: "mmf", title: "MMF ranking", note: "today's fund table", icon: "rank" },
+  { slug: "tbill", title: "T-bills", note: "CBK check and emails", icon: "bill" },
+  { slug: "tbond", title: "T-bonds", note: "CBK check and emails", icon: "bank" },
 ];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const todayIso = () => new Date().toLocaleDateString("en-CA");
@@ -12,9 +12,9 @@ const todayIso = () => new Date().toLocaleDateString("en-CA");
 function drawTools() {
   $("#rail-tools").replaceChildren(...TOOLS.map((t) => el("li", {},
     el("button", { type: "button", "aria-current": S.tool === t.slug ? "true" : false, onclick: () => openTool(t.slug) },
-      el("span", { class: "dot ready", "aria-hidden": "true" }), t.title, el("small", {}, t.note)))),
+      railIcon(t.icon, "ready"), t.title, el("small", {}, t.note)))),
     el("li", {}, el("button", { type: "button", onclick: downloadsPage },
-      el("span", { class: "dot ready", "aria-hidden": "true" }), "Downloads", el("small", {}, "past Word files"))));
+      railIcon("download", "ready"), "Downloads", el("small", {}, "past Word files"))));
 }
 
 function openTool(slug, quiet = false) {

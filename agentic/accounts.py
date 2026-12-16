@@ -41,6 +41,14 @@ def link_to(base: str, slug: str) -> str:
     return f"{base}/?section={slug}"
 
 
+def user_name(request: Request) -> str:
+    """The signed-in person's name; empty without sign-in."""
+    if not sign_in_on():
+        return ""
+    email = str(auth.require_auth(request).get("email", "")).lower()
+    return next((u["name"] for u in auto_store.list_users_for_notification(users_db()) if u["email"].lower() == email), email)
+
+
 def assignees(request: Request) -> dict[str, dict[str, Any]]:
     """Who each section is with this week, by first name, and whether that is the person asking. Empty without sign-in."""
     if not sign_in_on():
