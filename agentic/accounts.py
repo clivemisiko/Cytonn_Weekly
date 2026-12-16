@@ -73,8 +73,8 @@ def register(app: Any, index: Path) -> None:
         path = request.url.path
         if path.startswith("/api/") and not path.startswith("/api/auth/") and path != "/api/session":
             try:
-                if path.startswith("/api/assignments") or path == "/api/hello":
-                    auth.require_auth(request)   # reviewers may use these; the routes check the role themselves
+                if path.startswith("/api/assignments") or path == "/api/hello" or (request.method == "GET" and path.startswith("/api/downloads")):
+                    auth.require_auth(request)   # reviewers may use these (downloads are read only); the routes check the role themselves
                 else:
                     gate(request)
             except HTTPException as exc:

@@ -55,7 +55,7 @@ Sign-in is **on** when `CYTONN_JWT_SECRET` is set (`CYTONN_REQUIRE_AUTH=0` turns
 
     python accounts.py you@example.com "Your Name"
 
-Analysts get the chat, reviewers get "Who drafts what" only, admins get both plus Admin. Assigning a section emails that analyst a link to its draft page. `CYTONN_AUTO_WEEKLY=1` (off by default, so the old tool cannot send the same mail) sends each assignee their link on Saturday just after midnight, and drafts Digital Payments and attaches it; a local-model draft is never sent. Saved conversations are shared by everyone who signs in.
+Analysts get the chat, reviewers get "Who drafts what" and Downloads (read only), admins get both plus Admin. Assigning a section emails that analyst a link to its draft page. `CYTONN_AUTO_WEEKLY=1` (off by default, so the old tool cannot send the same mail) sends each assignee their link on Saturday just after midnight, and drafts Digital Payments and attaches it; a local-model draft is never sent. Saved conversations are shared by everyone who signs in.
 
 ## Review and approval
 

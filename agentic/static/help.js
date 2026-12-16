@@ -155,7 +155,7 @@ Object.assign(AIDS, {
       { what: "Reset a password", how: "Press Reset password on their row. They get a new link." },
       { what: "Remove someone", how: "Press Remove and confirm. They can no longer sign in." },
     ],
-    watch: ["Analysts use the chat. Reviewers only see who drafts what. Admins can do both and manage the team.", "Invited means they have not set a password yet."],
+    watch: ["Analysts use the chat. Reviewers see who drafts what and the downloaded Word files. Admins can do both and manage the team.", "Invited means they have not set a password yet."],
     tour: [
       { anchor: ".desk-add", title: "Add a member", body: "Name, email and role.", side: "bottom" },
       { anchor: ".desk-table", title: "Everyone with access", body: "Their role, whether they have signed up, and what you can do.", side: "top" },

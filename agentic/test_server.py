@@ -299,6 +299,7 @@ def test_sign_in_gates_the_api_and_roles_hold(client, tmp_path, monkeypatch):
         c.post("/api/auth/login", json={"email": "r@example.com", "password": "a-long-password"})
         assert c.get("/api/plan/2026-12-11").status_code == 403
         assert c.get("/api/assignments").status_code == 200
+        assert c.get("/api/downloads").status_code == 200   # read only for a reviewer
         assert c.get("/api/auth/users").status_code == 403
     finally:
         monkeypatch.delenv("CYTONN_REQUIRE_AUTH", raising=False)

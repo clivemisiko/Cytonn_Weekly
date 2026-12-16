@@ -86,7 +86,7 @@ function panel(page, heading, lead, ...content) {
   const tab = (key, text, open) => el("button", { type: "button", "aria-current": key === page ? "page" : false, onclick: open }, text);
   const tabs = [ME && ME.role !== "analyst" ? tab("assignments", "Assignments", assignmentsPage) : null,
     ME?.role === "admin" ? tab("team", "Team", adminPage) : null,
-    ME?.role !== "reviewer" ? tab("downloads", "Downloads", downloadsPage) : null].filter(Boolean);
+    ME ? tab("downloads", "Downloads", downloadsPage) : null].filter(Boolean);
   screen(page, el("div", { class: "desk" },
     el("header", { class: "desk-top" }, el("span", { class: "mark small", "data-mark": "" }), el("strong", {}, "Cytonn Weekly"),
       el("nav", { class: "desk-nav", "aria-label": "Pages" }, tabs),
