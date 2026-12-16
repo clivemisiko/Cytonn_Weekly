@@ -158,7 +158,7 @@ function mmfResult(v) {
       el("div", { class: "stat" }, el("b", {}, r.usd ?? v.usd), "USD funds"),
       el("div", { class: "stat" }, el("b", {}, r.cytonn || "–"), "Cytonn's yield")),
     r.source ? p(`From ${r.source}.`) : null,
-    el("iframe", { class: "preview", src: `${href}?inline=1#toolbar=0&navpanes=0&view=FitH`, title: `Preview of the ranking for ${v.day_label}` }),
+    el("img", { class: "preview", src: `/api/mmf/${v.day}/preview.png?at=${encodeURIComponent(r.generated_at || "")}`, alt: `Preview of the ranking for ${v.day_label}` }),
     el("div", { class: "actions" }, el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none",
       onclick: (e) => checkDownload(e, href) }, "Download the PDF"),
       el("button", { type: "button", class: "ghost", onclick: mmfSnipCard }, "Use another day's paper"))));

@@ -196,6 +196,11 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
         ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "not in today's paper"}).json()["next"]
     assert ask["kind"] == "ready"
     assert c.get(f"/api/mmf/{day}/pdf").status_code == 404
+    assert c.get(f"/api/mmf/{day}/preview.png").status_code == 404
+    made = c.post(f"/api/mmf/{day}/generate")
+    assert made.status_code == 200, made.text
+    assert c.get(f"/api/mmf/{day}/preview.png").content.startswith(b"\x89PNG")
+    assert c.get(f"/api/mmf/{day}/pdf").headers["content-disposition"].startswith("attachment")
 
 
 def test_cbk_page_checks_on_request_keeps_history_and_the_watch_is_off(client, monkeypatch):
