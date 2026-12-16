@@ -208,26 +208,31 @@ function introduce(slug) {
   stopPoll();
   Object.assign(S, { all: false, convo: S.convo + 1, section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
-  thread().replaceChildren(); me(`Let's do ${title(slug)}`);
+  thread().replaceChildren();
   drawRail(); scoped(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
   say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
     el("p", { class: "muted" }, `When you press Start I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`),
-    el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: (e) => { e.currentTarget.parentNode.remove(); start(slug, true); } }, "Start"),
+    el("div", { class: "actions intro" }, el("button", { type: "button", class: "primary", onclick: () => start(slug, true) }, "Start"),
       el("button", { type: "button", class: "ghost", onclick: goHome }, "Back to all sections")));
+  suggest(`Start ${title(slug)}`);
 }
+
+// Words the analyst can send as they are (or change): the message box is filled in, never the conversation.
+function suggest(text) { const i = $("#ask-chat"); i.value = text; i.focus(); i.select(); }
 
 // A section's chat is for that section alone. Only "Draft them all" (S.all) walks from one section to the next, and only the
 // home screen's message box or the rail start another section.
 async function start(slug, quiet = false, chain = false) {
   stopPoll();
+  document.querySelectorAll(".intro").forEach((n) => n.remove());
   if (!chain) S.all = false;
   S.convo++;
   scoped(slug);
   const still = current();
   Object.assign(S, { section: slug, active: null, skipped: new Set(), extras: false });
   $("#home").hidden = true; $("#chat").hidden = false;
-  if (!quiet) { thread().replaceChildren(); me(`Let's do ${title(slug)}`); }
+  if (!quiet) thread().replaceChildren();
   drawRail();
   const s = S.plan.sections.find((x) => x.slug === slug);
   const b = say(p(`On it. ${title(slug)} for the week ending ${S.plan.week_label}. First I'll get what I can on my own.`), tracker(0));
@@ -445,6 +450,7 @@ function readyCard() {
     el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: () => draft() }, "Draft now"),
       !S.extras && extras.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.extras = true; nextAsk(); } }, `Add optional extras (${extras.length})`) : null,
       skipped.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.skipped.clear(); S.extras = false; nextAsk(); } }, "Go back to what I skipped") : null)));
+  suggest("Draft it");
 }
 
 // ---------- drafting ------------------------------------------------------------------------------------------------------
@@ -454,7 +460,6 @@ const END = { source_finished: "ok", piece_finished: "ok", check_finished: "ok",
 
 async function draft(slug = S.section) {
   if (slug !== S.section) return start(slug).then(() => {});
-  me("Draft it");
   let got;
   try {
     got = await api(`/api/draft/${S.week}/${slug}`, { method: "POST" });
@@ -559,7 +564,6 @@ function doAll() {
   const order = [...S.plan.sections].sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length)).map((s) => s.slug);
   thread().replaceChildren();
   $("#home").hidden = true; $("#chat").hidden = false;
-  me("Draft them all, quickest first");
   say(p(`Here's the order: ${order.map(title).join(", then ")}. I'll stop only when I need something from you.`));
   S.queue = order.slice(1);
   S.all = true;

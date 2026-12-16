@@ -221,7 +221,7 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
     book = next((a for a in optional if a["kind"] == "upload" and a["key"].endswith("workbook")), None)
     if book:
         optional.remove(book)
-        out.insert(0, {**book, "lead": True, "why": "Drop it and what it holds, such as the fund table, is filled in from it and not asked again. "
+        out.insert(0, {**book, "lead": True, "why": "Drop it and whatever it holds is filled in from it and not asked again. "
                        "Skip it and I'll ask for those figures one by one.",
                        "help": "A figure you type that differs from the workbook is flagged in the draft."})
     if confirm:
