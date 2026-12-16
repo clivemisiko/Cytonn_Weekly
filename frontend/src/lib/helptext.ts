@@ -95,6 +95,7 @@ export const JOB_AIDS: Record<PageKey, JobAid> = {
       "Nothing in a draft is recalled from memory. Every figure traces to a document listed under Source documents.",
       "Approve only once you have read every flagged item: the tool asks you to acknowledge how many there were.",
       "A draft made in dev mode is marked DEV MODE and can never be emailed or published.",
+      "The Word file is plain report text: no source links, no [1] markers and no dashes, and drafted figures read 1.2 mn, USD 200.0, Kshs 2.5 bn, 2.0%. Where each fact came from stays here, on the review.",
     ],
     tour: [
       {

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Optional
 
+from cytonn_weekly.common.plain_style import house_style
 from cytonn_weekly.review.figures import (
     MISMATCH,
     MISSING,
@@ -271,7 +272,8 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
 
 
 def _words(text: str) -> str:
-    return " ".join(text.casefold().split())
+    """Casefolded and in house style (common/plain_style): the drafted text is styled, the claims are as quoted."""
+    return " ".join(house_style(text).casefold().split())
 
 
 def unsupported_sentences(text: str, claims: list[dict[str, Any]]) -> list[str]:

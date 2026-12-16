@@ -97,17 +97,18 @@ def test_a_bare_address_is_linked_without_its_trailing_punctuation():
     assert all(h.text == h.address for h in p.hyperlinks)
 
 
-def test_the_executive_summary_links_a_bare_address():
+def test_the_executive_summary_prints_no_address_or_link():
+    # Clive, 16 Dec 2026: the published report prints no source links or "[n]" markers in its text.
     doc = Document()
-    wl.executive_summary(doc, "Summary:", [("One", "Read https://a.example/r.")])
+    wl.executive_summary(doc, "Summary:", [("One", "Rates [rose](https://a.example/r) [1]. Read https://a.example/r.")])
     p = doc.paragraphs[1]
-    assert p.text == "One: Read https://a.example/r." and p.hyperlinks[0].address == "https://a.example/r"
+    assert p.text == "One: Rates rose. Read." and not p.hyperlinks
 
 
 ONE, TWO = "https://a.example/one", "https://b.example/two"
 
 
-def test_a_real_estate_export_with_two_sources_has_two_links_and_two_targets():
+def test_a_real_estate_export_prints_its_sources_as_plain_words_with_no_links():
     review = sh.real_estate_review()
     review.report_type, review.period = "weekly", PERIOD
     narratives = [b for b in review.section["blocks"] if b["kind"] == "narrative"]
@@ -119,12 +120,11 @@ def test_a_real_estate_export_with_two_sources_has_two_links_and_two_targets():
     export.build_weekly_document([(BY_SLUG["real_estate"], review)], PERIOD).save(buf)
     doc = Document(io.BytesIO(buf.getvalue()))
     paras = doc.paragraphs
-    assert sum(len(p._p.findall(qn("w:hyperlink"))) for p in paras) == 2       # two in the text; no numbered Sources block (Ryan, 2026-11-26)
-    assert {h.address for p in paras for h in p.hyperlinks} == {ONE, TWO}
-    targets = [r.target_ref for r in doc.part.rels.values() if r.reltype == RT.HYPERLINK]
-    assert sorted(targets) == [ONE, TWO]
+    # Clive, 16 Dec 2026: no links in the text either (Ryan, 2026-11-26, had already dropped the Sources block)
+    assert sum(len(p._p.findall(qn("w:hyperlink"))) for p in paras) == 0
+    assert not [r for r in doc.part.rels.values() if r.reltype == RT.HYPERLINK]
     text = [p.text for p in paras]
-    assert "The county recovered public land valued at Sh40 million. Streamlinefeed reported more." in text
+    assert "The county recovered public land valued at Kshs 40.0 mn. Streamlinefeed reported more." in text
     assert not any(p.text.startswith("Sources:") for p in paras)
 
 
