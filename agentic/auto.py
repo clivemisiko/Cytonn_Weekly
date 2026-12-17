@@ -48,6 +48,8 @@ def build(server: Any, send: Any = None) -> AutoScheduler:
         if auto_store.claim_notification("weekly", request.period, d.section, d.id, server.DB):
             notify_section_finished(people, section_slug=d.section, section_title=title, period=request.period, review=review,
                                     is_dev=is_dev_mode_review(review), send_email=send)
+        auto_store.upsert_auto_run("weekly", request.period, d.section, status="finished", run_id=d.id, review_id=review.run_id,
+                                   last_error=None, next_retry_at=None, db_path=server.DB)   # as the main tool's finish hook does
 
     running = lambda report_type, period, section: next(
         (d.id for d in server.DRAFTS.values() if d.state == "drafting" and d.section == section), None)

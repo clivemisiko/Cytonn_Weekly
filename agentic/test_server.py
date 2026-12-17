@@ -513,3 +513,40 @@ def test_sharing_the_main_accounts_means_the_hosted_database(monkeypatch):
     assert accounts.users_db() is not None   # on this machine: a local file, never the hosted database
     monkeypatch.setenv("CYTONN_AGENTIC_SHARED_DB", "1")
     assert accounts.users_db() is None       # None is how the engine says "the configured database"
+
+
+def test_an_automatic_draft_that_works_emails_once_and_is_not_drafted_again(client, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    import accounts
+    import auto
+    import mmf
+    from api.scheduler import NAIROBI_TZ
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+
+    server, _ = client
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    monkeypatch.delenv("CYTONN_INGEST_EMAIL", raising=False)
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")
+    monkeypatch.setenv("EXA_API_KEY", "test-key")
+    accounts.make_admin("a@example.com", "A")
+    accounts.auto_store.set_assignments({"digital_payments": "a@example.com"}, accounts.users_db())
+    out, drafted = [], []
+    scheduler = auto.build(server, lambda to, subject, body, attachments=(), **_: out.append(subject) or True)
+
+    def works(d):
+        review = make_review()
+        review.report_type, review.period = "weekly", server.period_of(d.week)
+        server.review_store.save_review(review, section=d.section, db_path=server.DB)
+        d.state = "done"
+        drafted.append(d.section)
+        server.BUSY.release()
+
+    monkeypatch.setattr(server, "work", works)
+    for hour in (9, 10, 11):
+        scheduler.tick(now=datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ), force=True)
+    assert "digital_payments" in drafted and len(drafted) == len(set(drafted))   # three looks, each section drafted once
+    assert len([s for s in out if "Digital Payments ready for review" in s]) == 1
