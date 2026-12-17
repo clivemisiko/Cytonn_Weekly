@@ -53,6 +53,7 @@ from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
+from cytonn_weekly.common import gather as source_gather  # noqa: E402
 from cytonn_weekly.common import sources as source_store  # noqa: E402
 from cytonn_weekly.focus import review_run as focus_engine  # noqa: E402
 from cytonn_weekly.focus.review_run import clean_sections, clean_topic  # noqa: E402
@@ -402,13 +403,16 @@ def summarize(review: Any) -> dict[str, Any]:
     return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
             "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
             "to_check": [i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED][:15],
-            "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"]}
+            "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"],
+            "notes": [w for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
 
 
 def work(d: Draft) -> None:
     try:
         spec = report_sections.spec_for(WEEKLY, d.section)
         current_observer.set(d.log)
+        if _provider() == "bedrock":
+            gather_sources(d.week, d.section, d.log)
         if d.section == "fixed_income":
             fetch_cbk_tables(d.week, d.log)
         saved = focus_of(d.week) if d.section == "focus" else {}
@@ -432,6 +436,23 @@ def work(d: Draft) -> None:
         if not d.abandoned:
             BUSY.release()
             start_next()
+
+
+def pieces(week: Week, section: str) -> list[Any]:
+    saved = focus_of(week)
+    titles = clean_sections(saved["sections"]) if section == "focus" and saved.get("sections") else []
+    if section == "real_estate":
+        return []   # written from the snips, nothing is searched
+    return pieces_for(WEEKLY, period_of(week), section, sections=titles, today=week.ending) or []
+
+
+def gather_sources(week: Week, section: str, on_event: Any = None) -> None:
+    """What the main tool's draft run does first on Bedrock, which only reads saved sources: look for each piece's pages.
+    Never raises, so a draft goes ahead with whatever is saved."""
+    try:
+        source_gather.gather(pieces(week, section), on_event=on_event, limits=source_gather.limits_from_env(section))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("gathering sources for %s was skipped: %s", section, type(exc).__name__)
 
 
 def fetch_cbk_tables(week: Week, on_event: Any = None) -> list[dict[str, Any]]:
@@ -562,13 +583,6 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         focus_file(week).parent.mkdir(parents=True, exist_ok=True)
         focus_file(week).write_text(json.dumps(saved), encoding="utf-8")
         return asks_for("focus", week)
-
-    def pieces(week: Week, section: str) -> list[Any]:
-        saved = focus_of(week)
-        titles = clean_sections(saved["sections"]) if section == "focus" and saved.get("sections") else []
-        if section == "real_estate":
-            return []   # written from the snips, nothing is searched
-        return pieces_for(WEEKLY, period_of(week), section, sections=titles, today=week.ending) or []
 
     @app.get("/api/sources/{week_ending}/{section}")
     def list_sources(week_ending: str, section: str) -> dict[str, Any]:
