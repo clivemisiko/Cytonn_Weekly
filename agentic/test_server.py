@@ -195,6 +195,16 @@ def test_a_sections_conversations_are_kept_and_listed(client):
     assert c.get("/api/history/summary").json()["detail"]["card"]["title"] == "I don't draft that section"
 
 
+def test_answers_are_understood_in_plain_sentences():
+    import answers as a
+
+    assert a.says("Please leave it out", "skip") and a.says("yeah, add it", "add") and not a.says("add it", "skip")
+    assert a.says("ndovu is not in today's paper", "absent") and a.says("none are in today's paper", "all")
+    assert a.number("ndovu's rate is 10.47%") == "10.47" and a.number("none") is None
+    assert a.after_same("same as AA Kenya Shillings Fund") == "aa kenya shillings fund"
+    assert a.after_same("it's absa money market fund usd") == "absa money market fund usd" and a.after_same("add") is None
+
+
 def test_a_fund_the_list_knows_by_another_spelling_is_suggested():
     import mmf
 
@@ -228,10 +238,10 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
     bad = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "500"})
     assert bad.status_code == 422 and "rate" in bad.json()["detail"]["card"]["why"].lower()
     assert c.post(f"/api/mmf/{day}/answer", json={"kind": "snip", "value": "x"}).status_code == 409
-    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "11.2%"}).json()["next"]
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "it is 11.2%"}).json()["next"]
     assert (ask["kind"], ask["name"], ask["maybe"]) == ("new_fund", "Zzyx Money Market Fund", None)
     assert c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "maybe"}).status_code == 422
-    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "leave out"}).json()["next"]
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "please leave it out"}).json()["next"]
     assert ask["kind"] == "missing_rate" and ask["left"] > 1 and len(ask["funds"]) == ask["left"]
     first = ask["fund"]
     unknown = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "qwertyuiop is 10.47"})

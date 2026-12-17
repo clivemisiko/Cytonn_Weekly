@@ -75,7 +75,7 @@ AIDS.mmf = {
     { what: "Use an earlier paper", how: "Pick the paper's date before you send the snip. The ranking is filed under that day, not under Week ending." },
     { what: "Change a rate", how: "Say “edit” and part of the fund's name, or “change absa usd to 5.2”, then make the ranking again." },
     { what: "Send today's snip", how: "Drop the PNG or JPEG of the fund table on the card, or press + beside the message box. Tell me which newspaper it is." },
-    { what: "Answer one question at a time", how: "I ask about a cell I couldn't read, a fund that appears twice, a fund that isn't on your list, and a listed fund missing from today's paper. Type the percentage, or a short answer like “leave out”. When several listed funds are missing from the paper I ask once: say “none are in today's paper” to clear them all. For a fund I don't know I suggest the listed fund it probably is: press Enter to accept." },
+    { what: "Answer one question at a time", how: "I ask about a cell I couldn't read, a fund that appears twice, a fund that isn't on your list, and a listed fund missing from today's paper. Answer in your own words: “it is 10.47”, “Ndovu 10.47”, “please leave it out”, “same as” and the fund, “row 3”, “it is USD”. When several listed funds are missing from the paper I ask once: say “none are in today's paper” to clear them all. For a fund I don't know I suggest the listed fund it probably is: press Enter to accept." },
     { what: "Make the ranking", how: "When nothing is open, say “make the ranking” (the words are already in the message box). Then download the PDF." },
   ],
   watch: [

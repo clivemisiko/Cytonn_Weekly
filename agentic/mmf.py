@@ -14,6 +14,7 @@ from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
+from answers import after_same, number, plain, says
 from cytonn_weekly.fixed_income import mmf_daily
 from cytonn_weekly.weekly import fund_snip
 from cytonn_weekly.weekly.fund_snip import match_key
@@ -160,50 +161,56 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
         try:
             if kind == "cell":
                 rid = str(ask["row"])
-                if low in ("ignore", "skip", "leave out"):
+                if says(value, "skip"):
                     keep(when, {rid: {"ignore": True}})
                 elif ask["missing"] == "currency":
-                    cur = _currency(value)
+                    cur = _currency(value) or next((c for w, c in (("usd", "USD"), ("dollar", "USD"), ("$", "USD"), ("kes", "KES"), ("ksh", "KES"), ("shilling", "KES")) if w in low), None)
                     if not cur:
                         raise InputError("Say USD or KES.")
                     keep(when, {rid: {"currency": cur}})
+                elif ask["missing"] == "rate":
+                    keep(when, {rid: {"rate": number(value) or value.rstrip("% ")}})
                 else:
                     keep(when, {rid: {ask["missing"]: value.rstrip("% ")}})
             elif kind == "duplicate":
                 ids = [str(r["id"]) for r in ask["rows"]]
-                if value not in ids:
+                pick = number(value)
+                if pick not in ids:
                     raise InputError(f"Say which row to ignore: {' or '.join(ids)}.")
-                keep(when, {value: {"ignore": True}})
+                keep(when, {pick: {"ignore": True}})
             elif kind == "new_fund":
                 cur = ask["currency"] or "KES"
-                if low in ("add", "add it", "put on the list", "include"):
-                    fund_snip.decide(ask["name"], "include", root=ROOT, currency=cur)
-                elif low in ("leave out", "leave it out", "exclude", "no"):
-                    fund_snip.decide(ask["name"], "exclude", root=ROOT, currency=cur)
-                elif low.startswith("same as "):
-                    target = next((n for n in ask["listed"] if match_key(n) == match_key(value[8:])), None)
+                named = after_same(value) or (plain(value) if any(match_key(n) == match_key(value) for n in ask["listed"]) else None)
+                if named is not None:
+                    target = next((n for n in ask["listed"] if match_key(n) == match_key(named)), None)
                     if not target:
-                        raise InputError(f"{value[8:].strip()!r} is not on the list of funds.")
+                        raise InputError(f"{named!r} is not on the list of funds.")
                     fund_snip.decide(ask["name"], "alias", to=target, root=ROOT, currency=cur)
+                elif says(value, "skip"):
+                    fund_snip.decide(ask["name"], "exclude", root=ROOT, currency=cur)
+                elif says(value, "add"):
+                    if ask.get("maybe") and plain(value) in ("yes", "yeah", "ok", "okay", "sure"):   # a plain yes to my suggestion
+                        fund_snip.decide(ask["name"], "alias", to=ask["maybe"], root=ROOT, currency=cur)
+                    else:
+                        fund_snip.decide(ask["name"], "include", root=ROOT, currency=cur)
                 else:
                     raise InputError("Say “add”, “leave out”, or “same as” and the fund's name on the list.")
             elif kind == "missing_rate":
                 missing = mmf_daily.state(when, ROOT)["not_on_page"]
-                if low in ("none", "none of them", "all", "skip all", "none are in today's paper", "none are in todays paper"):
+                # a fund named in the sentence ("Ndovu 10.47", "ndovu's rate is 10.47"); with no name it is the one asked about
+                named = [f for f in missing if f["fund"].split()[0].lower() in plain(value)]
+                if len(named) > 1 and "usd" in low:
+                    named = [f for f in named if f["currency"] == "USD"]
+                if says(value, "all") and not named:
                     keep(when, absent=[{"fund": f["fund"], "currency": f["currency"]} for f in missing])
                 else:
-                    # a fund named in the sentence ("Ndovu 10.47", "ndovu's rate is 10.47"); with no name it is the one asked about
-                    named = [f for f in missing if f["fund"].split()[0].lower() in low]
-                    if len(named) > 1 and "usd" in low:
-                        named = [f for f in named if f["currency"] == "USD"]
-                    if re.search(r"[a-z]{3,}", re.sub(r"not in today.?s paper|absent|not there|skip|rate|is|%", "", low)) and not named:
+                    if not named and re.search(r"[a-z]{3,}", re.sub(r"not in today.?s paper|absent|not there|skip|rate|is|%", "", low)) and not says(value, "absent"):
                         raise InputError(f"I couldn't tell which fund that is. The ones waiting: {', '.join(f['fund'] for f in missing)}.")
                     fund = (named or [{"fund": ask["fund"], "currency": ask["currency"]}])[0]
-                    number = re.search(r"\d+(?:\.\d+)?", value)
-                    if re.search(r"not in|absent|not there|skip|isn.t", low):
+                    if says(value, "absent"):
                         keep(when, absent=[{"fund": fund["fund"], "currency": fund["currency"]}])
-                    elif number:
-                        keep(when, typed=[{"fund": fund["fund"], "rate": number.group(), "currency": fund["currency"]}])
+                    elif number(value):
+                        keep(when, typed=[{"fund": fund["fund"], "rate": number(value), "currency": fund["currency"]}])
                     else:
                         raise InputError("Type the percentage, like “Ndovu 10.47”, or say “not in today's paper”.")
             else:
