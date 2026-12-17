@@ -220,14 +220,11 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
     assert bad.status_code == 422 and "rate" in bad.json()["detail"]["card"]["why"].lower()
     assert c.post(f"/api/mmf/{day}/answer", json={"kind": "snip", "value": "x"}).status_code == 409
     ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "11.2%"}).json()["next"]
-    assert (ask["kind"], ask["name"]) == ("new_fund", "Zzyx Money Market Fund")
+    assert (ask["kind"], ask["name"], ask["maybe"]) == ("new_fund", "Zzyx Money Market Fund", None)
     assert c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "maybe"}).status_code == 422
     ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "leave out"}).json()["next"]
-    assert ask["kind"] == "missing_rate"
-    for _ in range(80):
-        if ask["kind"] != "missing_rate":
-            break
-        ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "not in today's paper"}).json()["next"]
+    assert ask["kind"] == "missing_rate" and ask["left"] > 1 and len(ask["funds"]) == ask["left"]
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "none are in today's paper"}).json()["next"]
     assert ask["kind"] == "ready"
     assert c.get(f"/api/mmf/{day}/pdf").status_code == 404
     assert c.get(f"/api/mmf/{day}/preview.png").status_code == 404

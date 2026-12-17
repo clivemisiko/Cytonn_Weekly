@@ -49,9 +49,11 @@ def next_ask(s: dict[str, Any]) -> dict[str, Any]:
     for r in s["rows"]:
         if r["group"] in ("new", "new_usd"):
             listed = s["settings"]["include_usd" if r["currency"] == "USD" else "include"]
-            return {"kind": "new_fund", "name": r["name"], "currency": r["currency"], "rate": r["rate"], "listed": listed}
+            key = match_key(r["name"])[:4]   # a listed fund that starts the same way is probably the same fund under another spelling
+            return {"kind": "new_fund", "name": r["name"], "currency": r["currency"], "rate": r["rate"], "listed": listed,
+                    "maybe": next((n for n in listed if match_key(n)[:4] == key), None)}
     if s["not_on_page"]:
-        return {"kind": "missing_rate", **s["not_on_page"][0], "left": len(s["not_on_page"])}
+        return {"kind": "missing_rate", **s["not_on_page"][0], "left": len(s["not_on_page"]), "funds": [f["fund"] for f in s["not_on_page"]]}
     return {"kind": "done" if s["ranking"] else "ready"}
 
 
@@ -180,7 +182,9 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
                     raise InputError("Say “add”, “leave out”, or “same as” and the fund's name on the list.")
             elif kind == "missing_rate":
                 cur = ask["currency"]
-                if low in ("not in today's paper", "not in todays paper", "absent", "skip", "not there"):
+                if low in ("none", "none of them", "all", "skip all", "none are in today's paper", "none are in todays paper"):
+                    keep(when, absent=[{"fund": f["fund"], "currency": f["currency"]} for f in mmf_daily.state(when, ROOT)["not_on_page"]])
+                elif low in ("not in today's paper", "not in todays paper", "absent", "skip", "not there"):
                     keep(when, absent=[{"fund": ask["fund"], "currency": cur}])
                 else:
                     keep(when, typed=[{"fund": ask["fund"], "rate": value.rstrip("% "), "currency": cur}])
