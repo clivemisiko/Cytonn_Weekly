@@ -136,6 +136,15 @@ def _block(fig, body=None):
             "figures": [fig], "sources": [], "notes": []}
 
 
+def test_two_readings_that_print_the_same_figure_are_not_a_disagreement():
+    def fig(second):
+        return a_figure("rate", "Average rate", PLAIN_PCT, 1, {"x": an_input(8.7545, ANALYST, "the form", second=second, decimals=2)}, ["add", "x", 0])
+    same = fig({"value": 8.7585, "source": "the workbook", "origin": SOURCE})
+    assert SOURCES_DISAGREE not in [f.kind for f in computed.check_figure_record(_block(same), same)[0]]
+    differ = fig({"value": 8.9, "source": "the workbook", "origin": SOURCE})
+    assert SOURCES_DISAGREE in [f.kind for f in computed.check_figure_record(_block(differ), differ)[0]]
+
+
 def test_a_figure_from_published_inputs_is_clean_and_is_worked_out_again():
     fig = a_figure("sub", "Subscription", PLAIN_PCT, 1, {"bids": an_input(47716.68, SOURCE, "CBK"), "offered": an_input(28000, SOURCE, "CBK")},
                    computed.ratio_pct("bids", "offered"))

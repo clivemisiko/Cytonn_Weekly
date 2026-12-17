@@ -272,6 +272,13 @@ def _upload_ask(entry: dict[str, Any], required: bool) -> dict[str, Any]:
             "accept": f".{slot.kind}", "multiple": slot.per_day, "fetchable": slot.fetchable, "required": required}
 
 
+NOTE_ASKS = {"fixed_income": [
+    {"key": "bidding_range", "label": "Recommended T-bond bidding range",
+     "why": "The analysts' own call; the tool never works it out. Without it the part is left empty.", "example": "12.50% to 12.80% for FXD1/2020/015"},
+    {"key": "inflation_projection", "label": "Inflation projection for the month ahead",
+     "why": "The analysts' own call, printed as typed. Only used in a week the report carries an inflation sentence.", "example": "to remain within 7.2% to 7.5%"}]}
+
+
 def asks_for(section: str, week: Week) -> dict[str, Any]:
     """What I still need from the analyst for this section and week, in the order I ask it: uploads, then values carried from
     last week to confirm, then what is typed, then the optional extras."""
@@ -311,6 +318,8 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
     if section == "real_estate":
         out.insert(0, {"kind": "snips", "required": False, "label": "Real Estate snips", "sectors": [{"id": sid, **row} for (sid, _), row in zip(snip_store.SECTORS, status.get("snips", []))],
                        "can_read": _provider() == "bedrock"})
+    typed = weekly_inputs.read_notes(week, ROOT)
+    optional += [{**n, "kind": "field", "input": "text", "required": False, "note": True} for n in NOTE_ASKS.get(section, []) if n["key"] not in typed]
     return {"asks": out, "optional": optional, "fetched": [e["label"] for e in groups["fetched"]],
             "in_place": [e["label"] for e in groups["in_place"]]}
 
@@ -655,7 +664,10 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         body = await request.json()
         changes = {k: body.get(k) for k in ("fields", "tables", "confirm") if body.get(k)}
         try:
-            analyst.save_form(week, changes, ROOT, DB)
+            if body.get("notes"):
+                weekly_inputs.write_notes(week, body["notes"], ROOT)
+            if changes:
+                analyst.save_form(week, changes, ROOT, DB)
         except weekly_inputs.InputError as exc:
             lines = str(exc).splitlines()
             raise refuse(422, card("That value didn't pass my checks", lines[0], lines[1:] + ["Correct it and send it again."],
