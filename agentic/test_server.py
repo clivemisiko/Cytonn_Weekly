@@ -201,6 +201,10 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
     assert made.status_code == 200, made.text
     assert c.get(f"/api/mmf/{day}/preview.png").content.startswith(b"\x89PNG")
     assert c.get(f"/api/mmf/{day}/pdf").headers["content-disposition"].startswith("attachment")
+    listed = [f for f in c.get("/api/downloads").json()["files"] if f["title"] == "MMF ranking"]
+    assert [f["id"] for f in listed] == [f"mmf-{day}"]
+    assert c.get(f"/api/downloads/mmf-{day}").content.startswith(b"%PDF")
+    assert c.get("/api/downloads/mmf-2001-01-01").status_code == 404
 
 
 def test_cbk_page_checks_on_request_keeps_history_and_the_watch_is_off(client, monkeypatch):

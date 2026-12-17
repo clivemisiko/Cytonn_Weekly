@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE))
 
 import httpx  # noqa: E402
 from fastapi import FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.responses import RedirectResponse, FileResponse, JSONResponse  # noqa: E402
+from fastapi.responses import RedirectResponse, FileResponse, JSONResponse, Response  # noqa: E402
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
@@ -736,11 +736,26 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     def downloads() -> dict[str, Any]:
         with _HISTORY_LOCK, _downloads_db() as con:
             rows = con.execute("SELECT id, at, section, week, name, drafted_by FROM downloads ORDER BY at DESC, rowid DESC").fetchall()
-        return {"files": [{"id": i, "at": f"{at.replace(' ', 'T')}Z", "title": SECTIONS[s]["title"] if s in SECTIONS else "Whole report",
-                           "week": w, "name": n, "drafted_by": by} for i, at, s, w, n, by in rows]}
+        files = [{"id": i, "at": f"{at.replace(' ', 'T')}Z", "title": SECTIONS[s]["title"] if s in SECTIONS else "Whole report",
+                  "week": w, "name": n, "drafted_by": by} for i, at, s, w, n, by in rows]
+        # every day's MMF ranking, so an earlier day can be downloaded again
+        files += [{"id": f"mmf-{m['day']}", "at": m.get("generated_at") or f"{m['day']}T00:00:00Z", "title": "MMF ranking", "week": m["day"],
+                   "name": f"MMF Ranking {date.fromisoformat(m['day']).strftime('%d %B %Y').lstrip('0')}.pdf", "drafted_by": ""}
+                  for m in mmf.mmf_daily.history(mmf.ROOT)]
+        return {"files": sorted(files, key=lambda f: f["at"], reverse=True)}
 
     @app.get("/api/downloads/{key}")
-    def downloaded(key: str) -> FileResponse:
+    def downloaded(key: str) -> Response:
+        if key.startswith("mmf-"):
+            try:
+                day = date.fromisoformat(key[4:])
+            except ValueError:
+                day = None
+            data = day and mmf.mmf_daily.pdf(day, mmf.ROOT)
+            if not data:
+                raise refuse(404, card("I can't find that ranking", "No ranking was made for that day.", ["Make it again from the MMF ranking page."], tone="info"))
+            name = f"MMF Ranking {day.strftime('%d %B %Y').lstrip('0')}.pdf"
+            return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
         with _HISTORY_LOCK, _downloads_db() as con:
             row = con.execute("SELECT name FROM downloads WHERE id = ?", (key,)).fetchone()
         if not row or not (DATA / "downloads" / f"{key}.docx").is_file():
