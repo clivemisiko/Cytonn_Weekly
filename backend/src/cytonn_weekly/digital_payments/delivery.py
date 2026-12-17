@@ -49,6 +49,19 @@ from cytonn_weekly.report_types import WEEKLY
 
 DEFAULT_SMTP_PORT = 587
 SMTP_TIMEOUT_SECONDS = 30
+CATCHER_ENV = "CYTONN_SMTP_CATCHER"   # 1: a local mail catcher such as Mailpit takes every email: no TLS, no login
+CATCHER_PORT = 1025
+CATCHER_SENDER = "weekly@cytonn.test"
+CATCHER_HOSTS = ("localhost", "127.0.0.1", "::1", "host.docker.internal", "mailpit")
+
+
+def catcher_on(host: str) -> bool:
+    """Whether emails go to a local catcher. Refused for any other host, so a real server is never sent mail in the clear."""
+    if (os.environ.get(CATCHER_ENV) or "").strip().lower() not in ("1", "true", "yes"):
+        return False
+    if host.lower() not in CATCHER_HOSTS:
+        raise ValueError(f"{CATCHER_ENV} is for a local catcher only: CYTONN_SMTP_HOST must be one of {', '.join(CATCHER_HOSTS)}, got {host!r}")
+    return True
 DOCX_MAINTYPE = "application"
 DOCX_SUBTYPE = "vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -66,6 +79,7 @@ class SmtpSettings:
     user: Optional[str]
     password: Optional[str]
     sender: str
+    catcher: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -110,11 +124,15 @@ def smtp_settings() -> SmtpSettings:
     host = (env.get("CYTONN_SMTP_HOST") or "").strip()
     if not host:
         raise ValueError("CYTONN_SMTP_HOST is not set; cannot email the summary")
+    catcher = catcher_on(host)
     raw_port = (env.get("CYTONN_SMTP_PORT") or "").strip()
     try:
-        port = int(raw_port) if raw_port else DEFAULT_SMTP_PORT
+        port = int(raw_port) if raw_port else (CATCHER_PORT if catcher else DEFAULT_SMTP_PORT)
     except ValueError:
         raise ValueError(f"CYTONN_SMTP_PORT must be a number, got {raw_port!r}") from None
+    if catcher:
+        return SmtpSettings(host=host, port=port, user=None, password=None,
+                            sender=(env.get("CYTONN_SMTP_FROM") or "").strip() or CATCHER_SENDER, catcher=True)
     user = (env.get("CYTONN_SMTP_USER") or "").strip() or None
     password = env.get("CYTONN_SMTP_PASSWORD") or None
     if user and not password:
@@ -173,7 +191,8 @@ def email_summary(
     msg = build_message(Path(path), review, sender=settings.sender, recipients=to_addrs)
 
     with smtplib.SMTP(settings.host, settings.port, timeout=SMTP_TIMEOUT_SECONDS) as server:
-        server.starttls()
+        if not settings.catcher:
+            server.starttls()
         if settings.user:
             server.login(settings.user, settings.password)
         server.send_message(msg, from_addr=settings.sender, to_addrs=to_addrs)
