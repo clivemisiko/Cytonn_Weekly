@@ -408,12 +408,12 @@ def test_a_focus_draft_is_given_its_topic_and_titles(client, monkeypatch):
 def test_coming_back_to_a_section_finds_the_running_or_stopped_draft(client):
     server, c = client
     week = c.get("/api/hello").json()["weeks"][0]["value"]
-    assert c.get(f"/api/last/{week}/focus").json() == {}
+    assert c.get(f"/api/last/{week}/focus").json() == {"started": False}
     d = server.Draft("running1", "focus", server.week_of(week))
     server.DRAFTS[d.id] = d
     try:
         assert c.get(f"/api/last/{week}/focus").json() == {"id": "running1"}
-        assert c.get(f"/api/last/{week}/equities").json() == {}
+        assert c.get(f"/api/last/{week}/equities").json() == {"started": False}
         d.state, d.error = "failed", {"title": "stopped"}
         assert c.get(f"/api/last/{week}/focus").json() == {"error": {"title": "stopped"}}
     finally:
@@ -650,3 +650,17 @@ def test_the_analysts_own_calls_are_asked_for_in_fixed_income_only_and_saved_as_
     assert c.post(f"/api/form/{day}", json={"notes": {"bidding_range": "12.50% to 12.80%"}}).status_code == 200
     assert keys("fixed_income") == {"inflation_projection"}
     assert c.post(f"/api/form/{day}", json={"notes": {"nonsense": "x"}}).status_code == 422
+
+
+@pytest.mark.parametrize("section", ["fixed_income", "equities", "real_estate", "digital_payments", "focus"])
+def test_a_section_started_is_carried_on_when_come_back_to_and_the_mailbox_is_looked_in(client, monkeypatch, section):
+    server, c = client
+    day = friday()
+    monkeypatch.setattr(server, "fetch_cbk_tables", lambda week: [])
+    monkeypatch.setattr(server.cbk_bulletin, "fetch_bulletin", lambda ending: (_ for _ in ()).throw(LookupError()))
+    monkeypatch.setattr(server.inbox_ingest, "ingest_configured", lambda: True)
+    monkeypatch.setattr(server.inbox_ingest, "ingest_week", lambda week, **kw: {"stored": [{}, {}]})
+    assert c.get(f"/api/last/{day}/{section}").json() == {"started": False}
+    labels = [d["label"] for d in c.post(f"/api/prepare/{day}/{section}").json()["done"]]
+    assert "Mailbox checked: 2 files filed for this week" in labels
+    assert c.get(f"/api/last/{day}/{section}").json() == {"started": True}
