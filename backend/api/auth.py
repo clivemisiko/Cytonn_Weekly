@@ -21,10 +21,8 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-import smtplib
 import threading
 from datetime import datetime, timezone
-from email.message import EmailMessage
 from typing import Optional
 
 import bcrypt
@@ -33,6 +31,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr
 
+from api.notify import send_plain_email
 from cytonn_weekly import db as database
 
 log = logging.getLogger(__name__)
@@ -41,8 +40,6 @@ log = logging.getLogger(__name__)
 # Environment
 # ---------------------------------------------------------------------------
 JWT_SECRET_ENV = "CYTONN_JWT_SECRET"
-SMTP_EMAIL_ENV = "CYTONN_SMTP_EMAIL"
-SMTP_PASSWORD_ENV = "CYTONN_SMTP_PASSWORD"
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRY_SECONDS = 7 * 24 * 3600  # 7 days
 MAX_USERS = 12
@@ -94,28 +91,8 @@ def _invite_token() -> str:
 
 
 def _send_email(to: str, subject: str, body: str) -> None:
-    """Send an email via Gmail SMTP.  Runs in a background thread so the API answers at once."""
-    sender = os.environ.get(SMTP_EMAIL_ENV, "").strip()
-    password = os.environ.get(SMTP_PASSWORD_ENV, "").strip()
-    if not sender or not password:
-        log.warning("SMTP not configured: skipping email to %s", to)
-        return
-
-    def _send():
-        try:
-            msg = EmailMessage()
-            msg["From"] = sender
-            msg["To"] = to
-            msg["Subject"] = subject
-            msg.set_content(body)
-            with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-                smtp.login(sender, password)
-                smtp.send_message(msg)
-            log.info("email sent to %s: %s", to, subject)
-        except Exception:
-            log.exception("failed to send email to %s", to)
-
-    threading.Thread(target=_send, daemon=True).start()
+    """Send an email by the same settings as every other email (Gmail, an SMTP host, or a local catcher). Runs in a background thread so the API answers at once."""
+    threading.Thread(target=send_plain_email, args=([to], subject, body), daemon=True).start()
 
 
 def _send_invite(email: str, name: str, token: str, base_url: str) -> None:

@@ -11,7 +11,8 @@ from urllib.parse import quote
 
 from cytonn_weekly import auto_store
 from cytonn_weekly.common.run_events import review_counts
-from cytonn_weekly.digital_payments.delivery import DEFAULT_SMTP_PORT, SMTP_TIMEOUT_SECONDS
+from cytonn_weekly.digital_payments.delivery import (CATCHER_PORT, CATCHER_SENDER, DEFAULT_SMTP_PORT, SMTP_TIMEOUT_SECONDS,
+                                                     catcher_on)
 from cytonn_weekly.review.model import CoordinatorReview
 
 log = logging.getLogger(__name__)
@@ -32,7 +33,15 @@ def _smtp_config() -> Optional[dict[str, object]]:
     """Resolve SMTP settings from CYTONN_SMTP_HOST (STARTTLS) or CYTONN_SMTP_EMAIL (Gmail SSL)."""
     host = (os.environ.get("CYTONN_SMTP_HOST") or "").strip()
     if host:
+        try:
+            catcher = catcher_on(host)
+        except ValueError as exc:
+            log.warning("%s; skipping notification email", exc)
+            return None
         raw_port = (os.environ.get("CYTONN_SMTP_PORT") or "").strip()
+        if catcher:
+            return {"mode": "plain", "host": host, "port": int(raw_port) if raw_port.isdigit() else CATCHER_PORT, "user": None,
+                    "password": None, "sender": (os.environ.get("CYTONN_SMTP_FROM") or "").strip() or CATCHER_SENDER}
         try:
             port = int(raw_port) if raw_port else DEFAULT_SMTP_PORT
         except ValueError:
@@ -103,7 +112,8 @@ def send_plain_email(
                 smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=everyone)
         else:
             with smtplib.SMTP(str(cfg["host"]), int(cfg["port"]), timeout=SMTP_TIMEOUT_SECONDS) as smtp:
-                smtp.starttls()
+                if cfg["mode"] != "plain":
+                    smtp.starttls()
                 if cfg["user"]:
                     smtp.login(str(cfg["user"]), str(cfg["password"]))
                 smtp.send_message(msg, from_addr=str(cfg["sender"]), to_addrs=everyone)

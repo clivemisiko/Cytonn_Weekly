@@ -8,8 +8,20 @@
 # but a native run reads .env directly.
 
 services:
+  # Every email the stack sends lands here, not in a real mailbox: http://127.0.0.1:8025
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "127.0.0.1:8025:8025"
+
   api:
+    depends_on:
+      - mailpit
     environment:
+      CYTONN_SMTP_HOST: mailpit
+      CYTONN_SMTP_CATCHER: "1"
+      CYTONN_SMTP_PORT: ""
+      CYTONN_SMTP_FROM: ""
       CYTONN_REQUIRE_POSTGRES: "0"
       # environment beats env_file, so a URL in .env never reaches this container.
       CYTONN_DATABASE_URL: ""
