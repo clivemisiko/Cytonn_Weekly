@@ -212,12 +212,12 @@ def executive_summary(doc, heading: str, items: list[tuple[str, str]]) -> None:
     """
     doc.add_heading(heading, level=1)
     for name, text in items:
+      
         for n, line in enumerate(x.strip() for x in text.splitlines() if x.strip()):
             p = doc.add_paragraph()
             if n == 0:
                 p.add_run(f"{name}:").bold = True
             p.add_run(report_text(line) if n else f" {report_text(line)}")   # no links or "[n]" markers: the issue prints none
-
 
 def hyperlink_style(doc):
     """The "Hyperlink" character style (blue, underlined), added if the document lacks it."""
