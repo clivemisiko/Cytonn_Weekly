@@ -80,8 +80,10 @@ services:
       CYTONN_HISTORY_READS:
 
   # The assistant, the app that replaces the old pages. It shares the old app's accounts and assignments (the hosted
-  # database, from .env) and keeps its own drafts, history and downloads in ./agentic-data. Automatic work stays off
-  # until CYTONN_AUTO_DRAFT_ENABLED=1 is set for it, and then must be off in the api service, or every email goes twice.
+  # database, from .env) and keeps its own drafts, history and downloads in ./agentic-data. It reads the same .env as the
+  # api, so its automatic work (mailbox, drafting, emails, CBK watch) is pinned here to AGENTIC_AUTO_DRAFT, default 0:
+  # the api's CYTONN_AUTO_DRAFT_ENABLED in .env never reaches it. At the swap, set AGENTIC_AUTO_DRAFT=1 and
+  # CYTONN_AUTO_DRAFT_ENABLED=0 in .env, then force-recreate both, or every email goes twice.
   agentic:
     image: ghcr.io/clivemisiko/cytonn-weekly-agentic:${IMAGE_TAG:-latest}
     restart: unless-stopped
@@ -89,6 +91,8 @@ services:
       - ./.env
     environment:
       CYTONN_AGENTIC_SHARED_DB: "1"
+      CYTONN_AUTO_DRAFT_ENABLED: ${AGENTIC_AUTO_DRAFT:-0}
+      CYTONN_NOTICE_WATCH: "0"
       HOME: /app/data
       MPLCONFIGDIR: /app/data/.mplconfig
       CYTONN_DRAFT_CONCURRENCY:
