@@ -53,16 +53,20 @@ function reviewNext() {
 function reviewHeard(t) {
   if (!reviewing()) return false;
   const r = S.review, item = r.item;
+  const did = (f) => { me(t); f(); return true; };
   let m;
-  if (/^approved?\b/i.test(t)) { reviewDecide("approved"); return true; }
-  if (/^reject(ed)?\b/i.test(t)) { reviewDecide("rejected"); return true; }
-  if (/^show (the )?unchecked/i.test(t)) { r.unchecked = true; reviewNext(); return true; }
-  if (/^(skip|next)\b/i.test(t) && item) { r.passed.add(item.ref); reviewNext(); return true; }
-  if (/^(keep|accept|ok|fine)\b/i.test(t) && item) { reviewSend("keep", ""); return true; }
-  if ((m = /^(?:needs? fixing|fix(?: needed)?)\b[:,]?\s*(.*)$/is.exec(t)) && item) { reviewSend("fix", m[1]); return true; }
-  if ((m = /^change (?:it )?to\b[:,]?\s*(.+)$/is.exec(t)) && item) { reviewSend("change", m[1]); return true; }
-  if (/^remove finding\b/i.test(t) && item) { reviewSend("drop", ""); return true; }
-  if (/^remove\b/i.test(t) && item) { reviewSend("remove", ""); return true; }
+  if (/^ap+r?o+v/i.test(t)) return did(() => reviewDecide("approved"));
+  if (/^rej/i.test(t)) return did(() => reviewDecide("rejected"));
+  if (/^show (the )?unchecked/i.test(t)) return did(() => { r.unchecked = true; reviewNext(); });
+  if (/^(skip|next|later|pass)\b/i.test(t) && item) return did(() => { r.passed.add(item.ref); reviewNext(); });
+  if (/^(keep|accept|ok|okay|fine|yes|yep|agreed?|good|correct|right|looks (good|fine|right)|its fine)\b/i.test(t) && item) return did(() => reviewSend("keep", ""));
+  if ((m = /^(?:needs? (?:a )?fix(?:ing)?|fix(?: it| needed)?|wrong|incorrect|not right)\b[:,]?\s*(.*)$/is.exec(t)) && item) return did(() => reviewSend("fix", m[1]));
+  if ((m = /^change (?:it )?to\b[:,]?\s*(.+)$/is.exec(t)) && item) return did(() => reviewSend("change", m[1]));
+  if (/^remove finding\b/i.test(t) && item) return did(() => reviewSend("drop", ""));
+  if (/^remove\b/i.test(t) && item) return did(() => reviewSend("remove", ""));
+  if (item && !/\b(download|word|draft|redraft|help|how|all|everything|whole|review|https?)\b/i.test(t)) {
+    return did(() => { say(p("I didn't catch that for this item. Say “keep”, “needs fixing” and a note, or “skip”. To finish, say “approve” or “reject”.")); suggest("keep"); });
+  }
   return false;
 }
 
@@ -151,4 +155,28 @@ async function saveTopic(text) {
   if (!still()) return;
   toast("Topic saved");
   nextAsk();
+}
+
+// The analysts' own calls that are typed, not worked out; they can be given from anywhere in the section's chat.
+const NOTES = { fixed_income: [["bidding_range", /bidding range/i, "bidding range"], ["inflation_projection", /inflation projection/i, "inflation projection"]] };
+
+function noteHeard(t) {
+  const hit = (NOTES[S.section] || []).find(([, re]) => re.test(t));
+  if (!hit) return false;
+  me(t);
+  const m = /^(?:the |our |my )?(?:recommended )?(?:t-?bond )?(?:bidding range|inflation projection)(?: is| are)?\s*[:\-–=]\s*(\S[\s\S]*)$/i.exec(t);
+  if (m) saveNote(hit[0], hit[2], m[1].trim());
+  else say(p(`Send it to me like this: “${hit[2]}: ” followed by your wording, for example “${hit[2]}: ${hit[0] === "bidding_range" ? "12.50% to 12.80% for FXD1/2020/015" : "to remain within 7.2% to 7.5%"}”. Then say “redraft”.`));
+  return true;
+}
+
+async function saveNote(key, label, text) {
+  const still = current();
+  try {
+    await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ notes: { [key]: text } }) });
+  } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  toast("Saved");
+  say(p(`Saved the ${label}: ${text}. Say “redraft” to put it in the draft.`));
+  suggest("Redraft");
 }

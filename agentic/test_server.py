@@ -639,3 +639,14 @@ def test_a_bedrock_draft_looks_for_sources_first_in_every_section(client, monkey
             time.sleep(0.05)
         assert state["state"] == "done", (slug, state)
         assert len(looked) == (1 if searched else 0), slug
+
+
+def test_the_analysts_own_calls_are_asked_for_in_fixed_income_only_and_saved_as_notes(client):
+    server, c = client
+    day = friday()
+    keys = lambda s: {a["key"] for a in c.get(f"/api/asks/{day}/{s}").json()["optional"] if a.get("note")}
+    assert keys("fixed_income") == {"bidding_range", "inflation_projection"}
+    assert all(not keys(s) for s in ("equities", "real_estate", "digital_payments", "focus"))
+    assert c.post(f"/api/form/{day}", json={"notes": {"bidding_range": "12.50% to 12.80%"}}).status_code == 200
+    assert keys("fixed_income") == {"inflation_projection"}
+    assert c.post(f"/api/form/{day}", json={"notes": {"nonsense": "x"}}).status_code == 422

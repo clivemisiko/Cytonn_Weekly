@@ -556,11 +556,13 @@ function confirmBody(a) {
     askButtons(el("button", { type: "button", class: "primary", onclick: () => saveForm({ confirm: a.items.map((i) => i.key) }, `Confirmed ${plural(a.items.length, "value")}.`) }, "Confirm all")));
 }
 
+const typedValue = (a, v) => (a.note ? { notes: { [a.key]: v } } : { fields: { [a.key]: v } });
+
 function fieldBody(a) {
   const type = a.input === "date" ? "date" : "text";
   const input = el("input", { type, id: `f-${a.key}`, inputmode: a.input === "number" ? "decimal" : false,
     placeholder: a.min != null ? `${a.min} to ${a.max}` : "" });
-  const save = () => /^skip$/i.test(input.value.trim()) ? skipActive() : input.value.trim() ? saveForm({ fields: { [a.key]: input.value.trim() } }, `Saved ${a.label}: ${input.value.trim()}${a.unit || ""}.`)
+  const save = () => /^skip$/i.test(input.value.trim()) ? skipActive() : input.value.trim() ? saveForm(typedValue(a, input.value.trim()), `Saved ${a.label}: ${input.value.trim()}${a.unit || ""}.`)
     : problem({ title: "That's empty", tone: "warn", why: `I need a value for ${a.label}.`, fix: ["Type it, or say “skip”."] });
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
   return el("div", {}, el("div", { class: "field" }, el("label", { class: "sr-only", for: `f-${a.key}` }, a.label), input,
@@ -802,7 +804,8 @@ async function heard(text) {
   if (tool) { me(t); return openTool(tool[0], true); }
   const a = S.active;
   const inSection = S.section && !fromHome;
-  if (inSection && reviewing() && reviewHeard(t)) return me(t);
+  if (inSection && noteHeard(t)) return;
+  if (inSection && reviewing() && reviewHeard(t)) return;
   if (inSection && S.link?.section === S.section && /^\d+$/.test(t)) {
     me(t);
     const piece = S.link.pieces[Number(t) - 1];
@@ -814,7 +817,7 @@ async function heard(text) {
   if (inSection && S.section === "focus" && /^topic\b/i.test(t)) { me(t); return saveTopic(t.replace(/^topic\b[\s:]*/i, "")); }
   if (a && a.kind === "topic" && !/^(skip|help|download)\b/i.test(t)) { me(t); return saveTopic(t); }
   if (a && a.kind === "field" && !/^(skip|draft|help|download)\b/i.test(t)) {
-    me(t); return saveForm({ fields: { [a.key]: t } }, `Saved ${a.label}: ${t}${a.unit || ""}.`);
+    me(t); return saveForm(typedValue(a, t), `Saved ${a.label}: ${t}${a.unit || ""}.`);
   }
   if (a && a.kind === "table" && a.mode === "paste" && t.includes("\n")) { me(t); return saveForm({ tables: { [a.key]: { text: t } } }, `Saved the ${a.label}.`); }
   me(t);

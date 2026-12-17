@@ -120,6 +120,7 @@ for (const [kind, name] of [["tbill", "T-bills"], ["tbond", "T-bonds"]]) {
 
 AIDS.section.does.push(
   { what: "Review it with me", how: "Send “review”. I show each flagged item; answer “keep”, “needs fixing” and a note, “change to” and your wording, “remove” or “skip”. Then “approve” or “reject”." },
+  { what: "Give the analysts' own calls (Fixed Income)", how: "Send “bidding range: ” or “inflation projection: ” followed by your wording, from anywhere in the chat, then “redraft”. They are also offered as optional extras." },
   { what: "Add a source", how: "Before drafting, paste a link into the message box and say which part it is for. The production model reads it; the local model does not." });
 AIDS.section.watch.push("A file downloaded before approval says it is a draft for review.",
   "Focus of the Week: I keep the team's structure and collect research notes. I don't write the Focus text; you do.");
