@@ -91,6 +91,7 @@ services:
       - ./.env
     environment:
       CYTONN_AGENTIC_SHARED_DB: "1"
+      CYTONN_MAIN_DATA: /app/main-data
       CYTONN_AUTO_DRAFT_ENABLED: ${AGENTIC_AUTO_DRAFT:-0}
       CYTONN_NOTICE_WATCH: "0"
       HOME: /app/data
@@ -102,6 +103,9 @@ services:
       - "127.0.0.1:8020:8010"
     volumes:
       - ./agentic-data:/app/data
+      # The old app's data: the weekly inputs, the fund list, every earlier MMF day and the CBK notices already sent. Without
+      # it the assistant would start with none of them and could send a notice twice.
+      - ./backend/data:/app/main-data
     user: "1007:1007"
     mem_limit: 768m
 
