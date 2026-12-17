@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -332,6 +333,8 @@ class Draft:
     result: Optional[dict[str, Any]] = None
     error: Optional[dict[str, Any]] = None
     by: str = ""   # who asked for it
+    started: float = field(default_factory=time.time)
+    abandoned: bool = False   # its seat was taken over while it hung: whatever it finishes is thrown away
 
 
 DRAFTS: dict[str, Draft] = {}
@@ -339,6 +342,22 @@ DRAFTS: dict[str, Draft] = {}
 BUSY = threading.BoundedSemaphore(draft_concurrency())
 QUEUE: deque[Draft] = deque()
 QLOCK = threading.Lock()
+
+
+STALE_AFTER = 60 * 60   # as the main tool: a draft this old is stuck
+
+
+def take_over_stale() -> bool:
+    """Every seat is taken: if one has been held past the stale limit, give it up and let the new draft use it.  Python
+    cannot kill the stuck thread, so it is marked and its result is dropped if it ever finishes."""
+    stuck = [d for d in DRAFTS.values() if d.state == "drafting" and not d.abandoned and time.time() - d.started > STALE_AFTER]
+    if not stuck:
+        return False
+    old = min(stuck, key=lambda d: d.started)
+    old.abandoned, old.state = True, "failed"
+    old.error = card("That draft got stuck", "It ran for over an hour without finishing, so I gave its place to another draft.",
+                     ["Ask me to draft it again."], tone="warn")
+    return True
 
 
 def begin(d: Draft) -> None:
@@ -397,6 +416,8 @@ def work(d: Draft) -> None:
                            inputs_root=ROOT, on_event=d.log, topic=saved.get("topic"),
                            sections=tuple(clean_sections(saved["sections"])) if saved.get("sections") else ())
         review = spec.build(ctx)
+        if d.abandoned:
+            return   # its seat went to another draft while it hung
         review.report_type, review.period = WEEKLY, ctx.period   # a weekly build knows nothing of report types (api/deps.py stamp)
         review_store.save_review(review, section=d.section, db_path=DB)
         chart_store.persist(review)
@@ -405,10 +426,12 @@ def work(d: Draft) -> None:
         d.result, d.state = summarize(review), "done"
     except Exception as exc:  # noqa: BLE001 - every failure becomes a card on the screen
         log.warning("draft of %s failed: %s: %s", d.section, type(exc).__name__, exc)
-        d.error, d.state = failure_card(exc, d.section), "failed"
+        if not d.abandoned:
+            d.error, d.state = failure_card(exc, d.section), "failed"
     finally:
-        BUSY.release()
-        start_next()
+        if not d.abandoned:
+            BUSY.release()
+            start_next()
 
 
 def fetch_cbk_tables(week: Week, on_event: Any = None) -> list[dict[str, Any]]:
@@ -678,6 +701,10 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         d = Draft(id=uuid.uuid4().hex, section=section, week=week, by=accounts.user_name(request))
         with QLOCK:
             if BUSY.acquire(blocking=False):
+                DRAFTS[d.id] = d
+                begin(d)
+                return {"id": d.id}
+            if take_over_stale():
                 DRAFTS[d.id] = d
                 begin(d)
                 return {"id": d.id}

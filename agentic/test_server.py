@@ -151,6 +151,29 @@ def test_a_second_click_follows_the_draft_and_a_full_house_queues(client, monkey
     assert c.get(f"/api/draft/{waiting['id']}").json()["state"] == "failed"   # the seat freed, the waiting draft ran
 
 
+def test_a_stuck_draft_gives_up_its_seat_after_an_hour(client, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    server, c = client
+    gate = threading.Event()
+    saved = []
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=lambda ctx: gate.wait(10) or saved.append(1)))
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    monkeypatch.setattr(server, "BUSY", threading.BoundedSemaphore(1))
+    week = friday()
+    stuck = c.post(f"/api/draft/{week}/digital_payments").json()["id"]
+    assert c.post(f"/api/draft/{week}/equities").json()["queued"]            # an hour has not passed: it waits
+    server.QUEUE.clear()
+    server.DRAFTS[stuck].started -= server.STALE_AFTER + 1
+    taken = c.post(f"/api/draft/{week}/real_estate").json()
+    assert "queued" not in taken and server.DRAFTS[stuck].abandoned
+    assert c.get(f"/api/draft/{stuck}").json()["state"] == "failed"
+    gate.set()                                                               # the stuck one finishes late: nothing is saved
+    time.sleep(0.5)
+    assert saved == [] and c.get(f"/api/draft/{stuck}").json()["state"] == "failed"
+
+
 def test_the_fixed_income_workbook_is_asked_for_first(client):
     _, c = client
     asks = c.get(f"/api/asks/{friday()}/fixed_income").json()
