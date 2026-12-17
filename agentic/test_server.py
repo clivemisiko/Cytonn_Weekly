@@ -494,3 +494,11 @@ def test_automatic_work_asks_for_files_drafts_and_tells_the_assigned_analyst(cli
     # links made for the old pages still land somewhere
     for old, new in (("/tbill-notice", "/?section=tbill"), ("/overview", "/"), ("/reviews/999999", "/")):
         assert c.get(old, follow_redirects=False).headers["location"] == new
+
+
+def test_sharing_the_main_accounts_means_the_hosted_database(monkeypatch):
+    import accounts
+
+    assert accounts.users_db() is not None   # on this machine: a local file, never the hosted database
+    monkeypatch.setenv("CYTONN_AGENTIC_SHARED_DB", "1")
+    assert accounts.users_db() is None       # None is how the engine says "the configured database"

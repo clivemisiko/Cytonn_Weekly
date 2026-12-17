@@ -24,10 +24,17 @@ jobs:
           # target matters: the backend's last stage is the test image, which must never be published.
           - image: api
             context: backend
+            file: backend/Dockerfile
             target: runtime
           - image: web
             context: frontend
+            file: frontend/Dockerfile
             target: runner
+          # built from the repository root: it carries the engine in backend/ as well
+          - image: agentic
+            context: .
+            file: agentic/Dockerfile
+            target: ""
     steps:
       - uses: actions/checkout@v5
 
@@ -50,6 +57,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true

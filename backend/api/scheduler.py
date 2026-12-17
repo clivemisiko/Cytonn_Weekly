@@ -203,7 +203,7 @@ class AutoScheduler:
     ) -> None:
         self._deps = deps
         # where accounts and assignments are kept, when that is not where reviews are (the assistant)
-        self._people = getattr(deps, "people_db", None) or getattr(deps, "db_path", None)
+        self._people = deps.people_db if hasattr(deps, "people_db") else getattr(deps, "db_path", None)
         self._now_fn = now_fn or (lambda: datetime.now(NAIROBI_TZ))
         self._ingest_fn = ingest_fn or inbox_ingest.ingest_week
         self._lock = threading.Lock()

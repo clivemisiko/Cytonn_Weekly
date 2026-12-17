@@ -24,7 +24,7 @@ def email_approved_section(d, review: CoordinatorReview) -> bool:
     spec = BY_SLUG.get(slug)
     if spec is None or spec.needs_topic or is_dev_draft(review):
         return False
-    people = getattr(d, "people_db", None) or d.db_path
+    people = d.people_db if hasattr(d, "people_db") else d.db_path
     assigned = {a["slug"]: (a["current_analyst"] or "").lower() for a in auto_store.list_assignments(people)}.get(slug)
     users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(people)}
     analyst = users.get(assigned or "")

@@ -22,6 +22,25 @@
 
 Nothing is built on the server: `build` is reset for both services in `docker-compose.server.yml`.
 
+## The assistant (agentic)
+
+A third image, `cytonn-weekly-agentic`, is built with the other two (from the repository root, `agentic/Dockerfile`) and
+runs as the `agentic` service, published on `127.0.0.1:8020` only. It uses the same hosted database and `.env` as the api
+(`CYTONN_AGENTIC_SHARED_DB=1`, set by the compose file), so the same people sign in with the same roles and assignments. It
+keeps its drafts, chat history, Word downloads and uploaded files in `./agentic-data` next to the compose files, which the
+deploy user must own (uid 1007).
+
+Try it before anyone else does: `ssh -L 8020:127.0.0.1:8020 <deploy-user>@<production-host>`, then open
+`http://127.0.0.1:8020`. The public address still shows the old pages.
+
+To make it the public app, change `reverse_proxy web:3000` in `Caddyfile` to `reverse_proxy agentic:8010` and restart the
+proxy (see above). Roll back by changing it back. Before switching:
+
+- Set `CYTONN_DRAFT_SLOTS` (for example 3) in `.env` if drafts run on a hosted model; the default is one at a time.
+- Automatic work (`CYTONN_AUTO_DRAFT_ENABLED=1`) belongs to one of the two services. Both read the same `.env`, so turn it
+  off in the api by giving it `CYTONN_AUTO_DRAFT_ENABLED: "0"` before the switch, or everyone is emailed twice.
+- Set `CYTONN_APP_BASE_URL` to the public address, so the links in emails open the assistant.
+
 ## Rolling back
 
 Find the commit on the Actions tab or with `git log`, then:

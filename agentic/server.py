@@ -19,8 +19,9 @@ HERE = Path(__file__).resolve().parent
 # SQLite file, so the main tool's uploads, reviews and database are never touched, and it never writes to the hosted database
 # whatever .env says.
 os.environ.setdefault("CYTONN_DATA_DIR", str(HERE / "data"))
-os.environ["CYTONN_DATABASE_URL"] = ""
-os.environ["CYTONN_REQUIRE_POSTGRES"] = "0"
+if os.environ.get("CYTONN_AGENTIC_SHARED_DB") != "1":   # only the server's compose sets this, to share the main tool's accounts
+    os.environ["CYTONN_DATABASE_URL"] = ""
+    os.environ["CYTONN_REQUIRE_POSTGRES"] = "0"
 sys.path.insert(0, str(HERE.parent / "backend" / "src"))
 sys.path.insert(0, str(HERE))
 

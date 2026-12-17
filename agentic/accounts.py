@@ -8,7 +8,7 @@ import sys
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "backend" / "src"), str(HERE.parent / "backend"), str(HERE)]
@@ -26,8 +26,10 @@ import mmf  # noqa: E402
 log = logging.getLogger("agentic")
 
 
-def users_db() -> Path:
-    """The main tool's local database: its accounts, roles and section assignments."""
+def users_db() -> Optional[Path]:   # None: the hosted database, when this app shares the main tool's accounts
+    """The main tool's database: its accounts, roles and section assignments."""
+    if os.environ.get("CYTONN_AGENTIC_SHARED_DB") == "1":
+        return None
     mmf.MAIN_DATA.mkdir(parents=True, exist_ok=True)
     return mmf.MAIN_DATA / "app.db"
 

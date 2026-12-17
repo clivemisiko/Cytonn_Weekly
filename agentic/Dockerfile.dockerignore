@@ -1,0 +1,13 @@
+*
+!backend/pyproject.toml
+!backend/src
+!backend/api
+!agentic
+agentic/data
+agentic/__pycache__
+**/__pycache__
+**/*.db
+**/*.sqlite*
+**/.env
+**/.env.*
+agentic/test_server.py

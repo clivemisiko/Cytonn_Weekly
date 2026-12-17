@@ -79,6 +79,27 @@ services:
       # The history store's read switch: off, compare or on (see .env.example). Name only, as above.
       CYTONN_HISTORY_READS:
 
+  # The assistant, the app that replaces the old pages. It shares the old app's accounts and assignments (the hosted
+  # database, from .env) and keeps its own drafts, history and downloads in ./agentic-data. Automatic work stays off
+  # until CYTONN_AUTO_DRAFT_ENABLED=1 is set for it, and then must be off in the api service, or every email goes twice.
+  agentic:
+    image: ghcr.io/clivemisiko/cytonn-weekly-agentic:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      CYTONN_AGENTIC_SHARED_DB: "1"
+      HOME: /app/data
+      MPLCONFIGDIR: /app/data/.mplconfig
+      CYTONN_DRAFT_SLOTS:
+      CYTONN_APP_BASE_URL:
+    ports:
+      - "127.0.0.1:8020:8010"
+    volumes:
+      - ./agentic-data:/app/data
+    user: "1007:1007"
+    mem_limit: 768m
+
   web:
     image: ghcr.io/clivemisiko/cytonn-weekly-web:${IMAGE_TAG:-latest}
     build: !reset null

@@ -16,6 +16,7 @@ from cytonn_weekly.fixed_income.notice_progress import Progress
 from cytonn_weekly.weekly.inputs import WeeklyInputs
 from cytonn_weekly.weekly.week import week_for
 
+import accounts
 import mmf
 
 log = logging.getLogger("agentic")
@@ -38,7 +39,7 @@ def start_watch(stop: threading.Event) -> None:
     from cytonn_weekly import env
 
     env.load_env(quiet=True)
-    watcher = NoticeWatcher(SimpleNamespace(root=mmf.ROOT, db_path=mmf.MAIN_DATA / "app.db", fi_fetchers=None, send_email=None))
+    watcher = NoticeWatcher(SimpleNamespace(root=mmf.ROOT, db_path=accounts.users_db(), fi_fetchers=None, send_email=None))
 
     def loop() -> None:
         while True:
