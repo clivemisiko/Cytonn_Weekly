@@ -678,7 +678,8 @@ function watch(id, slug, resumed = false) {
   S.clock = clock;
   let after = 0;
   const still = current();
-  const tick = async () => {
+  let busy = false, over = false;   // a slow reply must not let the next tick start while this one is open, or the finished card is written once per tick
+  const step = async () => {
     let got;
     try { got = await api(`/api/draft/${id}?after=${after}`); } catch (err) { if (still()) { stopPoll(); fail(err); } return; }
     if (!still()) return;
@@ -705,12 +706,18 @@ function watch(id, slug, resumed = false) {
       return;
     }
     if (got.state === "drafting") return;
+    over = true;
     stopPoll();
     pulse.remove();
     open.forEach((li) => li.querySelector(".spin")?.remove());
     b.querySelector(".steps").replaceWith(tracker(got.state === "done" ? 4 : 2));
     if (got.state === "done") result(slug, got.result); else problem(got.error);
     loadPlan();
+  };
+  const tick = async () => {
+    if (busy || over) return;
+    busy = true;
+    try { await step(); } finally { busy = false; }
   };
   S.poll = setInterval(tick, 1200);
   tick();
