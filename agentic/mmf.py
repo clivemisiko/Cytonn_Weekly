@@ -60,7 +60,7 @@ def next_ask(s: dict[str, Any]) -> dict[str, Any]:
             return {"kind": "new_fund", "name": r["name"], "currency": r["currency"], "rate": r["rate"], "listed": listed,
                     "maybe": likely_match(r["name"], listed)}
     if s["not_on_page"]:
-        return {"kind": "missing_rate", **s["not_on_page"][0], "left": len(s["not_on_page"]), "funds": [f["fund"] for f in s["not_on_page"]]}
+        return {"kind": "missing_rate", **s["not_on_page"][0], "left": len(s["not_on_page"]), "funds": [f"{f['fund']} ({f['currency']})" for f in s["not_on_page"]]}
     return {"kind": "done" if s["ranking"] else "ready"}
 
 
@@ -188,13 +188,24 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
                 else:
                     raise InputError("Say “add”, “leave out”, or “same as” and the fund's name on the list.")
             elif kind == "missing_rate":
-                cur = ask["currency"]
+                missing = mmf_daily.state(when, ROOT)["not_on_page"]
                 if low in ("none", "none of them", "all", "skip all", "none are in today's paper", "none are in todays paper"):
-                    keep(when, absent=[{"fund": f["fund"], "currency": f["currency"]} for f in mmf_daily.state(when, ROOT)["not_on_page"]])
-                elif low in ("not in today's paper", "not in todays paper", "absent", "skip", "not there"):
-                    keep(when, absent=[{"fund": ask["fund"], "currency": cur}])
+                    keep(when, absent=[{"fund": f["fund"], "currency": f["currency"]} for f in missing])
                 else:
-                    keep(when, typed=[{"fund": ask["fund"], "rate": value.rstrip("% "), "currency": cur}])
+                    # a fund named in the sentence ("Ndovu 10.47", "ndovu's rate is 10.47"); with no name it is the one asked about
+                    named = [f for f in missing if f["fund"].split()[0].lower() in low]
+                    if len(named) > 1 and "usd" in low:
+                        named = [f for f in named if f["currency"] == "USD"]
+                    if re.search(r"[a-z]{3,}", re.sub(r"not in today.?s paper|absent|not there|skip|rate|is|%", "", low)) and not named:
+                        raise InputError(f"I couldn't tell which fund that is. The ones waiting: {', '.join(f['fund'] for f in missing)}.")
+                    fund = (named or [{"fund": ask["fund"], "currency": ask["currency"]}])[0]
+                    number = re.search(r"\d+(?:\.\d+)?", value)
+                    if re.search(r"not in|absent|not there|skip|isn.t", low):
+                        keep(when, absent=[{"fund": fund["fund"], "currency": fund["currency"]}])
+                    elif number:
+                        keep(when, typed=[{"fund": fund["fund"], "rate": number.group(), "currency": fund["currency"]}])
+                    else:
+                        raise InputError("Type the percentage, like “Ndovu 10.47”, or say “not in today's paper”.")
             else:
                 raise InputError("There is nothing waiting for an answer.")
         except InputError as exc:

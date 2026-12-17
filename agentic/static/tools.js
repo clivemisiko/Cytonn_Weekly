@@ -73,7 +73,7 @@ function mmfNext(v) {
   }
   if (a.kind === "missing_rate") {
     if (a.left > 1) {
-      toolSay(p(`${a.left} funds on your list aren't in today's paper: ${a.funds.join(", ")}. If none of them are there, say “none are in today's paper”. Or type the rate for ${a.fund}, or say “not in today's paper” for it alone.`));
+      toolSay(p(`${a.left} funds on your list aren't in today's paper: ${a.funds.join(", ")}. If none of them are there, say “none are in today's paper”. Or give one fund's rate, like “${a.fund.split(" ")[0]} 10.47”, or say “${a.fund.split(" ")[0]} is not in today's paper”.`));
       return suggest("none are in today's paper");
     }
     return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “not in today's paper”.`));
