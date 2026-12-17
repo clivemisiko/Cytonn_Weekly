@@ -142,14 +142,19 @@ async function assignmentsPage() {
     got.analysts.length ? null : el("p", { class: "why" }, "No analyst accounts yet. An admin adds them under Admin."), el("div", { class: "desk-grid" }, cards));
 }
 
+// Active means a password is set (the signed-in admin counts, their first password is typed at the machine); Invited means a link went out; Pending means none did.
+const state = (u) => u.password_set_at || u.user_id === ME.user_id ? el("span", { class: "tag" }, "Active")
+  : el("span", { class: "tag warn" }, u.invite_sent_at ? "Invited" : "Pending");
+
 async function adminPage() {
   let got;
   try { got = await api("/api/auth/users"); } catch (err) { toast(why(err)); return; }
   const act = async (path, method, done) => { try { await api(path, { method }); toast(done); adminPage(); } catch (err) { toast(why(err)); } };
   const rows = got.users.map((u) => el("tr", {}, el("td", {}, el("div", { class: "desk-person" }, el("span", { class: "avatar", "aria-hidden": "true" }, initialsOf(u.name)),
       el("span", {}, el("b", {}, u.name), el("br"), el("small", {}, u.email)))), el("td", {}, el("span", { class: "tag" }, u.role)),
-    el("td", {}, u.password_set_at || u.invite_sent_at === null ? el("span", { class: "tag" }, "Active") : el("span", { class: "tag warn" }, "Invited")),
+    el("td", {}, state(u)),
     el("td", {}, el("div", { class: "desk-acts" },
+      u.password_set_at || u.user_id === ME.user_id ? null : el("button", { type: "button", class: "ghost", onclick: () => act(`/api/auth/users/${u.user_id}/resend-invite`, "POST", `Invite sent to ${u.name}`) }, u.invite_sent_at ? "Resend invite" : "Send invite"),
       el("button", { type: "button", class: "ghost", onclick: () => act(`/api/auth/users/${u.user_id}/reset-password`, "POST", `Reset link sent to ${u.name}`) }, "Reset password"),
       u.user_id !== ME.user_id ? el("button", { type: "button", class: "ghost", onclick: () => confirm(`Remove ${u.name}? They will no longer be able to sign in.`) && act(`/api/auth/users/${u.user_id}`, "DELETE", "Member removed") }, "Remove") : null))));
   const form = el("form", { class: "desk-add" }, field("Name", { name: "name" }), field("Email", { name: "email", type: "email" }),
