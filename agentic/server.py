@@ -332,8 +332,8 @@ class Draft:
 
 
 DRAFTS: dict[str, Draft] = {}
-# ponytail: one draft at a time on this machine (the local model runs on the processor); a queue if several analysts share it.
-BUSY = threading.Lock()
+# One draft at a time unless CYTONN_DRAFT_SLOTS says otherwise: the local model runs on the processor, a hosted one can take several.
+BUSY = threading.BoundedSemaphore(max(1, int(os.environ.get("CYTONN_DRAFT_SLOTS", "").strip() or 1)))
 
 
 def _downloads_db() -> sqlite3.Connection:
@@ -654,10 +654,11 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         problem = setup_problem()
         if problem:
             raise refuse(409, problem)
+        same = next((d for d in DRAFTS.values() if d.state == "drafting" and d.section == section and d.week.ending == week.ending), None)
+        if same:
+            return {"id": same.id, "already": True}   # a second click on the same draft: follow the one running
         if not BUSY.acquire(blocking=False):
             running = next((d for d in DRAFTS.values() if d.state == "drafting"), None)
-            if running and running.section == section and running.week.ending == week.ending:
-                return {"id": running.id, "already": True}   # a second click on the same draft: follow the one running
             what = SECTIONS[running.section]["title"] if running else "another section"
             watch = [{"label": f"Watch {what}", "do": f"watch:{running.id}:{running.section}:{running.week.ending.isoformat()}"}] if running else []
             raise refuse(409, card(f"I'm drafting {what} right now", "I write one section at a time on this machine, so the "

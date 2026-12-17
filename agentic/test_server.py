@@ -488,7 +488,8 @@ def test_automatic_work_asks_for_files_drafts_and_tells_the_assigned_analyst(cli
     out.clear()
     scheduler.tick(now=datetime(2026, 12, 12, 9, 0, tzinfo=NAIROBI_TZ), force=True)
     assert any("fixed" in subject.lower() and "failed" in subject.lower() for _, subject in out), out
-    assert not server.BUSY.locked()
+    assert server.BUSY.acquire(blocking=False)   # the slot was given back
+    server.BUSY.release()
 
     # links made for the old pages still land somewhere
     for old, new in (("/tbill-notice", "/?section=tbill"), ("/overview", "/"), ("/reviews/999999", "/")):

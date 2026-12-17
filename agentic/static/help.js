@@ -19,7 +19,7 @@ const AIDS = {
     watch: [
       "I never approve anything. You read the draft and the Word file, and you decide what goes out.",
       "With the local model, every draft is marked DEV MODE and NOT FOR CIRCULATION. Tables and checks are quick; each written piece can take several minutes.",
-      "One draft runs at a time on this machine. You can keep giving another section its inputs while one drafts.",
+      "This machine drafts as many sections at once as it has slots (one on the local model). If all are busy, I say which is running; keep giving another section its inputs meanwhile.",
       "Reading Real Estate snips needs Bedrock. On the local model only the REITs part is drafted, and a sector with no snip is left out.",
       "A problem shows as a card that says what happened, why, and what to do, with a button to try again.",
     ],
