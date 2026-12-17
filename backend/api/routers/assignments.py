@@ -10,7 +10,7 @@ from cytonn_weekly import auto_store
 from cytonn_weekly.report_sections import SECTIONS
 from cytonn_weekly.weekly.week import Week
 
-from api import auth, inbox_ingest
+from api import auth
 from api.deps import Deps
 from api.notify import notify_section_assigned
 from api.scheduler import NAIROBI_TZ, assignment_friday, mark_requested
@@ -47,14 +47,13 @@ def make_router(d: Deps) -> APIRouter:
         period = f"Week ending {friday.isoformat()}"
         users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(d.db_path)}
         sent: list[str] = []
-        own = {spec.slug for spec in SECTIONS if spec.needs_topic}
         for row in updated:
             email = (row["current_analyst"] or "").lower()
             if not email or email == before.get(row["slug"]) or email not in users:
                 continue
             ok = notify_section_assigned(
-                analyst=users[email], section_title=row["title"], required=required_files(row["slug"]), writes_own=row["slug"] in own, period=period,
-                intake_address=inbox_ingest.intake_address(), assigned_by=(users.get((user.get("email") or "").lower()) or {}).get("name") or "A reviewer",
+                analyst=users[email], section_title=row["title"], slug=row["slug"], period=period,
+                assigned_by=(users.get((user.get("email") or "").lower()) or {}).get("name") or "A reviewer",
                 send_email=d.send_email,
             )
             if ok:

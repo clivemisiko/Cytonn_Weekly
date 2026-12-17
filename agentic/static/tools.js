@@ -1,0 +1,259 @@
+"use strict";
+
+// The pages that are not a weekly section. Each is its own chat, kept like a section's, and is asked about one thing at a time.
+const TOOLS = [
+  { slug: "mmf", title: "MMF ranking", note: "today's fund table", icon: "rank" },
+  { slug: "tbill", title: "T-bills", note: "CBK check and emails", icon: "bill" },
+  { slug: "tbond", title: "T-bonds", note: "CBK check and emails", icon: "bank" },
+];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const todayIso = () => new Date().toLocaleDateString("en-CA");
+
+function drawTools() {
+  $("#rail-tools").replaceChildren(...TOOLS.map((t) => el("li", {},
+    el("button", { type: "button", "aria-current": S.tool === t.slug ? "true" : false, onclick: () => openTool(t.slug) },
+      railIcon(t.icon, "ready"), t.title, el("small", {}, t.note)))),
+    el("li", {}, el("button", { type: "button", onclick: downloadsPage },
+      railIcon("download", "ready"), "Downloads", el("small", {}, "past Word files"))));
+}
+
+function openTool(slug, quiet = false) {
+  return slug === "mmf" ? mmfOpen(quiet) : noticeOpen(slug, quiet);
+}
+
+// The shared start of a tool's chat: its own thread, its own history, nothing carried over from a section.
+function toolStart(slug, quiet) {
+  stopPoll();
+  Object.assign(S, { all: false, convo: S.convo + 1, section: null, tool: slug, active: null });
+  $("#home").hidden = true; $("#chat").hidden = false;
+  if (!quiet) { flush(); thread().replaceChildren(); }
+  drawRail();
+  $("#ask-chat").placeholder = `Reply to the ${title(slug)} assistant…`;
+  beginSegment(slug);
+}
+
+// One card at a time; the newest is the one the tour points at.
+function toolSay(...content) {
+  document.querySelectorAll("[data-tour=ask]").forEach((n) => n.removeAttribute("data-tour"));
+  const b = say(...content);
+  b.closest(".msg").dataset.tour = "ask";
+  return b;
+}
+
+// ---------- MMF ranking -----------------------------------------------------------------------------------------------------
+
+async function mmfOpen(quiet = false) {
+  toolStart("mmf", quiet);
+  Object.assign(S, { mmf: null, day: todayIso() });
+  const still = current();
+  let v;
+  try { v = await api(`/api/mmf/${S.day}`); } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  say(p(`MMF ranking for ${v.day_label}. I read the paper's fund table, ask only about what I can't settle myself, and make the one-page ranking.`));
+  mmfNext(v);
+}
+
+function mmfNext(v) {
+  S.mmf = v;
+  const a = v.next;
+  if (a.kind === "snip") return mmfSnipCard();
+  if (a.kind === "read") return mmfRead();
+  if (a.kind === "cell") {
+    const read = [a.name || "no name", a.currency || "no currency", a.rate ? `${a.rate}%` : "no rate"].join(", ");
+    return toolSay(p(`I couldn't read the ${a.missing} on row ${a.row}. I have: ${read}. What is the ${a.missing}? Type it, or say “ignore” to leave the row out.`));
+  }
+  if (a.kind === "duplicate") {
+    return toolSay(p(`${a.fund} is on the page more than once: ${a.rows.map((r) => `row ${r.id} (${r.rate}%)`).join(" and ")}. Which row should I ignore? Type its number.`));
+  }
+  if (a.kind === "new_fund") {
+    toolSay(p(`“${a.name}” (${a.currency}, ${a.rate}%) isn't on your list. Say “add” to put it on the list, “leave out” to skip it for good, or “same as” and the name of the listed fund it is.`));
+    return suggest("leave out");
+  }
+  if (a.kind === "missing_rate") {
+    const more = a.left > 1 ? ` ${a.left - 1} more after this.` : "";
+    return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “not in today's paper”.${more}`));
+  }
+  if (a.kind === "ready") {
+    toolSay(p(`Everything is in: ${plural(v.kes, "shilling fund")} and ${plural(v.usd, "USD fund")}. Shall I make the ranking?`));
+    return suggest("Make the ranking");
+  }
+  return mmfResult(v);
+}
+
+function mmfSnipCard() {
+  // the paper can be an earlier day's: the ranking is filed and dated under the day chosen here
+  const when = el("input", { type: "date", value: S.day, max: todayIso() });
+  const source = el("input", { type: "text", value: "Daily Nation", "aria-label": "The newspaper's name", maxlength: "80" });
+  const a = { kind: "upload", key: "mmf", label: "Today's fund table snip", accept: ".png,.jpg,.jpeg", limit: "up to 10 MB",
+    send: async (files) => {
+      const f = files[0], still = current();
+      if (!/\.(png|jpe?g)$/i.test(f.name)) return problem({ title: `${f.name} isn't an image I can read`, tone: "warn", why: "The fund table must come as a PNG or JPEG snip.",
+        fix: ["Take a snip of the table and save it as PNG or JPEG.", "Send it again."] });
+      me(f.name);
+      S.day = when.value && when.value <= todayIso() ? when.value : todayIso();
+      try {
+        const v = await api(`/api/mmf/${S.day}/snip?source=${encodeURIComponent(source.value.trim())}`, { method: "PUT", body: f });
+        if (still()) mmfNext(v);
+      } catch (err) { if (still()) fail(err); }
+    } };
+  S.active = a;
+  toolSay(el("div", { class: "card" }, el("h3", {}, a.label),
+    p("Send me the part of today's paper with the money market fund table: drop it here, or press + below. A PNG or JPEG is fine."),
+    uploadZone(a), el("label", { class: "fine" }, "Which day's paper is it? ", when), " ",
+    el("label", { class: "fine" }, "Which newspaper? ", source)));
+}
+
+async function mmfRead() {
+  const still = current(), t0 = Date.now();
+  const b = toolSay(p(`Reading the table from the snip for ${S.mmf.day_label}. This takes about a minute.`), el("p", { class: "pulse" }));
+  const pulse = b.querySelector(".pulse");
+  try { await api(`/api/mmf/${S.day}/read`, { method: "POST" }); } catch (err) { if (still()) fail(err); return; }
+  while (still()) {
+    await sleep(2000);
+    let v;
+    try { v = await api(`/api/mmf/${S.day}`); } catch (err) { if (still()) fail(err); return; }
+    if (!still()) return;
+    pulse.textContent = `Reading… ${mmss(Date.now() - t0)}`;
+    if (v.reading?.state === "failed") { pulse.remove(); problem(v.reading.error); S.mmf = v; return mmfSnipCard(); }
+    if (v.reading?.state === "done" || v.read) { pulse.remove(); b.append(p("Read.")); return mmfNext(v); }
+  }
+}
+
+async function mmfEdit(query, value) {
+  const still = current();
+  S.editing = null;
+  let got;
+  try { got = await api(`/api/mmf/${S.day}/edit`, json("POST", { query, value: value || "" })); } catch (err) { if (still()) { S.editing = query; fail(err); } return; }
+  if (!still()) return;
+  if (!got.funds.length) return toolSay(p(`I don't have a fund called “${query}” today. Type part of its name, like “edit absa”.`));
+  if (got.funds.length > 1) {
+    return toolSay(p(`That matches ${got.funds.map((f) => `${f.fund} (${f.currency}, ${f.rate ? `${f.rate}%` : "no rate"})`).join(" and ")}. Say which, like “edit ${query} usd” or more of the name.`));
+  }
+  const f = got.funds[0];
+  if (!got.view) {
+    S.editing = query;
+    return toolSay(p(`${f.fund} (${f.currency}) is ${f.rate ? `${f.rate}%` : "marked as not in today's paper"}. What should it be? Type the percentage.`));
+  }
+  S.mmf = got.view;
+  say(p(`Changed ${f.fund} (${f.currency}) to ${f.rate}%.`));
+  if (got.view.next.kind !== "done") return mmfNext(got.view);   // still questions open: carry on with them
+  toolSay(p("The PDF already made still has the old figure. Make the ranking again to update it."));
+  suggest("Make the ranking again");
+}
+
+async function mmfGenerate() {
+  const still = current();
+  try {
+    const v = await api(`/api/mmf/${S.day}/generate`, { method: "POST" });
+    if (still()) mmfNext(v);
+  } catch (err) { if (still()) fail(err); }
+}
+
+function mmfResult(v) {
+  const r = v.ranking || {};
+  const href = `/api/mmf/${v.day}/pdf`;
+  document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
+  say(el("div", { class: "card", "data-tour": "result" }, el("h3", {}, `The ranking for ${v.day_label} is made`),
+    el("div", { class: "stats" }, el("div", { class: "stat" }, el("b", {}, r.shilling ?? v.kes), "shilling funds"),
+      el("div", { class: "stat" }, el("b", {}, r.usd ?? v.usd), "USD funds"),
+      el("div", { class: "stat" }, el("b", {}, r.cytonn || "–"), "Cytonn's yield")),
+    r.source ? p(`From ${r.source}.`) : null,
+    el("img", { class: "preview", src: `/api/mmf/${v.day}/preview.png?at=${encodeURIComponent(r.generated_at || "")}`, alt: `Preview of the ranking for ${v.day_label}` }),
+    el("div", { class: "actions" }, el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none",
+      onclick: (e) => checkDownload(e, href) }, "Download the PDF"),
+      el("button", { type: "button", class: "ghost", onclick: mmfSnipCard }, "Use another day's paper"))));
+  suggest("Make the ranking again");
+}
+
+async function mmfHeard(t) {
+  me(t);
+  const v = S.mmf, a = v?.next, still = current();
+  if (/^(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page.")); }
+  if (!a) return say(p("One moment, I'm still getting today's page ready."));
+  // a value already given can be changed at any point: “edit absa”, or “change absa usd to 5.2”
+  const change = /^(?:i (?:want|need) to |can i |please )?(?:edit|change|correct|update)\s+(.+?)(?:\s+to\s+([\d.]+)\s*%?)?$/i.exec(t);
+  if (change) return mmfEdit(change[1], change[2]);
+  if (S.editing && /^[\d.]+\s*%?$/.test(t)) return mmfEdit(S.editing, t);
+  S.editing = null;
+  if (INTENTS.some(([re]) => re.test(t)) || /\b(everything|do them all|draft all)\b/i.test(t)) {
+    return say(p("This chat is for the MMF ranking only. To draft a section, pick it in the rail or start from the home screen."));
+  }
+  if (a.kind === "ready" || a.kind === "done") {
+    if (/\b(download|pdf)\b/i.test(t) && v.ranking) return checkDownload(new Event("click"), `/api/mmf/${v.day}/pdf`);
+    if (/\b(make|rank|yes|go|again|redo|ready)\b/i.test(t)) return mmfGenerate();
+    return say(p(a.kind === "done" ? "Today's ranking is made. Say “make the ranking again” to redo it, or “download”." : "Say “make the ranking” when you're ready."));
+  }
+  if (a.kind === "snip") return say(p("Send me the snip first: drop it on the card above, or press + below."));
+  if (a.kind === "read") return /\b(again|retry|read)\b/i.test(t) ? mmfRead() : say(p("I'm reading the snip. Say “try again” if it seems stuck."));
+  try {
+    const next = await api(`/api/mmf/${S.day}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: a.kind, value: t }) });
+    if (still()) mmfNext(next);
+  } catch (err) { if (still()) { fail(err); mmfNext(S.mmf); } }
+}
+
+// ---------- T-bills and T-bonds ---------------------------------------------------------------------------------------------
+
+const stamp = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function noticeFile(kind, date) {
+  const href = `/api/notice/${kind}/${date}.docx`;
+  return el("a", { href, download: "", onclick: (e) => checkDownload(e, href) }, "Word file");
+}
+
+function noticeCard(kind, page) {
+  const c = page.check;
+  const rows = page.history.map((h) => el("li", {}, el("span", { class: h.emailed_at ? "" : "wait", "aria-hidden": "true" }, h.emailed_at ? "✓" : "•"),
+    el("span", {}, el("b", {}, `Value date ${h.value_date}`), el("br"),
+      el("small", {}, h.emailed_at ? `Emailed ${stamp(h.emailed_at)} to ${h.emailed_to.join(", ")}` : "Drafted, not emailed"), " ", noticeFile(kind, h.value_date))));
+  return el("div", { class: "card", "data-tour": "notice" }, el("h3", {}, page.title),
+    p(c ? `CBK last checked ${stamp(c.at)}. ${c.detail}` : "CBK has not been checked yet."),
+    el("p", { class: "src" }, page.watching ? "Automatic checks and emails are on here." : "Automatic checks and emails are off here. I check when you ask."),
+    el("h3", {}, "History"), rows.length ? el("ul", { class: "ticks" }, rows) : p("No notices yet."));
+}
+
+async function noticeShow(kind, lead) {
+  const still = current();
+  let page;
+  try { page = await api(`/api/notice/${kind}`); } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  if (lead) say(p(lead));
+  toolSay(noticeCard(kind, page));
+  suggest("Check CBK now");
+}
+
+function noticeOpen(kind, quiet = false) {
+  toolStart(kind, quiet);
+  return noticeShow(kind, `I look up CBK's ${title(kind) === "T-bills" ? "T-bill" : "T-bond"} results, draft the Word notice, and keep the history of what was emailed.`);
+}
+
+async function noticeCheck(kind, day) {
+  const still = current(), t0 = Date.now();
+  const steps = el("ul", { class: "ticks" }), pulse = el("p", { class: "pulse" }, "Looking at CBK…");
+  const b = toolSay(p("Checking CBK. This can take a minute or two."), steps, pulse);
+  let id;
+  try { id = (await api(`/api/notice/${kind}/check${day ? `?day=${day}` : ""}`, { method: "POST" })).id; } catch (err) { if (still()) { pulse.remove(); fail(err); } return; }
+  while (still()) {
+    await sleep(1500);
+    let job;
+    try { job = await api(`/api/notice-job/${id}`); } catch (err) { if (still()) { pulse.remove(); fail(err); } return; }
+    if (!still()) return;
+    pulse.textContent = `Looking at CBK… ${mmss(Date.now() - t0)}`;
+    steps.replaceChildren(...job.steps.map((s) => el("li", {}, el("span", { class: s.status === "done" ? "" : "wait", "aria-hidden": "true" }, s.status === "done" ? "✓" : s.status === "failed" ? "!" : "…"),
+      el("span", {}, s.label, s.detail ? el("small", {}, ` ${s.detail}`) : null))));
+    if (job.status === "running") continue;
+    pulse.remove();
+    if (job.status === "failed") return problem(job.error);
+    job.warnings.forEach((w) => b.append(p(w)));
+    return noticeShow(kind, job.found.length ? `Drafted the notice for ${job.found.join(", ")}. It has not been emailed; the Word file is in the history below.` : "Nothing to draft yet.");
+  }
+}
+
+function noticeHeard(t) {
+  me(t);
+  const kind = S.tool;
+  if (/^(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page.")); }
+  const day = t.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  if (day || /\b(check|look|cbk|again|yes|go|draft)\b/i.test(t)) return noticeCheck(kind, day);
+  if (/\b(history|status|email|sent|last)\b/i.test(t)) return noticeShow(kind);
+  return say(p(`This chat is for ${title(kind)} only. Say “check CBK now”, “check 2026-12-10” for another day, or “history”.`));
+}

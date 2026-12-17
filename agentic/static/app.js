@@ -1,0 +1,876 @@
+"use strict";
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const S = { all: false, tool: null, convo: 0, week: "", plan: null, hello: null, section: null, asks: [], optional: [], skipped: new Set(), active: null,
+            queue: [], extras: false, chip: null, poll: null };
+const ICONS = {
+  trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
+  bars: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  all: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  rank: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4a4 4 0 0 0 4 4M16 6h4a4 4 0 0 1-4 4M12 13v4M8 21h8M9 21l1-4h4l1 4"/>',
+  bill: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+  bank: '<path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 21h18"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
+};
+const STEPS = ["Fetch", "Your inputs", "Draft", "Check", "Word file"];
+
+// ---------- small helpers ----------------------------------------------------------------------------------------------
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k === "html") n.innerHTML = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k.nodeType ? k : document.createTextNode(k));
+  return n;
+}
+const icon = (name) => el("span", { html: `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.all}</svg>` });
+// The side list's icon; its colour says where the page stands, and the words beside it say the same.
+function railIcon(name, state) { const n = icon(name); n.className = `ri ${state}`; return n; }
+// Each new conversation gets a number; an answer that arrives after the analyst moved on is dropped, not posted into the new chat.
+const current = () => { const n = S.convo; return () => n === S.convo; };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const title = (slug) => S.plan?.sections.find((s) => s.slug === slug)?.title || TOOLS.find((t) => t.slug === slug)?.title || slug;
+
+function drawMarks() {
+  const svg = `<svg viewBox="0 0 96 96" style="width:100%;height:100%;stroke:none" aria-hidden="true">
+    <path d="M12 44a36 36 0 0 0 70 18" fill="none" stroke="#e8432b" stroke-width="7" stroke-linecap="round"/>
+    <path d="M30 84a36 36 0 0 0 46-10" fill="none" stroke="#8e44ad" stroke-width="7" stroke-linecap="round"/>
+    <path d="M54 86a36 36 0 0 0 30-26" fill="none" stroke="#29a8e0" stroke-width="7" stroke-linecap="round"/>
+    <path d="M22 22a36 36 0 0 0-10 22" fill="none" stroke="#49b315" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="52" cy="40" r="30" fill="#006b5b"/>
+    <path d="M52 24c1.6 9 5 12.4 14 14-9 1.6-12.4 5-14 14-1.6-9-5-12.4-14-14 9-1.6 12.4-5 14-14z" fill="#fff"/></svg>`;
+  document.querySelectorAll("[data-mark]").forEach((n) => { n.innerHTML = svg; });
+}
+
+// Every call goes through here, so every failure is a card: the server's own, or one for a server that is not there.
+async function api(path, opts = {}) {
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch {
+    throw { card: { title: "I can't reach my server", tone: "error",
+      why: "The page is open but the assistant's server isn't answering, so nothing you do here can be saved.",
+      fix: ["Check the terminal where you started the assistant is still running.", "Start it again with the command below, then reload this page."],
+      command: "python -m uvicorn server:app --port 8010", actions: [{ label: "Reload", do: "reload" }] } };
+  }
+  if (res.status === 401 && ME) { location.reload(); }   // the sign-in ran out
+  if (res.ok) return res.headers.get("content-type")?.includes("json") ? res.json() : res;
+  let body = null;
+  try { body = await res.json(); } catch { /* not JSON */ }
+  // a bare "Not Found" is a route the running server doesn't have: it was started before this page's code
+  const stale = res.status === 404 && body?.detail === "Not Found" && { title: "Restart the assistant's server", tone: "info",
+    why: "This page is newer than the server that is running, so the server can't do this yet.",
+    fix: ["Stop the server in its terminal with Ctrl+C.", "Start it again with the command below, then reload this page."],
+    command: "python -m uvicorn server:app --port 8010", actions: [{ label: "Reload", do: "reload" }] };
+  const card = body?.detail?.card || stale || { title: "That didn't work", tone: "error",
+    why: typeof body?.detail === "string" ? body.detail : `The server answered ${res.status}.`, fix: ["Try again."] };
+  throw { card };
+}
+
+// ---------- rendering ----------------------------------------------------------------------------------------------------
+
+const thread = () => $("#thread");
+function scrollDown() { const t = thread(); t.scrollTop = t.scrollHeight; }
+
+function say(...content) {
+  const avatar = el("span", { class: "avatar mark", "data-mark": "" });
+  const li = el("li", { class: "msg" }, avatar, el("div", { class: "bubble" }, ...content));
+  thread().append(li);
+  drawMarks();
+  typeOut(li);
+  scrollDown();
+  return li.querySelector(".bubble");
+}
+
+// A reply thinks for a moment, then appears word by word, one message after another.  The text is all in the page from the
+// start (screen readers, the saved history and the code that reads it see it whole); only its appearance is timed.
+const THINK = 550;
+let typedUntil = 0;
+function typeOut(li) {
+  if (reducedMotion()) return;
+  const bubble = li.querySelector(".bubble"), walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT), texts = [];
+  while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("button, select, option, textarea, table, svg, code, .steps, .stats, ul.ticks")) texts.push(walker.currentNode);
+  const total = texts.reduce((n, t) => n + t.data.split(/\s+/).filter(Boolean).length, 0);
+  const step = Math.min(35, 1800 / (total || 1));   // a long reply types faster, so none takes more than about two seconds
+  // its turn comes when the reply before it has finished, so two never think at once
+  const now = performance.now(), start = Math.min(Math.max(now, typedUntil), now + 8000) - now, from = start + THINK;
+  let n = 0;
+  texts.forEach((t) => t.replaceWith(...t.data.split(/(\s+)/).filter(Boolean).map((part) =>
+    (/^\s+$/.test(part) ? part : el("span", { class: "w", style: `animation-delay:${Math.round(from + step * n++)}ms` }, part)))));
+  const end = from + step * n;
+  typedUntil = now + end;
+  // a box, a card or a button shows with its first word, or after the words if it has none of its own
+  bubble.querySelectorAll("*:not(.w, .spin, svg *)").forEach((x) => {
+    x.classList.add("after");
+    x.style.animationDelay = x.querySelector(".w")?.style.animationDelay || `${Math.round(end)}ms`;
+  });
+  li.style.setProperty("--start", `${Math.round(start)}ms`);
+  li.classList.add("typing");
+  li.style.setProperty("--think", `${Math.round(from)}ms`);
+  setTimeout(() => li.classList.remove("typing"), end + 400);
+}
+function me(text) { thread().append(el("li", { class: "msg me" }, el("div", { class: "bubble" }, text))); scrollDown(); }
+const p = (text) => el("p", {}, text);
+
+function problem(card) {
+  const sym = card.tone === "warn" ? "!" : card.tone === "info" ? "i" : "×";
+  const box = el("div", { class: `card problem ${card.tone || "error"}`, role: card.tone === "error" ? "alert" : "status" },
+    el("h3", {}, el("span", { class: "sym", "aria-hidden": "true" }, sym), card.title),
+    el("p", { class: "label" }, "Why"), el("p", { class: "why" }, card.why || ""),
+    card.fix?.length ? [el("p", { class: "label" }, "What to do"), el("ol", {}, card.fix.map((f) => el("li", {}, f)))] : null,
+    card.command ? el("div", { class: "cmd" }, el("code", {}, card.command),
+      el("button", { type: "button", onclick: (e) => copy(card.command, e.target) }, "Copy")) : null,
+    card.actions?.length ? el("div", { class: "actions" }, card.actions.map((a, i) =>
+      el("button", { type: "button", class: i ? "ghost" : "primary", onclick: () => act(a.do) }, a.label))) : null);
+  const b = say(box);
+  b.style.padding = "0"; b.style.border = "0"; b.style.background = "none";
+  box.style.borderRadius = "4px 18px 18px 18px"; box.style.padding = "14px 16px";
+  return box;
+}
+async function copy(text, btn) {
+  try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; }
+  catch { btn.textContent = "Select and copy"; }
+}
+function fail(err) { problem(err?.card || { title: "That didn't work", why: String(err), fix: ["Try again."] }); }
+
+function tracker(now) {
+  return el("ol", { class: "steps", "aria-label": "Progress" }, STEPS.map((s, i) =>
+    el("li", { class: i < now ? "done" : i === now ? "now" : "" , "aria-current": i === now ? "step" : false }, s)));
+}
+
+// ---------- start and home -----------------------------------------------------------------------------------------------
+
+async function boot() {
+  drawMarks();
+  applyTheme(localStorage.getItem("cwa-theme") || "light");
+  firstVisitAid();
+  try {
+    S.hello = await api("/api/hello");
+  } catch (err) { $("#setup").append(homeProblem(err.card)); return; }
+  const sel = $("#week");
+  sel.replaceChildren(...S.hello.weeks.map((w) => el("option", { value: w.value }, w.label)));
+  S.week = S.hello.weeks[0].value;
+  showModel();
+  await loadPlan();
+  const running = await api("/api/active").catch(() => null);
+  if (running?.id && !location.search) {   // an address that names a page wins
+    S.week = running.week; $("#week").value = running.week; await loadPlan();
+    introduce(running.section);
+  }
+}
+
+function showModel() {
+  const h = S.hello;
+  $("#model-pill").textContent = h.provider ? `${h.provider === "local" ? "Ollama" : "Bedrock"} · ${h.model}` : "No model switched on";
+  $("#dev-pill").hidden = !h.dev;
+  $("#setup").replaceChildren(h.problem ? homeProblem(h.problem) : "");
+}
+
+function homeProblem(card) {
+  const box = el("div", { class: `card problem ${card.tone || "error"}`, role: "alert", style: "text-align:left;margin-top:16px;border-radius:14px;padding:14px 16px" },
+    el("h3", {}, el("span", { class: "sym" }, "!"), card.title), el("p", { class: "why" }, card.why),
+    el("p", { class: "label" }, "Before you draft"), el("ol", {}, (card.fix || []).map((f) => el("li", {}, f))),
+    card.command ? el("div", { class: "cmd" }, el("code", {}, card.command), el("button", { type: "button", onclick: (e) => copy(card.command, e.target) }, "Copy")) : null,
+    el("p", { class: "fine", style: "text-align:left" }, "You can still look around and give me your inputs; only drafting waits for this."),
+    el("div", { class: "actions" }, (card.actions || []).map((a) => el("button", { type: "button", class: "ghost", onclick: () => act(a.do) }, a.label))));
+  return box;
+}
+
+async function loadPlan() {
+  try {
+    S.plan = await api(`/api/plan/${S.week}`);
+  } catch (err) { $("#starters").replaceChildren(homeProblem(err.card)); return; }
+  $("#week-label").textContent = `· week ending ${S.plan.week_label}`;
+  drawMine(); drawStarters(); drawRail(); drawChips(S.chip || S.plan.suggested);
+}
+
+// Who has a section this week, in the words the card, the rail and the section's banner all use.
+const holder = (s) => (s.mine ? "yours" : s.who ? s.who : "");
+
+function banner(text, mine) { return el("p", { class: mine ? "assigned mine" : "assigned" }, text); }
+
+function drawMine() {
+  const mine = S.plan.sections.filter((s) => s.mine).map((s) => s.title);
+  $("#mine").replaceChildren(...(mine.length ? [banner(`You're assigned ${mine.join(" and ")} this week.`, true)] : []));
+}
+
+function need(s) {
+  if (s.drafted) return "Drafted this week · download or redraft";
+  if (s.hint) return s.hint;
+  if (!s.needs.length) return "Ready now: I need nothing from you";
+  return `I need ${plural(s.needs.length, "thing")} from you`;
+}
+
+function drawStarters() {
+  const order = [...S.plan.sections].sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length));
+  const cards = order.map((s) => el("button", { type: "button", class: "starter", onclick: () => introduce(s.slug) },
+    s.slug === S.plan.suggested ? el("span", { class: "badge" }, "Quickest start") : null,
+    el("span", { class: "ico" }, icon(s.icon)), el("span", {}, el("b", {}, s.title), el("small", {}, need(s)),
+      holder(s) ? el("small", { class: "holder" }, s.mine ? "Assigned to you" : `Assigned to ${s.who}`) : null)));
+  const left = order.filter((s) => !s.drafted).length;
+  cards.push(el("button", { type: "button", class: "starter all", onclick: () => doAll() },
+    el("span", { class: "ico" }, icon("all")),
+    el("span", {}, el("b", {}, "Draft them all, quickest first"),
+      el("small", {}, left ? `${left} left this week. I'll go section by section and only stop when I need you.` : "Everything is drafted this week. I'll redraft each in turn."))));
+  $("#starters").replaceChildren(...cards);
+}
+
+function drawRail() {
+  drawTools();
+  $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
+    el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
+      railIcon(s.icon, s.drafted ? "done" : s.needs.length ? "needs" : "ready"), s.title,
+      el("small", {}, [s.drafted ? "drafted" : s.needs.length ? `needs ${s.needs.length}` : "ready", holder(s)].filter(Boolean).join(" · "))))));
+}
+
+function drawChips(slug) {
+  S.chip = slug;
+  $("#chips").replaceChildren(...S.plan.sections.map((s) => el("button", { type: "button", class: "chip", role: "tab",
+    "aria-selected": s.slug === slug ? "true" : "false", onclick: () => drawChips(s.slug) }, s.title)));
+  const s = S.plan.sections.find((x) => x.slug === slug);
+  const row = (text, tag, cls) => el("li", {}, el("button", { type: "button", onclick: () => introduce(s.slug) }, el("span", {}, text), el("span", { class: `tag ${cls}` }, tag)));
+  $("#rows").replaceChildren(
+    el("li", {}, el("div", {}, el("span", { class: "muted" }, s.blurb))),
+    ...s.fetches.map((f) => row(f, "I fetch this", "")),
+    ...s.needs.map((n) => row(n, "I'll ask you", "warn")),
+    ...s.optional.slice(0, 4).map((n) => row(n, "optional", "")));
+}
+
+function goHome() {
+  remember("");
+  stopPoll();
+  flush(); S.cid = null; S.hsec = null;
+  S.convo++;
+  Object.assign(S, { all: false, tool: null, section: null, active: null, queue: [], skipped: new Set(), extras: false });
+  $("#chat").hidden = true; $("#home").hidden = false; thread().replaceChildren();
+  $("#ask-home").focus();
+  loadPlan();
+}
+
+// ---------- a section: prepare, ask, draft ------------------------------------------------------------------------------
+
+// ---------- memory: every section keeps its conversations ------------------------------------------------------------------
+// What is said in a section is saved under that section (a "segment"), and opening the section again shows the earlier
+// ones above, read only. A chat started from "New chat" is filed under the section it ends up working on.
+const hist = { timer: 0 };
+const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+function snapshot() {
+  if (!S.cid) return "";
+  const box = document.createElement("div");
+  const mine = [...thread().children].filter((n) => n.dataset.seg === S.cid);
+  if (mine.length < 2) return "";   // only the opening message: nothing was done here, so nothing to keep
+  mine.forEach((n) => {
+    const c = n.cloneNode(true);
+    [c, ...c.querySelectorAll("[data-tour], [id]")].forEach((x) => { x.removeAttribute("data-tour"); x.removeAttribute("id"); });
+    c.querySelectorAll(".w").forEach((w) => w.replaceWith(w.textContent));   // history keeps the words, not their timing
+    c.classList.remove("typing");
+    c.querySelectorAll(".after").forEach((x) => { x.classList.remove("after"); x.style.animationDelay = ""; });
+    c.querySelector(".pulse")?.remove();   // a running clock means nothing once it is history
+    box.append(c);
+  });
+  return box.innerHTML;
+}
+
+const worthKeeping = (html) => /class="(msg me|ticks)/.test(html);   // something was said, or something ran
+
+function flush() {
+  clearTimeout(hist.timer); hist.timer = 0;
+  const html = snapshot();
+  if (!worthKeeping(html || "")) return Promise.resolve();   // opened and left without a word: nothing to keep
+  return fetch(`/api/history/${S.hsec}/${S.cid}`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ week_label: S.plan?.week_label || "", started: S.started, html }), keepalive: html.length < 60000 }).catch(() => {});
+}
+
+new MutationObserver((muts) => {
+  muts.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1 && n.parentNode === thread() && !n.dataset.seg) n.dataset.seg = S.cid || ""; }));
+  if (S.cid && !hist.timer) hist.timer = setTimeout(flush, 4000);
+}).observe(thread(), { childList: true, subtree: true, characterData: true });
+addEventListener("pagehide", flush);
+
+function cleanHtml(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  t.content.querySelectorAll("script, iframe, object, embed, link, style").forEach((n) => n.remove());
+  t.content.querySelectorAll("*").forEach((n) => [...n.attributes].filter((a) => /^on/i.test(a.name)).forEach((a) => n.removeAttribute(a.name)));
+  return t.content;
+}
+
+const when = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+
+// The address says which chat is open, so a refresh comes back to it.
+const remember = (slug) => history.replaceState(null, "", slug ? `/?section=${slug}&week=${S.week}` : "/");
+
+async function reopen() {
+  const q = new URLSearchParams(location.search), slug = q.get("section"), week = q.get("week");
+  if (!slug || !S.plan || S.section) return;   // S.section: a running draft was already picked up
+  if (week && week !== S.week && S.hello.weeks.some((w) => w.value === week)) { S.week = week; $("#week").value = week; await loadPlan(); }
+  if (TOOLS.some((t) => t.slug === slug)) return openTool(slug);
+  if (S.plan.sections.some((x) => x.slug === slug)) introduce(slug);
+}
+
+async function beginSegment(slug) {
+  $("#ask-chat").value = "";   // a suggested message belongs to the page it was made on
+  remember(slug);
+  const saved = flush();
+  Object.assign(S, { cid: newId(), hsec: slug, started: new Date().toISOString() });
+  const mine = S.cid, still = current();
+  await saved;
+  let got;
+  try { got = await api(`/api/history/${slug}?exclude=${mine}`); } catch (err) {
+    if (still() && S.cid === mine) fail(err);
+    return;
+  }
+  const kept = got.conversations?.filter((c) => worthKeeping(c.html));
+  if (!still() || S.cid !== mine || !kept?.length) return;
+  const top = document.createDocumentFragment();
+  kept.forEach((c) => {
+    const sep = el("li", { class: "hist-sep" }, el("span", {}, `${c.week_label ? `Week ending ${c.week_label}` : "Earlier"} · ${when(c.started)}`));
+    const body = el("li", { class: "hist-body", inert: "" });
+    body.append(cleanHtml(c.html));
+    [sep, body].forEach((n) => { n.dataset.seg = "hist"; top.append(n); });
+  });
+  const now = el("li", { class: "hist-now" }, el("span", {}, `New chat starts here · today, ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`));
+  now.dataset.seg = "hist";
+  top.append(now);
+  const t = thread(), keep = t.scrollHeight - t.scrollTop;
+  t.prepend(top);
+  t.scrollTop = t.scrollHeight - keep;   // stay where the analyst is; the history is above, one scroll away
+}
+
+const scoped = (slug) => { $("#ask-chat").placeholder = S.all ? 'Type an answer, or "skip", "draft", "download"…' : `Type an answer for ${title(slug)}, or "skip", "draft", "download"…`; };
+
+// Pressing a section opens its chat and says what will happen; nothing is fetched or drafted until the analyst presses Start.
+function introduce(slug) {
+  stopPoll();
+  Object.assign(S, { all: false, tool: null, convo: S.convo + 1, section: slug, active: null, queue: [], skipped: new Set(), extras: false });
+  $("#home").hidden = true; $("#chat").hidden = false;
+  flush(); thread().replaceChildren();
+  drawRail(); scoped(slug); beginSegment(slug);
+  const s = S.plan.sections.find((x) => x.slug === slug);
+  if (s.who) thread().append(el("li", {}, banner(s.mine ? `${s.title} is assigned to you this week.` : `${s.who} is assigned ${s.title} this week.`, s.mine)));
+  say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
+    el("p", { class: "muted" }, `Send the message below and I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`));
+  suggest(`Start ${title(slug)}`);
+  comeBack(slug);
+}
+
+// Drafting carries on when the analyst leaves, so opening the section again shows where it has got to.
+async function comeBack(slug) {
+  const still = current();
+  const got = await api(`/api/last/${S.week}/${slug}`).catch(() => null);
+  if (!got || !still() || S.section !== slug) return;
+  if (got.id) { suggest(""); watch(got.id, slug, true); }
+  else if (got.error) problem(got.error);
+  else if (got.result) result(slug, got.result);
+}
+
+// Words the analyst can send as they are (or change): the message box is filled in, never the conversation.
+function suggest(text) { const i = $("#ask-chat"); i.value = text; i.focus(); i.select(); }
+
+// A section's chat is for that section alone. Only "Draft them all" (S.all) walks from one section to the next, and only the
+// home screen's message box or the rail start another section.
+async function start(slug, quiet = false, chain = false) {
+  stopPoll();
+  document.querySelectorAll(".intro").forEach((n) => n.remove());
+  if (!chain) S.all = false;
+  // a new segment unless this continues the chat already open for this section (the intro's Start, or a command typed in it)
+  if (!quiet || S.hsec !== slug || !S.cid) { if (!quiet) { flush(); thread().replaceChildren(); } beginSegment(slug); }
+  S.convo++;
+  scoped(slug);
+  const still = current();
+  Object.assign(S, { tool: null, section: slug, active: null, skipped: new Set(), extras: false });
+  $("#home").hidden = true; $("#chat").hidden = false;
+  drawRail();
+  const s = S.plan.sections.find((x) => x.slug === slug);
+  const b = say(p(`On it. ${title(slug)} for the week ending ${S.plan.week_label}. First I'll get what I can on my own.`), tracker(0));
+  const ticks = el("ul", { class: "ticks" }, s.fetches.map((f) => el("li", {}, el("span", { class: "spin", "aria-hidden": "true" }), f)));
+  b.append(ticks);
+  let got;
+  try {
+    got = await api(`/api/prepare/${S.week}/${slug}`, { method: "POST" });
+  } catch (err) { if (still()) { ticks.remove(); fail(err); } return; }
+  if (!still()) return;
+  ticks.replaceChildren(...(got.done.length ? got.done : [{ label: "Nothing to fetch ahead of the draft: I read the rest while drafting.", ok: true }])
+    .map((d) => el("li", {}, el("span", { class: "ok", "aria-hidden": "true" }, "✓"), d.label)));
+  if (got.in_place.length) b.append(p(`Already here: ${got.in_place.join(", ")}.`));
+  got.problems.forEach(problem);
+  take(got);
+  nextAsk(true);
+}
+
+function take(got) { S.asks = got.asks; S.optional = got.optional; }
+
+async function refreshAsks(still = current()) {
+  try {
+    const got = await api(`/api/asks/${S.week}/${S.section}`);
+    if (still()) take(got);
+  } catch (err) { if (still()) fail(err); }
+  return still();
+}
+
+function pending() {
+  const list = S.extras ? S.optional : S.asks;
+  return list.filter((a) => !S.skipped.has(askKey(a)));
+}
+const askKey = (a) => `${a.kind}:${a.key || a.label}`;
+
+function nextAsk(first = false) {
+  if (S.activeBox) { S.activeBox.inert = true; S.activeBox.classList.add("answered"); S.activeBox = null; }
+  const left = pending().filter((a) => S.extras || a.required || a.lead || a.kind === "snips");
+  S.active = left[0] || null;
+  if (!S.active) return readyCard();
+  if (first) {
+    const n = left.filter((a) => a.required).length;
+    say(p(n ? `Now ${plural(n, "thing")} only you can give me. One at a time; say “skip” to come back to any of them.`
+            : "Before I draft, one optional step."), tracker(1));
+  }
+  askCard(S.active);
+}
+
+// Charts the tool couldn't draw: asked for one at a time, each optional. An uploaded one goes into the Word file.
+async function chartAsk(slug, skipped = new Set()) {
+  const still = current(), week = S.week;
+  let got;
+  try { got = await api(`/api/charts/${week}/${slug}`); } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  const left = got.charts.filter((c) => c.state === "needed" && !skipped.has(c.key));
+  if (!left.length) {
+    if (S.active?.chart) S.active = null;
+    if (skipped.size) say(p("That's all the charts. Any you skipped show as “Chart to add” in the Word file."));
+    return;
+  }
+  const c = left[0];
+  const drawn = got.charts.filter((x) => x.state === "drawn").length;
+  const a = { kind: "upload", chart: true, key: `chart-${c.key}`, label: `${c.title} chart`, accept: ".png,.jpg,.jpeg", limit: "up to 5 MB",
+    skip: () => { say(p(`Skipped the ${c.title} chart.`)); chartAsk(slug, skipped.add(c.key)); },
+    send: async (files) => {
+      const f = files[0];
+      me(f.name);
+      try { await api(`/api/charts/${week}/${c.key}`, { method: "PUT", body: f }); } catch (err) { if (still()) fail(err); return; }
+      if (still()) { say(p(`Got it. The ${c.title} chart will be in the Word file.`)); chartAsk(slug, skipped); }
+    } };
+  S.active = a;
+  say(el("div", { class: "card" }, el("h3", {}, a.label),
+    p(`${drawn ? `I drew ${plural(drawn, "chart")}. ` : ""}I can't draw this one (${left.length} left). Send the team's image, or say “skip”.`),
+    uploadZone(a), el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: a.skip }, "Skip this chart"))));
+}
+
+function skipActive() {
+  if (S.active?.skip) return S.active.skip();
+  if (!S.active) return say(p("There's nothing waiting for an answer. Say “draft” when you're ready."));
+  S.skipped.add(askKey(S.active));
+  say(p(`Skipped ${S.active.label}. ${S.active.required ? "The draft will mark it missing unless you come back to it." : ""}`));
+  nextAsk();
+}
+
+function askButtons(...extra) {
+  return el("div", { class: "actions" }, ...extra, el("button", { type: "button", class: "ghost", onclick: skipActive }, "Skip for now"));
+}
+
+function askCard(a) {
+  const head = [el("h3", {}, a.label), a.why ? el("p", { class: "why" }, cap(a.why)) : null,
+    a.help ? p(a.help) : null, a.source ? el("p", { class: "src" }, `Where the team reads it: ${a.source}${a.used_in ? ` · used in ${a.used_in}` : ""}`) : null];
+  const box = el("div", { class: "card" }, ...head);
+  if (a.kind === "upload") box.append(uploadZone(a), askButtons());
+  else if (a.kind === "topic") box.append(el("p", { class: "src" }, "Type it in the message box below."));
+  else if (a.kind === "confirm") box.append(confirmBody(a));
+  else if (a.kind === "field") box.append(fieldBody(a));
+  else if (a.kind === "table") box.append(a.mode === "paste" ? pasteBody(a) : gridBody(a));
+  else if (a.kind === "snips") box.append(snipBody(a));
+  say(box);
+  document.querySelectorAll("[data-tour=ask]").forEach((n) => n.removeAttribute("data-tour"));
+  box.dataset.tour = "ask";
+  S.activeBox = box;
+  box.querySelector("input:not([type=file]), textarea")?.focus();
+}
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? "" : ".");
+
+function uploadZone(a) {
+  const zone = el("div", { class: "drop" }, `Drop ${a.multiple ? "the files" : "the file"} here, or `,
+    el("button", { type: "button", class: "ghost", onclick: () => pick(a) }, "choose " + (a.multiple ? "files" : "a file")),
+    el("div", { class: "fine" }, `${a.accept.split(",").map((x) => x.slice(1).toUpperCase()).join(", ")} · ${a.limit || "up to 30 MB"}`));
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); sendFiles(a, [...e.dataTransfer.files]); });
+  return zone;
+}
+
+function pick(a) {
+  const input = $("#picker");
+  input.accept = a.accept || ".png,.jpg,.jpeg,.webp,.pdf"; input.multiple = !!a.multiple;
+  input.onchange = () => { sendFiles(a, [...input.files]); input.value = ""; };
+  input.click();
+}
+
+async function sendFiles(a, files) {
+  if (!files.length) return;
+  if (a.send) return a.send(files);
+  const wrong = files.filter((f) => a.accept && !f.name.toLowerCase().endsWith(a.accept));
+  if (wrong.length) {
+    return problem({ title: `${wrong[0].name} isn't a ${a.accept.slice(1).toUpperCase()} file`, tone: "warn",
+      why: `${a.label} comes as ${a.accept.slice(1).toUpperCase()}, so I didn't send this one.`,
+      fix: ["Check you picked the right file.", "Send it again."], actions: [{ label: "Choose again", do: `upload:${a.key}` }] });
+  }
+  const still = current();
+  me(files.map((f) => f.name).join(", "));
+  const b = say(p(`Reading ${plural(files.length, "file")}…`));
+  let kept = 0;
+  for (const f of files) {
+    try {
+      const got = await api(`/api/upload/${S.week}/${a.key}?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
+      kept++;
+      if (got.note && still()) problem({ title: `${f.name}: check the date`, why: got.note, tone: "warn", fix: ["If it's the wrong week, send this week's file."] });
+    } catch (err) { if (still()) fail(err); }
+  }
+  if (!still()) return;
+  b.replaceChildren(p(kept ? `Got it: ${plural(kept, "file")} kept for ${a.label}.` : "Nothing was kept."));
+  if (await refreshAsks(still)) nextAsk();
+}
+
+async function saveForm(changes, done) {
+  const still = current();
+  try {
+    await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
+  } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  say(p(done));
+  if (await refreshAsks(still)) nextAsk();
+}
+
+function confirmBody(a) {
+  const list = el("ul", { class: "ticks" }, a.items.map((i) => el("li", {}, el("span", { class: "wait" }, "•"),
+    el("span", {}, el("b", {}, i.label), i.value ? ` ${i.value}` : "", el("br"), el("small", {}, i.why)))));
+  return el("div", {}, p("I carried these from last week. Nothing uses them until you confirm them."), list,
+    askButtons(el("button", { type: "button", class: "primary", onclick: () => saveForm({ confirm: a.items.map((i) => i.key) }, `Confirmed ${plural(a.items.length, "value")}.`) }, "Confirm all")));
+}
+
+function fieldBody(a) {
+  const type = a.input === "date" ? "date" : "text";
+  const input = el("input", { type, id: `f-${a.key}`, inputmode: a.input === "number" ? "decimal" : false,
+    placeholder: a.min != null ? `${a.min} to ${a.max}` : "" });
+  const save = () => /^skip$/i.test(input.value.trim()) ? skipActive() : input.value.trim() ? saveForm({ fields: { [a.key]: input.value.trim() } }, `Saved ${a.label}: ${input.value.trim()}${a.unit || ""}.`)
+    : problem({ title: "That's empty", tone: "warn", why: `I need a value for ${a.label}.`, fix: ["Type it, or say “skip”."] });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+  return el("div", {}, el("div", { class: "field" }, el("label", { class: "sr-only", for: `f-${a.key}` }, a.label), input,
+    a.unit ? el("span", {}, a.unit) : null), askButtons(el("button", { type: "button", class: "primary", onclick: save }, "Save")));
+}
+
+function pasteBody(a) {
+  const ta = el("textarea", { id: `t-${a.key}`, placeholder: a.example ? `One row a line, like:\n${a.example}` : "Paste the rows here" });
+  return el("div", {}, el("label", { class: "sr-only", for: `t-${a.key}` }, a.label), ta,
+    askButtons(el("button", { type: "button", class: "primary", onclick: () => ta.value.trim()
+      ? saveForm({ tables: { [a.key]: { text: ta.value } } }, `Saved the ${a.label}.`)
+      : problem({ title: "Nothing pasted", tone: "warn", why: "The box is empty.", fix: ["Paste the rows, or say “skip”."] }) }, "Save rows")));
+}
+
+function gridBody(a) {
+  const fixed = (a.fixed_rows || []).map((r) => [r.key, r.label]);
+  const rows = fixed.length ? fixed : [["", ""], ["", ""], ["", ""]];
+  const body = el("tbody", {}, rows.map(([key, label]) => gridRow(a, key, label)));
+  const add = fixed.length ? null : el("button", { type: "button", class: "ghost", onclick: () => body.append(gridRow(a, "", "")) }, "Add a row");
+  const save = () => {
+    const out = [...body.rows].map((tr) => {
+      const r = tr.dataset.row ? { row: tr.dataset.row } : {};
+      tr.querySelectorAll("input").forEach((i) => { if (i.value.trim()) r[i.name] = i.value.trim(); });
+      return r;
+    }).filter((r) => Object.keys(r).length > (r.row ? 1 : 0));
+    if (!out.length) return problem({ title: "The table is empty", tone: "warn", why: "No cell was filled in.", fix: ["Fill in a row, or say “skip”."] });
+    saveForm({ tables: { [a.key]: { rows: out } } }, `Saved ${plural(out.length, "row")} of ${a.label}.`);
+  };
+  return el("div", {}, el("table", { class: "grid" },
+    el("thead", {}, el("tr", {}, fixed.length ? el("th", {}, "") : null, a.columns.map((c) => el("th", { scope: "col" }, c.label + (c.unit ? ` (${c.unit})` : ""))))), body),
+    askButtons(el("button", { type: "button", class: "primary", onclick: save }, "Save table"), add));
+}
+function gridRow(a, key, label) {
+  return el("tr", { "data-row": key || false }, key ? el("th", { scope: "row" }, label) : null,
+    a.columns.map((c) => el("td", {}, el("input", { name: c.key, "aria-label": `${label ? label + ", " : ""}${c.label}`, type: c.kind === "date" ? "date" : "text" }))));
+}
+
+function snipBody(a) {
+  const list = el("ul", { class: "ticks" }, a.sectors.map((s) => el("li", {},
+    el("span", { class: s.confirmed ? "ok" : "wait" }, s.confirmed ? "✓" : "•"),
+    el("span", { style: "flex:1" }, el("b", {}, s.sector), " ", el("small", {}, s.uploaded ? `${s.uploaded} uploaded, ${s.confirmed} confirmed` : "no snip: left out of the draft")),
+    el("button", { type: "button", class: "ghost", onclick: () => pickSnip(s.sector, s.id) }, "Add snip"))));
+  return el("div", {},
+    p("Send me the news snips for each sector you want written up. A sector with no snip is left out, so add only what you have."),
+    a.can_read ? null : el("p", { class: "src" }, "With the local model I keep snips but can't read them: reading needs Bedrock. The REITs part still drafts."),
+    list, el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: () => { S.skipped.add(askKey(a)); nextAsk(); } }, "Done with snips")));
+}
+
+async function pickSnip(label, id) {
+  const input = $("#picker");
+  input.accept = ".png,.jpg,.jpeg,.webp,.pdf"; input.multiple = false;
+  input.onchange = async () => {
+    const f = input.files[0]; input.value = "";
+    if (!f) return;
+    me(`${f.name} (${label})`);
+    const b = say(p("Reading the snip…"), el("span", { class: "spin" }));
+    try {
+      const got = await api(`/api/snip/${S.week}/${id}?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
+      b.replaceChildren(p(got.note || "Here's what I read. Check it against the snip:"));
+      if (got.text) {
+        b.append(el("blockquote", { style: "white-space:pre-wrap;margin:6px 0;color:var(--body)" }, got.text),
+          el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: async (e) => {
+            try { await api(`/api/snip/${S.week}/${got.hash}/confirm`, { method: "POST" }); e.target.disabled = true; say(p(`Confirmed. ${label} will be written from it.`)); }
+            catch (err) { fail(err); } } }, "That's right, use it")));
+      }
+    } catch (err) { b.remove(); fail(err); }
+  };
+  input.click();
+}
+
+function readyCard() {
+  const skipped = S.asks.filter((a) => a.required && S.skipped.has(askKey(a)));
+  const extras = S.optional.filter((a) => !S.skipped.has(askKey(a)));
+  say(el("div", { class: "card" }, el("h3", {}, skipped.length ? "Ready, with gaps" : "Everything I need is in"),
+    p(skipped.length ? `You skipped ${skipped.map((a) => a.label).join(", ")}. I'll draft anyway and mark those parts missing.`
+      : `I have what ${title(S.section)} needs.`), p("Send “Draft it” when you're ready."), tracker(2),
+    el("div", { class: "actions" },
+      !S.extras && extras.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.extras = true; nextAsk(); } }, `Add optional extras (${extras.length})`) : null,
+      skipped.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.skipped.clear(); S.extras = false; nextAsk(); } }, "Go back to what I skipped") : null)));
+  offerLink();
+  suggest("Draft it");
+}
+
+// ---------- drafting ------------------------------------------------------------------------------------------------------
+
+const START = { source_started: "Reading", piece_started: "Writing", check_started: "Checking", sources_looking: "Looking for sources:" };
+const END = { source_finished: "ok", piece_finished: "ok", check_finished: "ok", source_failed: "bad", sources_found: "ok" };
+
+async function draft(slug = S.section) {
+  if (slug !== S.section) return start(slug).then(() => {});
+  $("#ask-chat").value = "";   // the “Draft it” waiting there has been acted on
+  let got;
+  try {
+    got = await api(`/api/draft/${S.week}/${slug}`, { method: "POST" });
+  } catch (err) { return fail(err); }
+  if (got.queued) say(p(`Every drafting seat is busy, so ${title(slug)} is waiting its turn (${got.position} in the queue). It starts by itself.`));
+  watch(got.id, slug, got.already);
+}
+
+// Follows one draft; also used after a reload, when the page finds a draft still running.
+function watch(id, slug, resumed = false) {
+  const lines = el("ul", { class: "ticks" });
+  const pulse = el("p", { class: "pulse", role: "status" });
+  const local = S.hello?.provider === "local";
+  const b = say(p(resumed ? `${title(slug)} is already drafting, so I'm following that draft rather than starting a second one. Its steps so far:` : `Drafting ${title(slug)}. These are the real steps as they happen.`), tracker(2), lines, pulse,
+    local ? el("p", { class: "src" }, `${S.hello.model} runs on this computer's processor, so each written piece can take 5 to 10 minutes. Tables and checks are quick. You can leave this open and come back.`) : null);
+  const open = new Map();
+  let began = Date.now(), lastAt = Date.now(), lastWhat = "Starting";
+  const clock = setInterval(() => {
+    const now = Date.now();
+    open.forEach((li) => { const t = li.querySelector(".took"); if (t) t.textContent = ` ${mmss(now - Number(li.dataset.at))}`; });
+    pulse.replaceChildren(el("span", { class: "spin", "aria-hidden": "true" }),
+      ` Still working · ${mmss(now - began)} so far · ${lastWhat}, ${mmss(now - lastAt)} ago`);
+  }, 1000);
+  S.clock = clock;
+  let after = 0;
+  const still = current();
+  const tick = async () => {
+    let got;
+    try { got = await api(`/api/draft/${id}?after=${after}`); } catch (err) { if (still()) { stopPoll(); fail(err); } return; }
+    if (!still()) return;
+    for (const ev of got.events) {
+      after = ev.seq;
+      began = Math.min(began, Date.parse(ev.at) || began);   // the draft's own start, not when this page began watching
+      const key = `${ev.label}`;
+      lastAt = Date.parse(ev.at) || Date.now();
+      lastWhat = `${(START[ev.kind] || "Done:")} ${ev.label}`.slice(0, 80);
+      if (START[ev.kind]) {
+        const li = el("li", { "data-at": String(lastAt) }, el("span", { class: "spin", "aria-hidden": "true" }), `${START[ev.kind]} ${ev.label}`, el("small", { class: "took" }));
+        open.set(key, li); lines.append(li);
+      } else if (END[ev.kind] && open.has(key)) {
+        const li = open.get(key); open.delete(key);
+        li.replaceChildren(el("span", { class: END[ev.kind] }, END[ev.kind] === "ok" ? "✓" : "✗"), ev.label, ev.detail ? el("small", {}, ` ${ev.detail}`) : "");
+      } else if (ev.kind !== "run_started" && ev.kind !== "run_finished") {
+        lines.append(el("li", {}, el("span", { class: ev.kind === "source_failed" || ev.kind === "run_failed" ? "bad" : "wait" }, "•"),
+          ev.label, ev.detail ? el("small", {}, ` ${ev.detail}`) : ""));
+      }
+    }
+    scrollDown();
+    if (got.state === "queued") {
+      lastWhat = got.ahead ? `Waiting for a free seat, ${got.ahead} ahead` : "Waiting for a free seat, you are next"; lastAt = Date.now();
+      return;
+    }
+    if (got.state === "drafting") return;
+    stopPoll();
+    pulse.remove();
+    open.forEach((li) => li.querySelector(".spin")?.remove());
+    b.querySelector(".steps").replaceWith(tracker(got.state === "done" ? 4 : 2));
+    if (got.state === "done") result(slug, got.result); else problem(got.error);
+    loadPlan();
+  };
+  S.poll = setInterval(tick, 1200);
+  tick();
+}
+function stopPoll() { clearInterval(S.poll); clearInterval(S.clock); S.poll = S.clock = null; }
+const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+
+function result(slug, r) {
+  const c = r.counts;
+  const href = `/api/download/${S.week}/${slug}`;
+  document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
+  const box = el("div", { class: "card", "data-tour": "result" },
+    r.dev ? el("div", { class: "devband" }, "DEV MODE: drafted with the local model. NOT FOR CIRCULATION.") : null,
+    el("h3", {}, `${title(slug)} is drafted`), tracker(4),
+    el("div", { class: "stats" },
+      el("div", { class: "stat ok" }, el("b", {}, c.clean), "matched their sources"),
+      el("div", { class: "stat flag" }, el("b", {}, c.flagged), "flagged for you"),
+      el("div", { class: "stat eye" }, el("b", {}, c.not_auto_verified), "to check by eye")),
+    r.flagged.length ? el("details", {}, el("summary", {}, "What I flagged"),
+      el("ul", {}, r.flagged.map((f) => el("li", {}, el("b", {}, f.ref), f.why ? `: ${f.why}` : "")))) : null,
+    r.missing.length ? el("details", {}, el("summary", {}, `Parts I couldn't write (${r.missing.length})`),
+      el("ul", {}, r.missing.map((m) => el("li", {}, el("b", {}, m.title), m.reason ? `: ${m.reason}` : "")))) : null,
+    r.to_check.length ? el("details", {}, el("summary", {}, "Not auto-verified: read these yourself"),
+      el("ul", {}, r.to_check.map((t) => el("li", {}, t)))) : null,
+    el("div", { class: "actions" },
+      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, r.decision === "approved" ? "Download" : "Download unapproved draft")));
+  say(box);
+  if (!S.queue.length && !r.decision) {
+    say(p("Shall we go through it? Send “Review” and I'll take you through the flagged items, then you approve or reject."));
+    suggest("Review");
+  }
+  const next = S.queue.shift();
+  if (next) { say(p(`Next up: ${title(next)}.`)); start(next, true, true); return; }
+  if (S.all) say(p("That's every section drafted. Download each one's Word file from the rail."));
+  if (!S.queue.length) chartAsk(slug);
+}
+
+// A refused download comes back as JSON; check first so the analyst sees a card, not a broken file.
+async function checkDownload(e, href) {
+  e.preventDefault();
+  try {
+    const res = await api(href);
+    const blob = await res.blob();
+    const name = /filename="?([^";]+)/.exec(res.headers.get("content-disposition") || "")?.[1] || "cytonn-weekly.docx";
+    const a = el("a", { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click(); a.remove();
+    toast(`Downloaded ${name}`);
+    say(p(`Downloaded ${name}. Review it before it goes anywhere.`));
+  } catch (err) { fail(err); }
+}
+
+function doAll() {
+  const order = [...S.plan.sections].sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length)).map((s) => s.slug);
+  thread().replaceChildren();
+  $("#home").hidden = true; $("#chat").hidden = false;
+  say(p(`Here's the order: ${order.map(title).join(", then ")}. I'll stop only when I need something from you.`));
+  S.queue = order.slice(1);
+  S.all = true;
+  start(order[0], true, true);
+}
+
+// ---------- the message box -------------------------------------------------------------------------------------------------
+
+const INTENTS = [
+  [/\bfocus\b/i, "focus"],
+  [/\b(fixed|income|fi|bonds?|bills?|t-?bill|cbk)\b/i, "fixed_income"],
+  [/\b(equit\w*|nse|stocks?|shares?|nasi)\b/i, "equities"],
+  [/\b(digital|payments?|dp|visa|mastercard|paypal)\b/i, "digital_payments"],
+  [/\b(real|estate|re|reits?|property|housing)\b/i, "real_estate"],
+];
+
+async function heard(text) {
+  const t = text.trim();
+  if (!t) return;
+  const fromHome = $("#chat").hidden;
+  if (fromHome) S.all = false;
+  if ($("#chat").hidden) { $("#home").hidden = true; $("#chat").hidden = false; thread().replaceChildren(); }
+  if (S.tool && !fromHome) return S.tool === "mmf" ? mmfHeard(t) : noticeHeard(t);
+  const tool = fromHome && [["mmf", /\b(mmf|money market|fund ranking|ranking)\b/i], ["tbill", /\bt[- ]?bills?\b/i], ["tbond", /\bt[- ]?bonds?\b/i]].find(([, re]) => re.test(t));
+  if (tool) { me(t); return openTool(tool[0], true); }
+  const a = S.active;
+  const inSection = S.section && !fromHome;
+  if (inSection && reviewing() && reviewHeard(t)) return me(t);
+  if (inSection && S.link?.section === S.section && /^\d+$/.test(t)) {
+    me(t);
+    const piece = S.link.pieces[Number(t) - 1];
+    return piece ? sendLink(piece.subject) : say(p("That number isn't on the list. Type one of the numbers above."));
+  }
+  if (inSection && /^https?:\/\/\S+$/i.test(t)) { me(t); return addLink(t); }
+  if (inSection && /^review\b/i.test(t)) { me(t); return reviewOpen(); }
+  if (inSection && /^redraft\b/i.test(t)) { me(t); return draft(); }
+  if (inSection && S.section === "focus" && /^topic\b/i.test(t)) { me(t); return saveTopic(t.replace(/^topic\b[\s:]*/i, "")); }
+  if (a && a.kind === "topic" && !/^(skip|help|download)\b/i.test(t)) { me(t); return saveTopic(t); }
+  if (a && a.kind === "field" && !/^(skip|draft|help|download)\b/i.test(t)) {
+    me(t); return saveForm({ fields: { [a.key]: t } }, `Saved ${a.label}: ${t}${a.unit || ""}.`);
+  }
+  if (a && a.kind === "table" && a.mode === "paste" && t.includes("\n")) { me(t); return saveForm({ tables: { [a.key]: { text: t } } }, `Saved the ${a.label}.`); }
+  me(t);
+  if (/^skip\b/i.test(t)) return skipActive();
+  const here = S.section && !S.all && !fromHome;   // inside one section's own chat
+  if (!here && /\b(all|everything|whole)\b/i.test(t)) return doAll();
+  if (/\b(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page. Close it whenever you're ready.")); }
+  if (/\b(download|word)\b/i.test(t)) {
+    if (/\b(whole|all|report)\b/i.test(t)) return checkDownload(new Event("click"), `/api/download/${S.week}/all`);
+    if (!S.section) return say(p("Which section's Word file? Say the section, for example “equities”."));
+    return checkDownload(new Event("click"), `/api/download/${S.week}/${S.section}`);
+  }
+  const hit = INTENTS.find(([re]) => re.test(t));
+  if (here && ((hit && hit[1] !== S.section) || /\b(all|everything|whole)\b/i.test(t))) {
+    return say(p(`This chat is for ${title(S.section)} only. To work on another section, pick it in the rail or start from the home screen.`),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: goHome }, "Back to all sections")));
+  }
+  if (hit) return /\b(draft|write|go)\b/i.test(t) && S.section === hit[1] ? draft() : start(hit[1], true);
+  if (/\b(draft|go|start|yes|ready)\b/i.test(t) && S.section) return draft();
+  if (here) return say(p(`I didn't catch that. For ${title(S.section)} you can answer the card above, or say “skip”, “draft” or “download”.`));
+  say(p("I draft one weekly section at a time. Tell me which one, or tap a suggestion:"),
+    el("div", { class: "actions" }, S.plan.sections.map((s) => el("button", { type: "button", class: "ghost", onclick: () => start(s.slug, true) }, s.title)),
+      el("button", { type: "button", class: "ghost", onclick: doAll }, "All of them")));
+}
+
+function act(what) {
+  if (what === "home") return goHome();
+  if (what === "aid") return openPanel();
+  if (what === "tour") return startTour();
+  if (what === "reload") return location.reload();
+  if (what === "recheck") return api("/api/hello").then((h) => { S.hello = h; showModel(); say(h.problem ? p("Still not set up: see the card at the start.") : p("All set now. Carry on.")); }).catch(fail);
+  if (what === "prepare") return S.section && start(S.section, true);
+  if (what.startsWith("upload:")) {
+    const a = [...S.asks, ...S.optional].find((x) => x.key === what.slice(7)) || { key: what.slice(7), label: "the file", accept: ".pdf" };
+    return pick(a);
+  }
+  if (what.startsWith("draft:")) return draft(what.slice(6));
+  if (what.startsWith("watch:")) {
+    const [, id, section, week] = what.split(":");
+    stopPoll(); S.convo++;
+    Object.assign(S, { section, week, active: null }); $("#week").value = week;
+    thread().replaceChildren(); drawRail();
+    return watch(id, section, true);
+  }
+}
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("#theme").textContent = theme === "dark" ? "Light mode" : "Dark mode";
+  $("#theme").setAttribute("aria-pressed", String(theme === "dark"));
+}
+
+document.addEventListener("click", (e) => { const t = e.target.closest("[data-do]"); if (t) act(t.dataset.do); });
+document.querySelectorAll("[data-composer]").forEach((f) => f.addEventListener("submit", (e) => {
+  e.preventDefault(); const i = f.querySelector("input"); const v = i.value; i.value = ""; heard(v);
+}));
+// A one-line box drops the line breaks of a pasted list, so they are kept as semicolons.
+document.querySelectorAll("[data-composer] input").forEach((i) => i.addEventListener("paste", (e) => {
+  const text = e.clipboardData.getData("text").trim();
+  if (!text.includes("\n") || S.active?.kind === "table") return;
+  e.preventDefault();
+  i.setRangeText(text.split(/\s*\n\s*/).filter(Boolean).join("; "), i.selectionStart, i.selectionEnd, "end");
+}));
+$("#attach").addEventListener("click", () => {
+  if (S.active?.kind === "upload") return pick(S.active);
+  say(p("Nothing to upload right now. I'll ask when I need a file."));
+});
+$("#week").addEventListener("change", (e) => { S.week = e.target.value; goHome(); });
+$("#theme").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("cwa-theme", next); applyTheme(next);
+});

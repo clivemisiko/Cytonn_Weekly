@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cytonn Weekly Assistant</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" aria-label="Sections and settings">
+    <div class="rail-brand"><span class="mark" data-mark></span><span>Cytonn Weekly</span></div>
+    <button class="rail-new" type="button" data-do="home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> New chat
+    </button>
+    <label class="rail-label" for="week">Week ending</label>
+    <select id="week" class="rail-select"></select>
+    <p class="rail-label">This week's sections</p>
+    <ul class="rail-sections" id="rail-sections" aria-live="polite"></ul>
+    <p class="rail-label">Tools</p>
+    <ul class="rail-sections" id="rail-tools"></ul>
+    <div class="rail-foot">
+      <p class="pill" id="model-pill">Checking the model…</p>
+      <div id="rail-account"></div>
+      <button type="button" class="rail-link" id="theme" aria-pressed="false">Dark mode</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <button type="button" class="icon-btn" data-do="home" aria-label="Back to the start">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+      </button>
+      <div class="top-title"><span class="mark small" data-mark></span> Cytonn Weekly Assistant</div>
+      <span class="dev-pill" id="dev-pill" hidden>DEV MODE · not for circulation</span>
+      <button type="button" class="top-btn" data-do="tour" title="Take a tour of this page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
+        <span class="top-btn-text">Take a Tour</span>
+      </button>
+      <button type="button" class="top-btn" data-do="aid" aria-label="Open the job aid for this page" title="Job aid">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/></svg>
+      </button>
+    </header>
+
+    <section id="home" class="home">
+      <span class="mark hero" data-mark></span>
+      <h1>Hi, I'm your Cytonn Weekly Assistant</h1>
+      <p class="sub">Pick a section. I fetch what I can, ask only for what I can't, draft it, check every figure and hand you a Word file.</p>
+      <form class="composer" data-composer>
+        <label class="sr-only" for="ask-home">Tell me which section to draft</label>
+        <input id="ask-home" autocomplete="off" placeholder="Try “draft equities” or “do them all”…">
+        <button class="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </form>
+      <p class="fine">I write a first draft for review. Every figure is checked against its source, and you decide what goes out.</p>
+      <div id="setup"></div>
+
+      <div id="mine"></div>
+      <h2 class="kicker">Suggested for you <span id="week-label"></span></h2>
+      <div class="starters" id="starters"><p class="muted">Looking at what each section needs this week…</p></div>
+
+      <h2 class="kicker">Browse by section</h2>
+      <div class="chips" role="tablist" id="chips"></div>
+      <ul class="rows" id="rows"></ul>
+    </section>
+
+    <section id="chat" class="chat" hidden>
+      <button type="button" class="back-link" data-do="home">‹ New chat</button>
+      <ol class="thread" id="thread" aria-live="polite"></ol>
+      <form class="composer docked" data-composer>
+        <button type="button" class="icon-btn plus" id="attach" aria-label="Attach a file">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <label class="sr-only" for="ask-chat">Message the assistant</label>
+        <input id="ask-chat" autocomplete="off" placeholder="Type an answer, or “skip”, “draft”, “download”…">
+        <button class="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </form>
+      <p class="fine">I can make mistakes. Every figure I write is checked, and anything I couldn't check is marked for you.</p>
+    </section>
+  </main>
+</div>
+
+<input type="file" id="picker" hidden>
+
+
+<script src="help.js"></script>
+<script src="tools.js"></script>
+<script src="review.js"></script>
+<script src="app.js"></script>
+<script src="account.js"></script>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<div id="screen" class="screen" hidden></div>
+</body>
+</html>

@@ -1,0 +1,575 @@
+import os
+import time
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("CYTONN_DATA_DIR", str(tmp_path))
+    for k in ("CYTONN_JWT_SECRET", "CYTONN_REQUIRE_AUTH", "CYTONN_AUTO_DRAFT_ENABLED", "CYTONN_SMTP_HOST", "CYTONN_SMTP_EMAIL", "CYTONN_NOTICE_WATCH", "CYTONN_LLM_PROVIDER", "EXA_API_KEY", "CYTONN_LOCAL_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    sys.modules.pop("server", None)
+    import importlib
+
+    import cytonn_weekly.paths as paths
+
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    server = importlib.import_module("server")
+    import mmf
+
+    monkeypatch.setattr(mmf, "ROOT", tmp_path / "main" / "inputs" / "weekly")   # never the main tool's real data
+    for name, sub in (("DATA", ""), ("DB", "agentic.db"), ("ROOT", "inputs/weekly"), ("SNIPS", "inputs/snips"), ("EXPORTS", "exports")):
+        monkeypatch.setattr(server, name, tmp_path / sub if sub else tmp_path)
+    from fastapi.testclient import TestClient
+
+    return server, TestClient(server.create_app(load_dotenv=False))
+
+
+def friday() -> str:
+    d = date.today() - timedelta(days=1)
+    return (d - timedelta(days=(d.weekday() - 4) % 7)).isoformat()
+
+
+def test_never_the_hosted_database():
+    import server
+
+    assert os.environ["CYTONN_DATABASE_URL"] == ""
+
+
+def test_plan_covers_the_five_sections(client):
+    _, c = client
+    got = c.get(f"/api/plan/{friday()}").json()
+    assert [s["slug"] for s in got["sections"]] == ["fixed_income", "equities", "real_estate", "digital_payments", "focus"]
+    assert got["suggested"] in {s["slug"] for s in got["sections"]}
+    fi = next(s for s in got["sections"] if s["slug"] == "fixed_income")
+    assert "CBK Weekly Bulletin" not in fi["needs"]   # the tool fetches it, so it is never counted as an ask
+
+
+@pytest.mark.parametrize("week,title", [("2026-12-10", "A week ends on a Friday"), ("not-a-date", "That isn't a date I can read"),
+                                        ("2099-01-02", "That week hasn't started yet")])
+def test_bad_weeks_are_cards(client, week, title):
+    _, c = client
+    res = c.get(f"/api/plan/{week}")
+    assert res.status_code == 422 and res.json()["detail"]["card"]["title"] == title
+
+
+def test_no_model_is_a_card_and_blocks_a_draft(client):
+    _, c = client
+    assert c.get("/api/hello").json()["problem"]["title"] == "No drafting model is switched on"
+    res = c.post(f"/api/draft/{friday()}/equities")
+    assert res.status_code == 409 and res.json()["detail"]["card"]["command"] == "CYTONN_LLM_PROVIDER=local"
+
+
+def test_refused_value_names_the_range(client):
+    _, c = client
+    res = c.post(f"/api/form/{friday()}", json={"fields": {"placements": "95"}})
+    card = res.json()["detail"]["card"]
+    assert res.status_code == 422 and "1 to 40" in card["why"]
+
+
+def test_wrong_file_is_a_card(client):
+    _, c = client
+    res = c.post(f"/api/upload/{friday()}/equities_workbook?filename=notes.xlsx", content=b"not a workbook")
+    assert res.status_code == 422 and res.json()["detail"]["card"]["title"] == "I couldn't use notes.xlsx"
+
+
+def test_unknown_section_and_lost_draft(client):
+    _, c = client
+    assert c.get(f"/api/asks/{friday()}/summary").json()["detail"]["card"]["title"] == "I don't draft that section"
+    assert c.get("/api/draft/nope").json()["detail"]["card"]["title"] == "I lost track of that draft"
+
+
+def test_nothing_to_download_is_a_card(client):
+    _, c = client
+    res = c.get(f"/api/download/{friday()}/digital_payments")
+    assert res.status_code == 409 and res.json()["detail"]["card"]["actions"][0]["do"] == "draft:digital_payments"
+
+
+def test_a_finished_draft_is_filed_under_its_week_and_downloads(client, monkeypatch):
+    server, c = client
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from types import SimpleNamespace
+
+    from review_helpers import make_review
+
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=lambda ctx: make_review()))
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    week = friday()
+    draft_id = c.post(f"/api/draft/{week}/digital_payments").json()["id"]
+    for _ in range(200):
+        state = c.get(f"/api/draft/{draft_id}").json()
+        if state["state"] != "drafting":
+            break
+        import time
+
+        time.sleep(0.05)
+    assert state["state"] == "done", state
+    assert state["result"]["counts"]["clean"] > 0
+    res = c.get(f"/api/download/{week}/digital_payments")
+    assert res.status_code == 200 and res.content[:2] == b"PK"
+
+
+def test_a_second_click_follows_the_draft_and_a_full_house_queues(client, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    server, c = client
+    gate = threading.Event()
+
+    def build(ctx):
+        gate.wait(10)
+        raise RuntimeError("stopped by the test")
+
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=build))
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    monkeypatch.setattr(server, "BUSY", threading.BoundedSemaphore(1))   # one seat and one place in the queue
+    monkeypatch.setattr(server, "draft_queue_max", lambda: 1)
+    week = friday()
+    first = c.post(f"/api/draft/{week}/digital_payments").json()
+    try:
+        again = c.post(f"/api/draft/{week}/digital_payments").json()
+        assert again == {"id": first["id"], "already": True}
+        waiting = c.post(f"/api/draft/{week}/equities").json()
+        assert waiting["queued"] and waiting["position"] == 1
+        assert c.post(f"/api/draft/{week}/equities").json() == {"id": waiting["id"], "already": True}
+        state = c.get(f"/api/draft/{waiting['id']}").json()
+        assert state["state"] == "queued" and state["ahead"] == 0
+        full = c.post(f"/api/draft/{week}/real_estate")
+        assert full.status_code == 429 and "queue is full" in full.json()["detail"]["card"]["title"]
+        assert c.get("/api/active").json()["id"] == first["id"]
+    finally:
+        gate.set()
+    deadline = time.time() + 10
+    while c.get(f"/api/draft/{waiting['id']}").json()["state"] != "failed" and time.time() < deadline:
+        time.sleep(0.1)
+    assert c.get(f"/api/draft/{waiting['id']}").json()["state"] == "failed"   # the seat freed, the waiting draft ran
+
+
+def test_a_stuck_draft_gives_up_its_seat_after_an_hour(client, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    server, c = client
+    gate = threading.Event()
+    saved = []
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=lambda ctx: gate.wait(10) or saved.append(1)))
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    monkeypatch.setattr(server, "BUSY", threading.BoundedSemaphore(1))
+    week = friday()
+    stuck = c.post(f"/api/draft/{week}/digital_payments").json()["id"]
+    assert c.post(f"/api/draft/{week}/equities").json()["queued"]            # an hour has not passed: it waits
+    server.QUEUE.clear()
+    server.DRAFTS[stuck].started -= server.STALE_AFTER + 1
+    taken = c.post(f"/api/draft/{week}/real_estate").json()
+    assert "queued" not in taken and server.DRAFTS[stuck].abandoned
+    assert c.get(f"/api/draft/{stuck}").json()["state"] == "failed"
+    gate.set()                                                               # the stuck one finishes late: nothing is saved
+    time.sleep(0.5)
+    assert saved == [] and c.get(f"/api/draft/{stuck}").json()["state"] == "failed"
+
+
+def test_the_fixed_income_workbook_is_asked_for_first(client):
+    _, c = client
+    asks = c.get(f"/api/asks/{friday()}/fixed_income").json()
+    first = asks["asks"][0]
+    assert first["key"] == "fi_workbook" and first["kind"] == "upload" and first["required"] is False
+    assert all(a.get("key") != "fi_workbook" for a in asks["optional"])
+
+
+def test_a_sections_conversations_are_kept_and_listed(client):
+    _, c = client
+    ok = c.post("/api/history/equities/abcd1234efgh", json={"week_label": "4 Dec 2026", "started": "2026-12-09T08:00:00Z", "html": "<li>hello</li>"})
+    assert ok.json() == {"ok": True}
+    c.post("/api/history/equities/abcd1234efgh", json={"week_label": "4 Dec 2026", "started": "2026-12-09T08:00:00Z", "html": "<li>hello again</li>"})
+    c.post("/api/history/fixed_income/zzzz9999yyyy", json={"html": "<li>other</li>"})
+    rows = c.get("/api/history/equities").json()["conversations"]
+    assert [r["html"] for r in rows] == ["<li>hello again</li>"]
+    assert c.get("/api/history/equities?exclude=abcd1234efgh").json()["conversations"] == []
+    assert c.post("/api/history/equities/NOT VALID", json={"html": "x"}).status_code == 422
+    assert c.get("/api/history/summary").json()["detail"]["card"]["title"] == "I don't draft that section"
+
+
+def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
+    import json
+
+    import mmf
+    from cytonn_weekly.common import atomic
+    from cytonn_weekly.weekly import fund_snip
+
+    _, c = client
+    day = "2026-12-16"
+    assert c.get(f"/api/mmf/{day}").json()["next"]["kind"] == "snip"
+    assert c.put(f"/api/mmf/{day}/snip?source=Daily%20Nation", content=b"not an image").status_code == 422
+    seen = c.put(f"/api/mmf/{day}/snip?source=Daily%20Nation", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20).json()
+    assert seen["next"]["kind"] == "read" and seen["source"] == "Daily Nation"
+    folder = mmf.ROOT.parent / "mmf_daily" / day
+    sha = json.loads((folder / "snip.json").read_text())["sha256"]
+    listed = fund_snip.DEFAULT_INCLUDE[0]
+    rows = [{"id": 0, "name": listed, "currency": "KES", "rate": None}, {"id": 1, "name": "Zzyx Money Market Fund", "currency": "KES", "rate": "10.10"}]
+    atomic.write_atomic(folder / f"{sha}.read.json", json.dumps(rows))
+
+    ask = c.get(f"/api/mmf/{day}").json()["next"]
+    assert (ask["kind"], ask["missing"]) == ("cell", "rate")
+    bad = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "500"})
+    assert bad.status_code == 422 and "rate" in bad.json()["detail"]["card"]["why"].lower()
+    assert c.post(f"/api/mmf/{day}/answer", json={"kind": "snip", "value": "x"}).status_code == 409
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "cell", "value": "11.2%"}).json()["next"]
+    assert (ask["kind"], ask["name"]) == ("new_fund", "Zzyx Money Market Fund")
+    assert c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "maybe"}).status_code == 422
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "leave out"}).json()["next"]
+    assert ask["kind"] == "missing_rate"
+    for _ in range(80):
+        if ask["kind"] != "missing_rate":
+            break
+        ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "not in today's paper"}).json()["next"]
+    assert ask["kind"] == "ready"
+    assert c.get(f"/api/mmf/{day}/pdf").status_code == 404
+    assert c.get(f"/api/mmf/{day}/preview.png").status_code == 404
+    made = c.post(f"/api/mmf/{day}/generate")
+    assert made.status_code == 200, made.text
+    assert c.get(f"/api/mmf/{day}/preview.png").content.startswith(b"\x89PNG")
+    assert c.get(f"/api/mmf/{day}/pdf").headers["content-disposition"].startswith("attachment")
+    listed = [f for f in c.get("/api/downloads").json()["files"] if f["title"] == "MMF ranking"]
+    assert [f["id"] for f in listed] == [f"mmf-{day}"]
+    assert c.get(f"/api/downloads/mmf-{day}").content.startswith(b"%PDF")
+    assert c.get("/api/downloads/mmf-2001-01-01").status_code == 404
+
+
+def test_cbk_page_checks_on_request_keeps_history_and_the_watch_is_off(client, monkeypatch):
+    import time
+
+    import mmf
+    import notices
+
+    _, c = client
+    assert not notices.watching()
+    page = c.get("/api/notice/tbill").json()
+    assert page["check"] is None and page["history"] == [] and page["watching"] is False
+    assert c.get("/api/notice/nonsense").status_code == 404
+    assert c.post("/api/notice/tbill/check?day=soon").status_code == 422
+
+    def fake(day, folder, fetchers, progress):
+        with progress.step("Looking up CBK"):
+            pass
+        return {"day": day.isoformat(), "notices": [{"value_date": "2026-12-14"}], "warnings": []}
+
+    module = notices.notice_store.MODULES["tbill"]
+    monkeypatch.setattr(module, "build_notices", fake)
+    monkeypatch.setattr(module, "write_docx", lambda notice: b"docx")
+    job = c.post("/api/notice/tbill/check?day=2026-12-10").json()["id"]
+    for _ in range(100):
+        state = c.get(f"/api/notice-job/{job}").json()
+        if state["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert state["status"] == "done" and state["found"] == ["2026-12-14"]
+    page = c.get("/api/notice/tbill").json()
+    assert page["check"]["state"] == "found" and page["history"][0]["emailed_at"] is None
+    assert c.get("/api/notice/tbill/2026-12-14.docx").content == b"docx"
+    assert c.get("/api/notice/tbill/2026-12-07.docx").status_code == 404
+    assert (mmf.ROOT.parent / "notices").is_dir()   # the shared folder, here a temporary one
+
+
+def test_focus_asks_for_the_topic_then_keeps_it(client):
+    _, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert c.get(f"/api/asks/{week}/focus").json()["asks"][0]["kind"] == "topic"
+    assert c.post(f"/api/focus/{week}", json={"text": "  "}).status_code == 422
+    got = c.post(f"/api/focus/{week}", json={"text": "Affordable housing: Overview; Supply; Conclusion"}).json()
+    assert got["asks"] == [] and got["in_place"] == ["Topic: Affordable housing"]
+    parts = c.get(f"/api/sources/{week}/focus").json()
+    assert [p["sources"] for p in parts["pieces"]] == [0] * len(parts["pieces"])
+    assert c.post(f"/api/sources/{week}/focus", json={"subject": "nothing", "url": "https://example.com"}).status_code == 422
+
+
+def test_review_is_walked_and_only_then_approved(client):
+    server, c = client
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+    from cytonn_weekly.review import store as review_store
+
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    url = f"/api/review/{week}/digital_payments"
+    assert c.get(url).status_code == 404
+    review = make_review(tamper=True)
+    review.report_type, review.period = "weekly", server.period_of(server.week_of(week))
+    review_store.save_review(review, section="digital_payments", db_path=server.DB)
+    got = c.get(url).json()
+    assert got["flagged"] and got["decision"] is None
+    stale = c.post(url + "/item", json={"run_id": got["run_id"] + 1, "index": 0, "action": "keep"})
+    assert stale.status_code == 409
+    first = got["flagged"][0]
+    after = c.post(url + "/item", json={"run_id": got["run_id"], "index": first["index"], "action": "fix", "text": "wrong price"}).json()
+    assert after["flagged"][0]["resolution"] == "fix_needed"
+    unseen = c.post(url + "/decide", json={"run_id": after["run_id"], "decision": "approved", "flagged": 0})
+    assert unseen.status_code == 409
+    done = c.post(url + "/decide", json={"run_id": after["run_id"], "decision": "approved", "flagged": len(after["flagged"])}).json()
+    assert done["decision"] == "approved"
+    assert c.post(url + "/decide", json={"run_id": done["run_id"], "decision": "rejected"}).status_code == 409
+
+
+def test_sign_in_gates_the_api_and_roles_hold(client, tmp_path, monkeypatch):
+    server, _ = client
+    import accounts
+    import mmf
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-test-secret-test-secret")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("boss@example.com", "Boss")
+    c = TestClient(server.create_app())
+    try:
+        assert c.get("/api/hello").status_code == 401
+        assert c.get("/api/session").json()["user"] is None
+        assert c.post("/api/auth/login", json={"email": "boss@example.com", "password": "wrong-password"}).status_code == 401
+        assert c.post("/api/auth/login", json={"email": "boss@example.com", "password": "a-long-password"}).status_code == 200
+        assert c.get("/api/session").json()["user"]["role"] == "admin"
+        assert c.get("/api/hello").status_code == 200
+        made = c.post("/api/auth/users", json={"email": "r@example.com", "name": "R", "role": "reviewer"})
+        assert made.status_code == 201
+        accounts.make_admin("r@example.com", "R")
+        conn = accounts.database.open_db(accounts.users_db())
+        with conn.transaction():
+            conn.execute("UPDATE users SET role = 'reviewer' WHERE email = 'r@example.com'")
+        conn.close()
+        c.post("/api/auth/login", json={"email": "r@example.com", "password": "a-long-password"})
+        assert c.get("/api/plan/2026-12-11").status_code == 403
+        assert c.get("/api/assignments").status_code == 200
+        assert c.get("/api/downloads").status_code == 200   # read only for a reviewer
+        assert c.get("/api/auth/users").status_code == 403
+    finally:
+        monkeypatch.delenv("CYTONN_REQUIRE_AUTH", raising=False)
+
+
+def test_a_pasted_list_of_focus_titles_is_taken_past_eight(client):
+    server, c = client
+    banks = "\n".join(f"{n}. Bank {n} Earnings Note" for n in range(1, 12))
+    assert server.topic_and_titles("Banks Report\n" + banks) == server.topic_and_titles("Banks Report: " + "; ".join(f"Bank {n} Earnings Note" for n in range(1, 12)) + ";")
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert c.post(f"/api/focus/{week}", json={"text": "Banks Report\n" + banks}).status_code == 200
+    assert len(c.get(f"/api/sources/{week}/focus").json()["pieces"]) >= 11
+
+
+def test_a_focus_draft_is_given_its_topic_and_titles(client, monkeypatch):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    c.post(f"/api/focus/{week}", json={"text": "Banks: KCB; Equity"})
+    seen = []
+
+    class Spec:
+        def build(self, ctx):
+            seen.append(ctx)
+            raise RuntimeError("stop here")
+
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda *a: Spec())
+    server.BUSY.acquire()
+    d = server.Draft("x", "focus", server.week_of(week))
+    server.work(d)
+    assert (seen[0].topic, seen[0].sections) == ("Banks", ("KCB", "Equity")) and d.state == "failed"
+
+
+def test_coming_back_to_a_section_finds_the_running_or_stopped_draft(client):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert c.get(f"/api/last/{week}/focus").json() == {}
+    d = server.Draft("running1", "focus", server.week_of(week))
+    server.DRAFTS[d.id] = d
+    try:
+        assert c.get(f"/api/last/{week}/focus").json() == {"id": "running1"}
+        assert c.get(f"/api/last/{week}/equities").json() == {}
+        d.state, d.error = "failed", {"title": "stopped"}
+        assert c.get(f"/api/last/{week}/focus").json() == {"error": {"title": "stopped"}}
+    finally:
+        del server.DRAFTS[d.id]
+
+
+def test_each_downloaded_word_file_is_listed_and_kept_as_it_was(client, monkeypatch, tmp_path):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    out = tmp_path / "Equities.docx"
+    monkeypatch.setattr(server.weekly_export, "write_weekly_report", lambda *a, **k: out)
+    for text in (b"first", b"second"):
+        out.write_bytes(text)
+        assert c.get(f"/api/download/{week}/equities").content == text
+    files = c.get("/api/downloads").json()["files"]
+    assert [(f["title"], f["week"], f["name"]) for f in files] == [("Equities", week, "Equities.docx")] * 2
+    assert [f["drafted_by"] for f in files] == [""] * 2   # no sign-in here, so no name to give
+    with server._HISTORY_LOCK, server._history_db() as con:
+        con.execute("INSERT INTO drafters VALUES ('equities', ?, 'Jane Doe')", (week,))
+    c.get(f"/api/download/{week}/equities")
+    assert c.get("/api/downloads").json()["files"][0]["drafted_by"] == "Jane Doe"
+    assert [c.get(f"/api/downloads/{f['id']}").content for f in files] == [b"second", b"first"]
+    assert c.get("/api/downloads/nothing").status_code == 404
+
+
+def test_the_chat_starts_on_the_week_assignments_are_for(client):
+    server, c = client
+    first = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert first == server.assignment_friday().isoformat()
+    assert c.get(f"/api/plan/{first}").status_code == 200
+    assert c.get(f"/api/plan/{server.assignment_friday() + timedelta(weeks=1)}").status_code == 422
+
+
+def test_a_rate_already_given_can_be_changed(client):
+    import json
+
+    import mmf
+    from cytonn_weekly.common import atomic
+    from cytonn_weekly.weekly import fund_snip
+
+    _, c = client
+    day = "2026-12-16"
+    c.put(f"/api/mmf/{day}/snip?source=Daily%20Nation", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    folder = mmf.ROOT.parent / "mmf_daily" / day
+    sha = json.loads((folder / "snip.json").read_text())["sha256"]
+    listed = fund_snip.DEFAULT_INCLUDE[0]
+    atomic.write_atomic(folder / f"{sha}.read.json", json.dumps([{"id": 0, "name": listed, "currency": "KES", "rate": "10.10"}]))
+
+    def edit(query, value=""):
+        return c.post(f"/api/mmf/{day}/edit", json={"query": query, "value": value})
+
+    assert edit(listed).json() == {"funds": [{"fund": listed, "currency": "KES", "rate": "10.10", "row": 0}], "view": None}
+    assert edit(listed, "500").status_code == 422
+    assert edit("no such fund", "9").json() == {"funds": [], "view": None}
+    other_day = "2026-12-04"   # an earlier day's paper is kept under its own day
+    c.put(f"/api/mmf/{other_day}/snip?source=Daily%20Nation", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    assert c.get(f"/api/mmf/{other_day}").json()["next"]["kind"] == "read"
+    assert edit(listed, "11.5%").json()["view"] and edit(listed).json()["funds"][0]["rate"] == "11.5"
+    other = c.get(f"/api/mmf/{day}").json()["next"]["fund"]   # a fund typed because the paper lacks it can be changed too
+    c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "9"})
+    assert edit(f"{other} kes", "9.5").json()["view"]
+    assert [f["rate"] for f in edit(f"{other} kes").json()["funds"]] == ["9.5"]
+
+
+def test_each_section_says_who_has_it_this_week(client, tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    import accounts
+    import mmf
+    from fastapi.testclient import TestClient
+
+    server, _ = client
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-test-secret-test-secret")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("jane@example.com", "Jane Doe")
+    accounts.make_admin("sam@example.com", "Sam")
+    accounts.auto_store.set_assignments({"fixed_income": "jane@example.com", "digital_payments": "sam@example.com"}, accounts.users_db())
+    c = TestClient(server.create_app())
+    c.post("/api/auth/login", json={"email": "jane@example.com", "password": "a-long-password"})
+    friday = server.assignment_friday()
+
+    def held(week):
+        return {s["slug"]: (s.get("who"), s.get("mine")) for s in c.get(f"/api/plan/{week}").json()["sections"]}
+
+    now = held(friday)
+    assert now["fixed_income"] == ("Jane", True) and now["digital_payments"] == ("Sam", False) and now["equities"] == (None, None)
+    assert set(held(friday - timedelta(weeks=1)).values()) == {(None, None)}
+
+
+def test_charts_the_tool_cannot_draw_are_asked_for(client):
+    _, c = client
+    week = "2026-12-11"
+
+    def states(section):
+        return {x["key"]: x["state"] for x in c.get(f"/api/charts/{week}/{section}").json()["charts"]}
+
+    assert states("equities") == {"nasi_pe": "needed", "nasi_yield": "needed"}
+    assert set(states("fixed_income").values()) == {"needed"} and states("digital_payments") == {}
+    assert c.put(f"/api/charts/{week}/nasi_pe", content=b"not an image").status_code == 422
+    assert c.put(f"/api/charts/{week}/nope", content=b"x").status_code == 404
+    assert c.put(f"/api/charts/{week}/nasi_pe", content=b"\x89PNG\r\n\x1a\n" + b"0" * 20).status_code == 200
+    assert states("equities")["nasi_pe"] == "uploaded"
+
+
+def test_automatic_work_asks_for_files_drafts_and_tells_the_assigned_analyst(client, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    import accounts
+    import auto
+    import mmf
+    from api.scheduler import NAIROBI_TZ
+    from fastapi.testclient import TestClient
+
+    server, c = client
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    monkeypatch.delenv("CYTONN_INGEST_EMAIL", raising=False)
+    accounts.make_admin("a@example.com", "A")
+    accounts.auto_store.set_assignments({"fixed_income": "a@example.com"}, accounts.users_db())
+    out = []
+    send = lambda to, subject, body, attachments=(), **_: out.append((to, subject)) or True
+    scheduler = auto.build(server, send)
+
+    scheduler.tick(now=datetime(2026, 12, 11, 18, 30, tzinfo=NAIROBI_TZ))   # Friday evening: ask for the files
+    assert [to for to, _ in out if to == ["a@example.com"]], out
+
+    def failing(d):
+        d.state, d.error = "failed", {"title": "no"}
+        server.BUSY.release()
+
+    monkeypatch.setattr(server, "work", failing)
+    monkeypatch.setenv("CYTONN_AUTO_MAX_RETRIES", "1")
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")   # the faked worker never reaches a model
+    monkeypatch.setenv("EXA_API_KEY", "test-key")
+    out.clear()
+    scheduler.tick(now=datetime(2026, 12, 12, 9, 0, tzinfo=NAIROBI_TZ), force=True)
+    assert any("fixed" in subject.lower() and "failed" in subject.lower() for _, subject in out), out
+    assert server.BUSY.acquire(blocking=False)   # the slot was given back
+    server.BUSY.release()
+
+    # links made for the old pages still land somewhere
+    for old, new in (("/tbill-notice", "/?section=tbill"), ("/overview", "/"), ("/reviews/999999", "/")):
+        assert c.get(old, follow_redirects=False).headers["location"] == new
+
+
+def test_sharing_the_main_accounts_means_the_hosted_database(monkeypatch):
+    import accounts
+
+    assert accounts.users_db() is not None   # on this machine: a local file, never the hosted database
+    monkeypatch.setenv("CYTONN_AGENTIC_SHARED_DB", "1")
+    assert accounts.users_db() is None       # None is how the engine says "the configured database"
+
+
+def test_an_automatic_draft_that_works_emails_once_and_is_not_drafted_again(client, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    import accounts
+    import auto
+    import mmf
+    from api.scheduler import NAIROBI_TZ
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+
+    server, _ = client
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    monkeypatch.delenv("CYTONN_INGEST_EMAIL", raising=False)
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")
+    monkeypatch.setenv("EXA_API_KEY", "test-key")
+    accounts.make_admin("a@example.com", "A")
+    accounts.auto_store.set_assignments({"digital_payments": "a@example.com"}, accounts.users_db())
+    out, drafted = [], []
+    scheduler = auto.build(server, lambda to, subject, body, attachments=(), **_: out.append(subject) or True)
+
+    def works(d):
+        review = make_review()
+        review.report_type, review.period = "weekly", server.period_of(d.week)
+        server.review_store.save_review(review, section=d.section, db_path=server.DB)
+        d.state = "done"
+        drafted.append(d.section)
+        server.BUSY.release()
+
+    monkeypatch.setattr(server, "work", works)
+    for hour in (9, 10, 11):
+        scheduler.tick(now=datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ), force=True)
+    assert "digital_payments" in drafted and len(drafted) == len(set(drafted))   # three looks, each section drafted once
+    assert len([s for s in out if "Digital Payments ready for review" in s]) == 1

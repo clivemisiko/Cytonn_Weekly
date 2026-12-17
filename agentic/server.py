@@ -1,0 +1,853 @@
+from __future__ import annotations
+
+import json
+from collections import deque
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, Optional
+
+HERE = Path(__file__).resolve().parent
+# Set before the engine is imported: paths.py reads CYTONN_DATA_DIR at import.  This app keeps its own data folder and its own
+# SQLite file, so the main tool's uploads, reviews and database are never touched, and it never writes to the hosted database
+# whatever .env says.
+os.environ.setdefault("CYTONN_DATA_DIR", str(HERE / "data"))
+if os.environ.get("CYTONN_AGENTIC_SHARED_DB") != "1":   # only the server's compose sets this, to share the main tool's accounts
+    os.environ["CYTONN_DATABASE_URL"] = ""
+    os.environ["CYTONN_REQUIRE_POSTGRES"] = "0"
+sys.path.insert(0, str(HERE.parent / "backend" / "src"))
+sys.path.insert(0, str(HERE))
+
+import httpx  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.responses import RedirectResponse, FileResponse, JSONResponse, Response  # noqa: E402
+from fastapi.concurrency import run_in_threadpool  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+
+from cytonn_weekly import env, paths, report_sections, sections  # noqa: E402
+from cytonn_weekly.agent import read_tools  # noqa: E402
+from cytonn_weekly.agent.tools import ToolContext  # noqa: E402
+from cytonn_weekly.charts import store as chart_store  # noqa: E402
+from cytonn_weekly.weekly import chart_uploads  # noqa: E402
+from cytonn_weekly.common.run_events import (SOURCE_FAILED, SOURCE_FINISHED, SOURCE_STARTED, EventLog, current_observer,  # noqa: E402
+                                              emit, review_counts, user_message)
+from cytonn_weekly.digital_payments.delivery import is_dev_mode_review  # noqa: E402
+from cytonn_weekly.drafting import bedrock, factory, local  # noqa: E402
+from cytonn_weekly.history import weekly as history_weekly  # noqa: E402
+from cytonn_weekly.real_estate import snips as snip_store  # noqa: E402
+from cytonn_weekly.report_sections import DraftContext  # noqa: E402
+from cytonn_weekly.report_types import WEEKLY, normalize_period  # noqa: E402
+from cytonn_weekly.review import store as review_store  # noqa: E402
+from cytonn_weekly.review.model import FLAGGED, NOT_AUTO_VERIFIED  # noqa: E402
+from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E402
+from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
+from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
+from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
+from cytonn_weekly import env  # noqa: E402
+from cytonn_weekly.common import sources as source_store  # noqa: E402
+from cytonn_weekly.focus import review_run as focus_engine  # noqa: E402
+from cytonn_weekly.focus.review_run import clean_sections, clean_topic  # noqa: E402
+from cytonn_weekly.source_pieces import pieces_for  # noqa: E402
+
+import mmf  # noqa: E402
+import notices  # noqa: E402
+import review_chat  # noqa: E402
+import accounts  # noqa: E402
+import auto  # noqa: E402
+from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
+from accounts import assignment_friday  # noqa: E402
+
+log = logging.getLogger("agentic")
+
+DATA = paths.DATA_DIR
+DB = DATA / "agentic.db"
+ROOT = DATA / "inputs" / "weekly"
+SNIPS = DATA / "inputs" / "snips"
+EXPORTS = DATA / "exports"
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+MAX_HISTORY = 800_000   # one conversation's saved page, in characters
+MAX_UPLOAD = 30 * 1024 * 1024   # the main API's limit
+
+# The five sections the assistant drafts, in the issue's order.  "fetches" is what the engine reads by itself for each one.
+SECTIONS: dict[str, dict[str, Any]] = {
+    "fixed_income": {"title": "Fixed Income", "icon": "trend",
+                     "blurb": "T-bills, T-bonds, money markets, Eurobonds and government borrowing.",
+                     "fetches": ["CBK Weekly Bulletin", "CBK auction results and daily rates",
+                                 "Interbank, remittances and Eurobond tables from CBK"]},
+    "equities": {"title": "Equities", "icon": "bars",
+                 "blurb": "NSE indices, turnover, foreign flows, movers and the banks and insurers.",
+                 "fetches": ["NSE daily price list", "CBK exchange rates", "Listed banks' and insurers' own websites"]},
+    "real_estate": {"title": "Real Estate", "icon": "home",
+                    "blurb": "Sector news from your snips, plus the NSE Ibuka REITs.",
+                    "fetches": ["NSE Ibuka REIT prices"]},
+    "digital_payments": {"title": "Digital Payments", "icon": "card",
+                         "blurb": "The payments stocks table, four highlights and the outlook.",
+                         "fetches": ["Prices and forward P/E from Yahoo Finance", "Company investor-relations pages"]},
+    "focus": {"title": "Focus of the Week", "icon": "target",
+              "blurb": "The team's structure and research notes on your topic. You write the text.",
+              "fetches": ["Research on each section of your topic", "The carried disclaimer"]},
+}
+
+
+# --- error cards ------------------------------------------------------------------------------------------------------
+# Every failure the screen shows is one card: what happened, why, what to do, and buttons.  Written here, never a traceback.
+
+def card(title: str, why: str, fix: list[str], *, tone: str = "error", command: str = "",
+         actions: Optional[list[dict[str, str]]] = None) -> dict[str, Any]:
+    return {"title": title, "why": why, "fix": fix, "tone": tone, "command": command, "actions": actions or []}
+
+
+def refuse(status: int, c: dict[str, Any]) -> HTTPException:
+    return HTTPException(status, detail={"card": c})
+
+
+def model_name() -> str:
+    return (os.environ.get(factory.LOCAL_MODEL_ENV_VAR) or "").strip() or local.MODEL
+
+
+def setup_problem() -> Optional[dict[str, Any]]:
+    """Why no draft can start on this machine, as a card, or None.  Checked before every draft."""
+    try:
+        name = factory.provider_name()
+    except ValueError as exc:
+        return card("No drafting model is switched on", str(exc),
+                    ["Open the .env file in the project folder.", "Add the line below (or 'bedrock' for Amazon Bedrock).",
+                     "Restart this app."], command="CYTONN_LLM_PROVIDER=local", actions=[{"label": "Check again", "do": "recheck"}])
+    if name == "local":
+        if not (os.environ.get(local.EXA_KEY_ENV_VAR) or "").strip():
+            return card("Web search is not set up", local.EXA_KEY_MISSING,
+                        ["Add your Exa key to .env as below.", "Restart this app."], command="EXA_API_KEY=<your key>",
+                        actions=[{"label": "Check again", "do": "recheck"}])
+        url = (os.environ.get(local.OLLAMA_URL_ENV_VAR) or local.OLLAMA_URL).rstrip("/")
+        try:
+            got = httpx.get(f"{url}/api/tags", timeout=3).json()
+        except (httpx.HTTPError, ValueError):
+            return card("Ollama isn't answering", f"I knocked on {url} and nothing answered, so I have no model to write with.",
+                        ["Open the Ollama app, or run the command below in a terminal.", "Then press Check again."],
+                        command="ollama serve", actions=[{"label": "Check again", "do": "recheck"}])
+        model = model_name()
+        names = [m.get("name", "") for m in got.get("models", [])]
+        if not any(n == model or n.split(":")[0] == model.split(":")[0] for n in names):
+            return card(f"{model} isn't downloaded yet", "Ollama is running, but the model I draft with is not on this machine.",
+                        ["Run the command below once (it is a few GB).", "Then press Check again."],
+                        command=f"ollama pull {model}", actions=[{"label": "Check again", "do": "recheck"}])
+        return None
+    if name == "bedrock":
+        problem = bedrock.env_problem()
+        return problem and card("Amazon Bedrock isn't set up", problem,
+                                ["Fill in the AWS settings in .env (see .env.example).", "Or switch to the local model with "
+                                 "the line below.", "Restart this app."], command="CYTONN_LLM_PROVIDER=local",
+                                actions=[{"label": "Check again", "do": "recheck"}])
+    return card("Unknown drafting model", f"CYTONN_LLM_PROVIDER is set to {name!r}.", ["Set it to 'local' or 'bedrock'.",
+                "Restart this app."], command="CYTONN_LLM_PROVIDER=local")
+
+
+def failure_card(exc: BaseException, section: str) -> dict[str, Any]:
+    """A draft that stopped, in plain words, with what to do next."""
+    retry = [{"label": "Try again", "do": f"draft:{section}"}, {"label": "Go to all sections", "do": "home"}]
+    if isinstance(exc, local.SearchKeyError):
+        return card("Web search refused the key", str(exc), ["Put a valid Exa key in .env.", "Restart this app, then try again."],
+                    command="EXA_API_KEY=<your key>", actions=retry)
+    text = f"{type(exc).__name__} {exc}"
+    if isinstance(exc, httpx.ConnectError) and ("11434" in text or "ollama" in text.lower()):
+        return card("I lost Ollama mid-draft", "The model stopped answering while I was writing.",
+                    ["Check the Ollama app is still running.", "Try again: everything fetched so far is kept."],
+                    command="ollama serve", actions=retry)
+    if isinstance(exc, httpx.TimeoutException):
+        return card("A source took too long", user_message(exc), ["Check your internet connection.", "Try again in a minute."],
+                    actions=retry)
+    return card("The draft stopped part-way", user_message(exc),
+                ["Try again: a second run often gets past a site that was slow.",
+                 "If it stops at the same place twice, copy this message for whoever maintains the tool."], actions=retry)
+
+
+# --- weeks and readiness ----------------------------------------------------------------------------------------------
+
+def week_of(text: str) -> Week:
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        raise refuse(422, card("That isn't a date I can read", f"{text!r} is not a date like 2026-12-11.",
+                               ["Pick the week from the week menu."], tone="warn"))
+    if day.weekday() != 4:
+        raise refuse(422, card("A week ends on a Friday", f"{day_text(day)} is a {day.strftime('%A')}.",
+                               ["Pick the Friday the week ends on."], tone="warn"))
+    if day > assignment_friday():
+        raise refuse(422, card("That week hasn't started yet", f"The week ending {day_text(day)} is still to come.",
+                               ["Pick this week or an earlier one."], tone="warn"))
+    return Week(day)
+
+
+def section_of(slug: str) -> str:
+    if slug not in SECTIONS:
+        raise refuse(404, card("I don't draft that section", f"{slug!r} is not one of my five sections.",
+                               ["Pick Fixed Income, Equities, Real Estate, Digital Payments or Focus of the Week."], tone="warn",
+                               actions=[{"label": "Show sections", "do": "home"}]))
+    return slug
+
+
+# --- each section's conversations, kept so the analyst can scroll back through earlier weeks ----------------------------------
+
+_HISTORY_LOCK = threading.Lock()
+
+
+def _history_db() -> sqlite3.Connection:
+    con = sqlite3.connect(DATA / "history.db")
+    con.execute("CREATE TABLE IF NOT EXISTS history (cid TEXT PRIMARY KEY, section TEXT NOT NULL, week_label TEXT, "
+                "started TEXT, updated TEXT, html TEXT NOT NULL)")
+    con.execute("CREATE TABLE IF NOT EXISTS drafters (section TEXT NOT NULL, week TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (section, week))")
+    return con
+
+
+
+TOOLS = ("mmf", "tbill", "tbond")   # the pages that are not a weekly section; each keeps its own conversations too
+
+
+def history_key(slug: str) -> str:
+    return slug if slug in TOOLS else section_of(slug)
+
+
+def focus_file(week: Week) -> Path:
+    return DATA / "focus" / f"{week.ending.isoformat()}.json"
+
+
+def focus_of(week: Week) -> dict[str, str]:
+    try:
+        return json.loads(focus_file(week).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+# A results-season Focus has a title per listed bank, more than the engine's 8. Raised here; each title is one more search and write-up.
+focus_engine.MAX_SECTIONS = 20
+_BULLET = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
+
+
+def topic_and_titles(text: str) -> tuple[str, str]:
+    """The topic and the titles (one a line) from a typed or pasted list: split on new lines or semicolons; the first part
+    is the topic, and "topic: first title" works too.  Bullets and list numbers are dropped."""
+    parts = [p for p in (_BULLET.sub("", x).strip() for x in re.split(r"[;\n]", text)) if p]
+    if not parts:
+        return "", ""
+    topic, _, first = parts[0].partition(":")
+    return topic.strip(), "\n".join(t for t in [first.strip(), *parts[1:]] if t)
+
+
+def period_of(week: Week) -> str:
+    return normalize_period(WEEKLY, week.ending.isoformat())
+
+
+def week_status(section: str, week: Week) -> dict[str, Any]:
+    job = {"report_type": WEEKLY, "period": period_of(week), "section": section}
+    ctx = ToolContext(job=job, db_path=DB, root=ROOT, snips_dir=SNIPS)
+    return read_tools.week_status(read_tools.NoParams(), ctx)
+
+
+def _shown(item: dict[str, Any]) -> str:
+    if item["type"] == "table":
+        rows = item.get("rows") or []
+        return f"{len(rows)} row" + ("" if len(rows) == 1 else "s")
+    return "" if item.get("value") in (None, "") else f"{item['value']}{item.get('unit') or ''}"
+
+
+def _form_ask(item: dict[str, Any], why: str, required: bool) -> dict[str, Any]:
+    keep = ("key", "label", "help", "source", "used_in", "unit", "min", "max", "mode", "example", "columns", "fixed_rows")
+    return {"kind": item["type"], "input": item.get("kind", ""), "required": required, "why": why,
+            **{k: item[k] for k in keep if k in item}}
+
+
+def _upload_ask(entry: dict[str, Any], required: bool) -> dict[str, Any]:
+    slot = weekly_inputs.BY_SLUG[entry["key"]]
+    return {"kind": "upload", "key": slot.slug, "label": slot.title, "why": entry["why"], "help": slot.help,
+            "accept": f".{slot.kind}", "multiple": slot.per_day, "fetchable": slot.fetchable, "required": required}
+
+
+def asks_for(section: str, week: Week) -> dict[str, Any]:
+    """What I still need from the analyst for this section and week, in the order I ask it: uploads, then values carried from
+    last week to confirm, then what is typed, then the optional extras."""
+    if section == "focus":   # no uploads or form: only the topic, then (optionally) the team's section titles
+        topic = focus_of(week).get("topic")
+        ask = [] if topic else [{"kind": "topic", "key": "topic", "required": True, "label": "This week's Focus topic",
+                                 "why": "Type the topic. To give your own section titles, paste them after it as a list, one a line."}]
+        return {"asks": ask, "optional": [], "fetched": [], "in_place": [f"Topic: {topic}"] if topic else []}
+    status = week_status(section, week)
+    groups = status["groups"]
+    form = analyst.status(week, ROOT, section) if section in analyst.WORKBOOKS else None
+    items = {i["key"]: i for g in (form or {}).get("groups", []) for i in g["items"]}
+    required, optional = [], []
+    for entry in groups["needs_analyst"]:
+        if entry["kind"] == "upload":
+            required.append(_upload_ask(entry, True))
+        elif entry["key"] in items:
+            required.append(_form_ask(items[entry["key"]], entry["why"], True))
+    confirm = [{"key": e["key"], "label": e["label"], "why": e["why"], "value": _shown(items[e["key"]])}
+               for e in groups["carried_or_suggested"] if e["key"] in items]
+    for entry in groups["optional"]:
+        if entry["kind"] == "upload":
+            optional.append(_upload_ask(entry, False))
+        elif entry["key"] in items:
+            optional.append(_form_ask(items[entry["key"]], entry["why"], False))
+    out = sorted(required, key=lambda a: a["kind"] != "upload")
+    # The analysts' workbook holds most of what would otherwise be typed, so it is asked for first, even where the engine calls it optional.
+    book = next((a for a in optional if a["kind"] == "upload" and a["key"].endswith("workbook")), None)
+    if book:
+        optional.remove(book)
+        out.insert(0, {**book, "lead": True, "why": "Drop it and whatever it holds is filled in from it and not asked again. "
+                       "Skip it and I'll ask for those figures one by one.",
+                       "help": "A figure you type that differs from the workbook is flagged in the draft."})
+    if confirm:
+        out.insert(sum(a["kind"] == "upload" for a in out), {"kind": "confirm", "required": True, "items": confirm,
+                                                            "label": "Values carried from last week"})
+    if section == "real_estate":
+        out.insert(0, {"kind": "snips", "required": False, "label": "Real Estate snips", "sectors": [{"id": sid, **row} for (sid, _), row in zip(snip_store.SECTORS, status.get("snips", []))],
+                       "can_read": _provider() == "bedrock"})
+    return {"asks": out, "optional": optional, "fetched": [e["label"] for e in groups["fetched"]],
+            "in_place": [e["label"] for e in groups["in_place"]]}
+
+
+def _provider() -> str:
+    try:
+        return factory.provider_name()
+    except ValueError:
+        return ""
+
+
+# --- drafts -----------------------------------------------------------------------------------------------------------
+
+@dataclass
+class Draft:
+    id: str
+    section: str
+    week: Week
+    log: EventLog = field(default_factory=EventLog)
+    state: str = "drafting"
+    result: Optional[dict[str, Any]] = None
+    error: Optional[dict[str, Any]] = None
+    by: str = ""   # who asked for it
+    started: float = field(default_factory=time.time)
+    abandoned: bool = False   # its seat was taken over while it hung: whatever it finishes is thrown away
+
+
+DRAFTS: dict[str, Draft] = {}
+# The main tool's own seats: CYTONN_DRAFT_CONCURRENCY drafts at once (default 3), then a queue of CYTONN_DRAFT_QUEUE_MAX (default 20).
+BUSY = threading.BoundedSemaphore(draft_concurrency())
+QUEUE: deque[Draft] = deque()
+QLOCK = threading.Lock()
+
+
+STALE_AFTER = 60 * 60   # as the main tool: a draft this old is stuck
+
+
+def take_over_stale() -> bool:
+    """Every seat is taken: if one has been held past the stale limit, give it up and let the new draft use it.  Python
+    cannot kill the stuck thread, so it is marked and its result is dropped if it ever finishes."""
+    stuck = [d for d in DRAFTS.values() if d.state == "drafting" and not d.abandoned and time.time() - d.started > STALE_AFTER]
+    if not stuck:
+        return False
+    old = min(stuck, key=lambda d: d.started)
+    old.abandoned, old.state = True, "failed"
+    old.error = card("That draft got stuck", "It ran for over an hour without finishing, so I gave its place to another draft.",
+                     ["Ask me to draft it again."], tone="warn")
+    return True
+
+
+def begin(d: Draft) -> None:
+    d.state = "drafting"
+    threading.Thread(target=work, args=(d,), daemon=True).start()
+
+
+def start_next() -> None:
+    """A seat came free: the longest waiting draft takes it."""
+    with QLOCK:
+        while QUEUE and BUSY.acquire(blocking=False):
+            begin(QUEUE.popleft())
+
+
+def _downloads_db() -> sqlite3.Connection:
+    con = _history_db()
+    con.execute("CREATE TABLE IF NOT EXISTS downloads (id TEXT PRIMARY KEY, at TEXT, section TEXT NOT NULL, week TEXT NOT NULL, name TEXT NOT NULL)")
+    if "drafted_by" not in [c[1] for c in con.execute("PRAGMA table_info(downloads)")]:
+        con.execute("ALTER TABLE downloads ADD COLUMN drafted_by TEXT NOT NULL DEFAULT ''")
+    return con
+
+
+def keep_download(section: str, week: Week, path: Path) -> None:
+    """A copy of each Word file handed out, so the Downloads page gives back exactly that version after a redraft."""
+    key = uuid.uuid4().hex
+    (DATA / "downloads").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, DATA / "downloads" / f"{key}.docx")
+    with _HISTORY_LOCK, _downloads_db() as con:
+        rows = con.execute("SELECT DISTINCT name FROM drafters WHERE week = ? AND (section = ? OR ? = 'all') ORDER BY name",
+                           (week.ending.isoformat(), section, section)).fetchall()
+        con.execute("INSERT INTO downloads (id, at, section, week, name, drafted_by) VALUES (?, datetime('now'), ?, ?, ?, ?)",
+                    (key, section, week.ending.isoformat(), path.name, ", ".join(r[0] for r in rows)))
+
+
+def summarize(review: Any) -> dict[str, Any]:
+    def why(item: Any) -> str:
+        if isinstance(item.detail, list) and item.detail:
+            return getattr(item.detail[0], "message", "")
+        return item.detail if isinstance(item.detail, str) else ""
+
+    blocks = review.section.get("blocks", [])
+    return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
+            "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
+            "to_check": [i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED][:15],
+            "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"]}
+
+
+def work(d: Draft) -> None:
+    try:
+        spec = report_sections.spec_for(WEEKLY, d.section)
+        current_observer.set(d.log)
+        if d.section == "fixed_income":
+            fetch_cbk_tables(d.week, d.log)
+        saved = focus_of(d.week) if d.section == "focus" else {}
+        ctx = DraftContext(report_type=WEEKLY, period=period_of(d.week), db_path=DB, week_ending=d.week.ending,
+                           inputs_root=ROOT, on_event=d.log, topic=saved.get("topic"),
+                           sections=tuple(clean_sections(saved["sections"])) if saved.get("sections") else ())
+        review = spec.build(ctx)
+        if d.abandoned:
+            return   # its seat went to another draft while it hung
+        review.report_type, review.period = WEEKLY, ctx.period   # a weekly build knows nothing of report types (api/deps.py stamp)
+        review_store.save_review(review, section=d.section, db_path=DB)
+        chart_store.persist(review)
+        with _HISTORY_LOCK, _history_db() as con:
+            con.execute("INSERT OR REPLACE INTO drafters VALUES (?, ?, ?)", (d.section, d.week.ending.isoformat(), d.by))
+        d.result, d.state = summarize(review), "done"
+    except Exception as exc:  # noqa: BLE001 - every failure becomes a card on the screen
+        log.warning("draft of %s failed: %s: %s", d.section, type(exc).__name__, exc)
+        if not d.abandoned:
+            d.error, d.state = failure_card(exc, d.section), "failed"
+    finally:
+        if not d.abandoned:
+            BUSY.release()
+            start_next()
+
+
+def fetch_cbk_tables(week: Week, on_event: Any = None) -> list[dict[str, Any]]:
+    """The CBK form tables of Fixed Income, as the main tool fetches them when a draft starts.  A table someone typed or
+    confirmed is never replaced; one that cannot be fetched is left for the analyst and said so."""
+    form = analyst.read_form(week, ROOT)
+    done = []
+    for key in fetched_items.FETCHERS:
+        label = analyst.TABLES[key].label
+        if key in form["tables"] and key not in form["unconfirmed"] and form["carried"].get(key, {}).get("from") != analyst.FETCHED:
+            continue
+        emit(on_event, SOURCE_STARTED, label)
+        try:
+            rows, note = fetched_items.fetch(key, week)
+            analyst.fetched(week, key, rows, note, ROOT, DB)
+            history_weekly.record_fetch(week, key, rows, note, DB)
+            done.append({"label": label, "ok": True})
+            emit(on_event, SOURCE_FINISHED, label)
+        except Exception as exc:  # noqa: BLE001 - one table failing leaves the others
+            done.append({"label": label, "ok": False, "detail": user_message(exc)})
+            emit(on_event, SOURCE_FAILED, label, detail=f"not fetched: {user_message(exc)}")
+    return done
+
+
+# --- the app ----------------------------------------------------------------------------------------------------------
+
+def create_app(load_dotenv: bool = True) -> FastAPI:
+    if load_dotenv:
+        env.load_env(quiet=True)
+    DATA.mkdir(parents=True, exist_ok=True)
+    sections.init_db(DB)
+    app = FastAPI(title="Cytonn Weekly Assistant")
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, exc: Exception) -> JSONResponse:
+        log.exception("unexpected error on %s", request.url.path)
+        return JSONResponse({"detail": {"card": card("Something went wrong on my side", user_message(exc),
+                                                     ["Try that again.", "If it keeps happening, restart this app."],
+                                                     actions=[{"label": "Start over", "do": "home"}])}}, status_code=500)
+
+    @app.get("/api/hello")
+    def hello() -> dict[str, Any]:
+        friday = assignment_friday()   # the week assignments and their emails are about
+        weeks = [friday - timedelta(weeks=n) for n in range(8)]
+        name = _provider()
+        return {"provider": name, "model": model_name() if name == "local" else ("Claude on Bedrock" if name == "bedrock" else ""),
+                "dev": name == "local", "problem": setup_problem(),
+                "weeks": [{"value": w.isoformat(), "label": day_text(w)} for w in weeks]}
+
+    @app.get("/api/plan/{week_ending}")
+    def plan(week_ending: str, request: Request) -> dict[str, Any]:
+        """Each section's readiness for the week: what I fetch, what I need, and where its last draft stands."""
+        week = week_of(week_ending)
+        runs = report_sections.latest_runs(DB, WEEKLY, period_of(week))
+        out = []
+        for slug, meta in SECTIONS.items():
+            got = asks_for(slug, week)
+            needs = [a["label"] for a in got["asks"] if a["required"] and not a.get("fetchable")]
+            run = runs.get(slug)
+            hint = ""
+            if slug == "real_estate":
+                snips = next((a for a in got["asks"] if a["kind"] == "snips"), {"sectors": []})
+                if not any(s["confirmed"] for s in snips["sectors"]):
+                    hint = "REITs ready now; send snips for the sector news"
+            out.append({"slug": slug, **meta, "needs": needs, "optional": [a["label"] for a in got["optional"]],
+                        "hint": hint, "drafted": bool(run), "run_id": run and run["run_id"]})
+        if week.ending == assignment_friday():   # assignments are only about this week
+            held = accounts.assignees(request)
+            for s in out:
+                s.update(held.get(s["slug"], {}))
+        order = sorted(out, key=lambda s: (s["drafted"], len(s["needs"])))
+        return {"week_ending": week.ending.isoformat(), "week_label": day_text(week.ending), "sections": out,
+                "suggested": order[0]["slug"]}
+
+    @app.post("/api/prepare/{week_ending}/{section}")
+    def prepare(week_ending: str, section: str) -> dict[str, Any]:
+        """The work I do before asking anything: carry last week's form forward and fetch what the engine can fetch."""
+        week, section = week_of(week_ending), section_of(section)
+        done: list[dict[str, Any]] = []
+        problems: list[dict[str, Any]] = []
+        if section in analyst.WORKBOOKS:
+            try:
+                analyst.carry_forward(week, ROOT, DB)
+                done.append({"label": "Last week's figures carried forward, waiting for you to confirm", "ok": True})
+            except weekly_inputs.InputError:
+                pass   # nothing to carry (the first week on this machine, or already carried): nothing to say
+        bulletin = weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN]
+        if section in bulletin.sections and not _received(week, bulletin.slug):
+            try:
+                data, url = cbk_bulletin.fetch_bulletin(week.ending)
+                weekly_inputs.store(week, bulletin.slug, data, url.rsplit("/", 1)[-1], ROOT, fetched_from=url, db_path=DB)
+                done.append({"label": "CBK Weekly Bulletin fetched from centralbank.go.ke", "ok": True})
+            except LookupError:
+                problems.append(card("CBK hasn't published this week's bulletin yet",
+                                     f"I looked on centralbank.go.ke for the bulletin of {day_text(week.ending)} and it isn't there.",
+                                     ["CBK usually posts it on Friday afternoon: try again later.",
+                                      "Or upload the PDF if you already have it."], tone="warn",
+                                     actions=[{"label": "Upload it", "do": f"upload:{bulletin.slug}"},
+                                              {"label": "Try again", "do": "prepare"}]))
+            except weekly_inputs.InputError as exc:
+                problems.append(card("CBK's file didn't read as the Weekly Bulletin", str(exc),
+                                     ["Upload the bulletin yourself."], tone="warn",
+                                     actions=[{"label": "Upload it", "do": f"upload:{bulletin.slug}"}]))
+            except Exception as exc:  # noqa: BLE001 - shown to the analyst
+                problems.append(card("I couldn't reach CBK", user_message(exc),
+                                     ["Check your internet connection and try again.", "Or upload the bulletin yourself."],
+                                     tone="warn", actions=[{"label": "Try again", "do": "prepare"},
+                                                           {"label": "Upload it", "do": f"upload:{bulletin.slug}"}]))
+        if section == "fixed_income":
+            for got in fetch_cbk_tables(week):
+                if got["ok"]:
+                    done.append({"label": f"{got['label']} fetched from CBK", "ok": True})
+                else:
+                    problems.append(card(f"{got['label']}: not fetched", got["detail"],
+                                         ["I'll ask you to type it instead, or the draft marks it missing."], tone="warn"))
+        return {"done": done, "problems": problems, **asks_for(section, week)}
+
+    @app.post("/api/focus/{week_ending}")
+    async def focus(week_ending: str, request: Request) -> dict[str, Any]:
+        week = week_of(week_ending)
+        topic, titles = topic_and_titles(str((await request.json()).get("text", "")))
+        try:
+            saved = {"topic": clean_topic(topic), "sections": titles}
+            if titles:
+                clean_sections(titles)
+        except ValueError as exc:
+            raise refuse(422, card("I can't use that topic", str(exc).capitalize() + ".", ["Type the topic again."], tone="warn"))
+        focus_file(week).parent.mkdir(parents=True, exist_ok=True)
+        focus_file(week).write_text(json.dumps(saved), encoding="utf-8")
+        return asks_for("focus", week)
+
+    def pieces(week: Week, section: str) -> list[Any]:
+        saved = focus_of(week)
+        titles = clean_sections(saved["sections"]) if section == "focus" and saved.get("sections") else []
+        if section == "real_estate":
+            return []   # written from the snips, nothing is searched
+        return pieces_for(WEEKLY, period_of(week), section, sections=titles, today=week.ending) or []
+
+    @app.get("/api/sources/{week_ending}/{section}")
+    def list_sources(week_ending: str, section: str) -> dict[str, Any]:
+        week = week_of(week_ending)
+        return {"reads": _provider() == "bedrock",
+                "pieces": [{"subject": p.subject, "sources": len(source_store.list_for(p.subject, p.end))} for p in pieces(week, section_of(section))]}
+
+    @app.post("/api/sources/{week_ending}/{section}")
+    async def add_source(week_ending: str, section: str, request: Request) -> dict[str, Any]:
+        week, body = week_of(week_ending), await request.json()
+        piece = next((p for p in pieces(week, section_of(section)) if p.subject == body.get("subject")), None)
+        if piece is None:
+            raise refuse(422, card("I don't know which part that link is for", "Pick one of the parts I listed.", ["Type its number."], tone="warn"))
+        try:
+            added = await run_in_threadpool(source_store.fetch_page, str(body.get("url", "")), piece.subject, piece.end)
+        except source_store.SourceError as exc:
+            raise refuse(422, card("I couldn't take that link", str(exc), ["Check the address and paste it again."], tone="warn"))
+        return {"host": added.meta().get("host", ""), "subject": piece.subject, "reads": _provider() == "bedrock"}
+
+    @app.get("/api/asks/{week_ending}/{section}")
+    def asks(week_ending: str, section: str) -> dict[str, Any]:
+        return asks_for(section_of(section), week_of(week_ending))
+
+    @app.post("/api/upload/{week_ending}/{slot}")
+    async def upload(week_ending: str, slot: str, request: Request, filename: str = "") -> dict[str, Any]:
+        week = week_of(week_ending)
+        data = await request.body()
+        name = filename or "the file"
+        if len(data) > MAX_UPLOAD:
+            raise refuse(413, card(f"{name} is too big", f"It is {len(data) / 1048576:.1f} MB; I take up to 30 MB.",
+                                   ["Check it is the right file.", "Save it smaller and send it again."], tone="warn"))
+        try:
+            entry = weekly_inputs.store(week, slot, data, filename, ROOT, db_path=DB)
+        except weekly_inputs.InputError as exc:
+            raise refuse(422, card(f"I couldn't use {name}", str(exc),
+                                   ["Check it is this week's file, as the team saves it.", "Send the right one with the + button."],
+                                   tone="warn"))
+        note = "" if entry["matches"] else (entry.get("note") or "It looks like it is for another week.")
+        return {"ok": True, "stored": entry["stored_name"], "note": note}
+
+    @app.get("/api/charts/{week_ending}/{section}")
+    def charts(week_ending: str, section: str) -> dict[str, Any]:
+        """The section's charts: drawn by the tool, uploaded by the team, or still needed for the Word file."""
+        week, section = week_of(week_ending), section_of(section)
+        review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
+        blocks = review.section.get("blocks", []) if review else []
+        drawn = {b["caption"] for b in blocks if b.get("kind") == "chart" and b.get("status") == "drawn"}
+        out = []
+        for s in chart_uploads.slots():
+            if s["section"] == section:
+                state = "uploaded" if chart_uploads.image(week, s["key"], ROOT) else "drawn" if s["caption"] in drawn else "needed"
+                out.append({"key": s["key"], "title": s["title"], "state": state})
+        return {"charts": out}
+
+    @app.put("/api/charts/{week_ending}/{key}")
+    async def put_chart(week_ending: str, key: str, request: Request) -> dict[str, Any]:
+        week = week_of(week_ending)
+        if key not in chart_uploads.KEYS:
+            raise refuse(404, card("I don't know that chart", f"{key!r} is not one of the report's charts.", ["Draft the section again."], tone="warn"))
+        data = await request.body()
+        try:
+            chart_uploads.store(week, key, data, ROOT)
+        except weekly_inputs.InputError as exc:
+            raise refuse(422, card("I couldn't use that image", str(exc), ["Save the chart as a PNG or JPEG under 5 MB and send it again."], tone="warn"))
+        return {"ok": True}
+
+    @app.post("/api/form/{week_ending}")
+    async def form(week_ending: str, request: Request) -> dict[str, Any]:
+        week = week_of(week_ending)
+        body = await request.json()
+        changes = {k: body.get(k) for k in ("fields", "tables", "confirm") if body.get(k)}
+        try:
+            analyst.save_form(week, changes, ROOT, DB)
+        except weekly_inputs.InputError as exc:
+            lines = str(exc).splitlines()
+            raise refuse(422, card("That value didn't pass my checks", lines[0], lines[1:] + ["Correct it and send it again."],
+                                   tone="warn"))
+        return {"ok": True}
+
+    @app.post("/api/snip/{week_ending}/{sector}")
+    async def snip(week_ending: str, sector: str, request: Request, filename: str = "") -> dict[str, Any]:
+        week = week_of(week_ending)
+        data = await request.body()
+        try:
+            entry = snip_store.add(week.ending, sector, filename, data, SNIPS)
+        except snip_store.SnipError as exc:
+            raise refuse(422, card(f"I couldn't keep {filename or 'that snip'}", str(exc), ["Send another file."], tone="warn"))
+        if _provider() != "bedrock":
+            return {"hash": entry["hash"], "text": None,
+                    "note": "Kept. Reading a snip needs the production model (Bedrock); with the local model this sector "
+                            "stays out of the draft."}
+        provider = factory.get_narrative_provider()
+        try:
+            if entry.get("kind") == "pdf":
+                pages, ocr_pages = snip_store.pdf_pages(week.ending, entry["hash"], SNIPS)
+                found = [p for chunk in snip_store.pdf_chunks(pages)
+                         for p in provider.read_pdf_passages(snip_store.LABELS[sector], chunk)]
+                passages, dropped = snip_store.check_passages(found, pages)
+                snip_store.pdf_reading(week.ending, entry["hash"], {"passages": passages, "dropped": dropped,
+                                                                   "ocr_pages": ocr_pages}, SNIPS)
+                text = "\n\n".join(f"Page {p['page']}: {p['quote']}" for p in passages)
+            else:
+                image, media = snip_store.image_bytes(week.ending, entry["hash"], SNIPS)
+                text = provider.read_snip(image, media)
+                snip_store.reading(week.ending, entry["hash"], text, SNIPS)
+        except Exception as exc:  # noqa: BLE001 - kept, unread: the analyst can retry or move on
+            raise refuse(502, card("I kept the snip but couldn't read it", user_message(exc),
+                                   ["Send it again in a minute.", "Or carry on: an unread snip stays out of the draft."],
+                                   tone="warn"))
+        return {"hash": entry["hash"], "text": text[:4000], "note": ""}
+
+    @app.post("/api/snip/{week_ending}/{h}/confirm")
+    def confirm_snip(week_ending: str, h: str) -> dict[str, Any]:
+        week = week_of(week_ending)
+        try:
+            snip_store.confirm(week.ending, h, SNIPS)
+        except snip_store.SnipError as exc:
+            raise refuse(422, card("I couldn't confirm that snip", str(exc), ["Upload it again."], tone="warn"))
+        return {"ok": True}
+
+    @app.post("/api/draft/{week_ending}/{section}")
+    def draft(week_ending: str, section: str, request: Request) -> dict[str, Any]:
+        week, section = week_of(week_ending), section_of(section)
+        problem = setup_problem()
+        if problem:
+            raise refuse(409, problem)
+        same = next((d for d in DRAFTS.values() if d.state in ("drafting", "queued") and d.section == section and d.week.ending == week.ending), None)
+        if same:
+            return {"id": same.id, "already": True}   # a second click on the same draft: follow the one running or waiting
+        d = Draft(id=uuid.uuid4().hex, section=section, week=week, by=accounts.user_name(request))
+        with QLOCK:
+            if BUSY.acquire(blocking=False):
+                DRAFTS[d.id] = d
+                begin(d)
+                return {"id": d.id}
+            if take_over_stale():
+                DRAFTS[d.id] = d
+                begin(d)
+                return {"id": d.id}
+            if len(QUEUE) >= draft_queue_max():
+                raise refuse(429, card("The drafting queue is full", f"{len(QUEUE)} drafts are already waiting for a seat.",
+                                       ["Try again in a few minutes."], tone="info", actions=[{"label": "Try again", "do": f"draft:{section}"}]))
+            d.state = "queued"
+            DRAFTS[d.id] = d
+            QUEUE.append(d)
+            return {"id": d.id, "queued": True, "position": len(QUEUE)}
+
+    @app.post("/api/history/{section}/{cid}")
+    async def save_history(section: str, cid: str, request: Request) -> dict[str, Any]:
+        history_key(section)
+        body = await request.json()
+        html = str(body.get("html", ""))
+        if not re.fullmatch(r"[a-z0-9]{8,40}", cid) or len(html) > MAX_HISTORY:
+            raise refuse(422, card("I couldn't keep this conversation", "It is too long to save as one piece, so it won't "
+                                   "show in this section's history.", ["Start a new chat for the next piece of work."], tone="info"))
+        with _HISTORY_LOCK, _history_db() as con:
+            con.execute("INSERT INTO history (cid, section, week_label, started, updated, html) VALUES (?, ?, ?, ?, datetime('now'), ?) "
+                        "ON CONFLICT(cid) DO UPDATE SET html = excluded.html, updated = excluded.updated",
+                        (cid, section, str(body.get("week_label", ""))[:60], str(body.get("started", ""))[:40], html))
+        return {"ok": True}
+
+    @app.get("/api/history/{section}")
+    def read_history(section: str, exclude: str = "") -> dict[str, Any]:
+        history_key(section)
+        with _HISTORY_LOCK, _history_db() as con:
+            rows = con.execute("SELECT cid, week_label, started, html FROM history WHERE section = ? AND cid != ? ORDER BY started, updated",
+                               (section, exclude)).fetchall()
+        return {"conversations": [{"cid": c, "week_label": w, "started": st, "html": h} for c, w, st, h in rows]}
+
+    @app.get("/api/active")
+    def active() -> dict[str, Any]:
+        """The draft running now, so a reloaded page can follow it again."""
+        d = next((d for d in DRAFTS.values() if d.state in ("drafting", "queued")), None)
+        return {"id": d.id, "section": d.section, "week": d.week.ending.isoformat()} if d else {}
+
+    @app.get("/api/last/{week_ending}/{section}")
+    def last_draft(week_ending: str, section: str) -> dict[str, Any]:
+        """What an analyst coming back to a section should see: the draft still running, why the last one stopped, or the
+        saved draft."""
+        week, section = week_of(week_ending), section_of(section)
+        d = next((d for d in reversed(list(DRAFTS.values())) if d.section == section and d.week.ending == week.ending), None)
+        if d and d.state in ("drafting", "queued"):
+            return {"id": d.id}
+        if d and d.state == "failed":
+            return {"error": d.error}
+        review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
+        return {"result": summarize(review)} if review else {}
+
+    @app.get("/api/draft/{draft_id}")
+    def draft_state(draft_id: str, after: int = 0) -> dict[str, Any]:
+        d = DRAFTS.get(draft_id)
+        if d is None:
+            raise refuse(404, card("I lost track of that draft", "This app was restarted while it was running, and I only "
+                                   "follow drafts in memory.", ["Ask me to draft the section again."],
+                                   actions=[{"label": "Start over", "do": "home"}]))
+        events = [e.to_dict() for e in d.log.events if e.seq > after]
+        ahead = list(QUEUE).index(d) if d in QUEUE else 0
+        return {"state": d.state, "ahead": ahead, "events": events, "result": d.result, "error": d.error}
+
+    @app.get("/api/download/{week_ending}/{section}")
+    def download(week_ending: str, section: str) -> FileResponse:
+        week, section = week_of(week_ending), None if section == "all" else section_of(section)
+        try:
+            path = weekly_export.write_weekly_report(DB, period_of(week), EXPORTS, section=section, inputs_root=ROOT)
+        except weekly_export.ExportNotAllowed as exc:
+            raise refuse(409, card("There's nothing to download yet", str(exc), ["Draft the section first."], tone="warn",
+                                   actions=[{"label": "Draft it", "do": f"draft:{section}"}]))
+        keep_download(section or "all", week, path)
+        return FileResponse(path, filename=path.name, media_type=DOCX)
+
+    @app.get("/api/downloads")
+    def downloads() -> dict[str, Any]:
+        with _HISTORY_LOCK, _downloads_db() as con:
+            rows = con.execute("SELECT id, at, section, week, name, drafted_by FROM downloads ORDER BY at DESC, rowid DESC").fetchall()
+        files = [{"id": i, "at": f"{at.replace(' ', 'T')}Z", "title": SECTIONS[s]["title"] if s in SECTIONS else "Whole report",
+                  "week": w, "name": n, "drafted_by": by} for i, at, s, w, n, by in rows]
+        # every day's MMF ranking, so an earlier day can be downloaded again
+        files += [{"id": f"mmf-{m['day']}", "at": m.get("generated_at") or f"{m['day']}T00:00:00Z", "title": "MMF ranking", "week": m["day"],
+                   "name": f"MMF Ranking {date.fromisoformat(m['day']).strftime('%d %B %Y').lstrip('0')}.pdf", "drafted_by": ""}
+                  for m in mmf.mmf_daily.history(mmf.ROOT)]
+        return {"files": sorted(files, key=lambda f: f["at"], reverse=True)}
+
+    @app.get("/api/downloads/{key}")
+    def downloaded(key: str) -> Response:
+        if key.startswith("mmf-"):
+            try:
+                day = date.fromisoformat(key[4:])
+            except ValueError:
+                day = None
+            data = day and mmf.mmf_daily.pdf(day, mmf.ROOT)
+            if not data:
+                raise refuse(404, card("I can't find that ranking", "No ranking was made for that day.", ["Make it again from the MMF ranking page."], tone="info"))
+            name = f"MMF Ranking {day.strftime('%d %B %Y').lstrip('0')}.pdf"
+            return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        with _HISTORY_LOCK, _downloads_db() as con:
+            row = con.execute("SELECT name FROM downloads WHERE id = ?", (key,)).fetchone()
+        if not row or not (DATA / "downloads" / f"{key}.docx").is_file():
+            raise refuse(404, card("I can't find that file", "It is no longer kept on this machine.", ["Download the section again."], tone="info"))
+        return FileResponse(DATA / "downloads" / f"{key}.docx", filename=row[0], media_type=DOCX)
+
+    def where(week_ending: str, section: str) -> tuple[str, str]:
+        return section_of(section), period_of(week_of(week_ending))
+
+    review_chat.register(app, card, refuse, where, lambda: DB,
+                         lambda request, review, decision: decision == "approved" and auto.approved(sys.modules[__name__], review))
+
+    # links in emails and bookmarks made for the old pages
+    def to(page: str) -> Any:
+        return lambda: RedirectResponse(page)
+
+    for old, new in (("/overview", "/"), ("/assignments", "/"), ("/mmf-ranking", "/?section=mmf"), ("/tbill-notice", "/?section=tbill"),
+                     ("/tbond-notice", "/?section=tbond")):
+        app.get(old)(to(new))
+
+    @app.get("/reviews/{run_id}")
+    def old_review(run_id: int) -> RedirectResponse:
+        try:
+            review = review_store.load_review(run_id, db_path=DB)
+        except KeyError:
+            return RedirectResponse("/")
+        return RedirectResponse(f"/?section={review.section.get('section', 'digital_payments')}&week={review.period.rsplit(' ', 1)[-1]}")
+    accounts.register(app, HERE / "static" / "index.html")
+
+    auto.start(sys.modules[__name__], threading.Event())
+    mmf.register(app, card, refuse, lambda e: card("I couldn't read that snip", f"The reader couldn't get a fund table out of it ({user_message(e)}).", ["Send a clearer, tighter crop of just the table."], actions=[{"label": "Reload", "do": "reload"}]))
+    notices.register(app, card, refuse, user_message)
+    if notices.watching():
+        notices.start_watch(threading.Event())
+    app.mount("/", StaticFiles(directory=HERE / "static", html=True), name="static")
+    return app
+
+
+def _received(week: Week, slug: str) -> bool:
+    return any(s["slug"] == slug and s["received"] for s in weekly_inputs.status(week, ROOT)["slots"])
+
+
+def __getattr__(name: str) -> Any:   # uvicorn server:app builds the app on first use, so importing this file loads no .env
+    if name == "app":
+        env.load_env(quiet=True)   # here, not in create_app, so tests never read a real .env; a blank database URL set above still wins
+        globals()["app"] = create_app()
+        return globals()["app"]
+    raise AttributeError(name)

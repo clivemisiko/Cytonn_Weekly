@@ -21,7 +21,6 @@ from cytonn_weekly.weekly.week import Week, latest_friday
 from api import inbox_ingest
 from api.notice_watch import NoticeWatcher
 from api.notify import notify_drafts_late, notify_section_request, notify_source_gaps, notify_unassigned_sections
-from api.section_requirements import required_files
 from api.deps import Deps, provider_problem
 from api.runs import ACTIVE
 from api.schemas import RunRequest
@@ -203,6 +202,8 @@ class AutoScheduler:
         ingest_fn: Optional[Callable[..., dict[str, Any]]] = None,
     ) -> None:
         self._deps = deps
+        # where accounts and assignments are kept, when that is not where reviews are (the assistant)
+        self._people = deps.people_db if hasattr(deps, "people_db") else getattr(deps, "db_path", None)
         self._now_fn = now_fn or (lambda: datetime.now(NAIROBI_TZ))
         self._ingest_fn = ingest_fn or inbox_ingest.ingest_week
         self._lock = threading.Lock()
@@ -306,8 +307,8 @@ class AutoScheduler:
         return missing
 
     def _request_emails(self, week: Week, period: str, local_now: datetime) -> None:
-        """From the Friday request time to the end of the window: ask each assigned analyst for the files, remind them on
-        Saturday while any are missing, and ask the reviewers to assign every section nobody has."""
+        """From the Friday request time to the end of the window: remind each assigned analyst to draft, and again on
+        Saturday while there is no draft, and ask the reviewers to assign every section nobody has."""
         req_h, req_m = (int(x) for x in str(schedule_settings()["request_fri"]).split(":"))
         start = datetime(week.ending.year, week.ending.month, week.ending.day, req_h, req_m, tzinfo=NAIROBI_TZ)
         if local_now < start or local_now > self._window_bounds(week.ending)[3]:
@@ -315,8 +316,8 @@ class AutoScheduler:
         root = self._deps.root
         state = load_assign_state(root, week)
         reviews = latest_runs(self._deps.db_path, WEEKLY, period)
-        assigned = {a["slug"]: (a["current_analyst"] or "").lower() for a in auto_store.list_assignments(self._deps.db_path)}
-        users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(self._deps.db_path)}
+        assigned = {a["slug"]: (a["current_analyst"] or "").lower() for a in auto_store.list_assignments(self._people)}
+        users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(self._people)}
         saturday = week.ending + timedelta(days=1)
         due = [f"{h:02d}:{m:02d}" for h, m in reminder_times()
                if local_now >= datetime(saturday.year, saturday.month, saturday.day, h, m, tzinfo=NAIROBI_TZ)]
@@ -330,17 +331,12 @@ class AutoScheduler:
             if user is None:
                 unassigned.append(spec.title)
                 continue
-            if not required_files(spec.slug):
-                continue
-            missing = self._missing_sources(spec.slug, week, analyst_only=True)
-            if not missing:
-                continue
             first = spec.slug not in state["requested"]
             if not first and not due:
                 continue
             sent = notify_section_request(
-                analyst=user, section_title=spec.title, missing=missing, period=period,
-                intake_address=inbox_ingest.intake_address(), reminder=not first, send_email=self._deps.send_email,
+                analyst=user, section_title=spec.title, slug=spec.slug, period=period,
+                reminder=not first, send_email=self._deps.send_email,
             )
             if sent and first:
                 state["requested"][spec.slug] = local_now.isoformat(timespec="seconds")
@@ -349,7 +345,7 @@ class AutoScheduler:
             state["reminded"][key] = local_now.isoformat(timespec="seconds")
             changed = True
         if unassigned and "reviewers_asked" not in state:
-            if notify_unassigned_sections(self._deps.db_path, period=period, titles=unassigned, send_email=self._deps.send_email):
+            if notify_unassigned_sections(self._people, period=period, titles=unassigned, send_email=self._deps.send_email):
                 state["reviewers_asked"] = local_now.isoformat(timespec="seconds")
                 changed = True
         if changed:
@@ -374,7 +370,7 @@ class AutoScheduler:
                 gaps[spec.slug] = {"title": spec.title, "missing": missing}
         if not gaps:
             return
-        sent = notify_source_gaps(self._deps.db_path, period=period, gaps=gaps, send_email=self._deps.send_email)
+        sent = notify_source_gaps(self._people, period=period, gaps=gaps, send_email=self._deps.send_email)
         if sent:  # an unsent alert is tried again on the next tick
             atomic.write_atomic(marker, json.dumps({"sent_at": local_now.isoformat(timespec="seconds"), "gaps": gaps}, indent=1))
         else:
@@ -403,7 +399,7 @@ class AutoScheduler:
             }
         if not late:
             return
-        sent = notify_drafts_late(self._deps.db_path, period=period, late=late, send_email=self._deps.send_email)
+        sent = notify_drafts_late(self._people, period=period, late=late, send_email=self._deps.send_email)
         if sent:  # an unsent alert is tried again on the next tick
             atomic.write_atomic(marker, json.dumps({"sent_at": local_now.isoformat(timespec="seconds"), "late": late}, indent=1))
         else:
