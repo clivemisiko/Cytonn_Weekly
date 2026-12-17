@@ -243,6 +243,9 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
     assert c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "maybe"}).status_code == 422
     ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "please leave it out"}).json()["next"]
     assert ask["kind"] == "missing_rate" and ask["left"] > 1 and len(ask["funds"]) == ask["left"]
+    assert c.post(f"/api/mmf/{day}/add", json={"fund": "Handmade Money Market Fund", "currency": "XYZ", "rate": "9"}).status_code == 422
+    added = c.post(f"/api/mmf/{day}/add", json={"fund": "Handmade Money Market Fund", "currency": "KES", "rate": "9.5%"})
+    assert added.status_code == 200 and added.json()["kes"] >= 1
     first = ask["fund"]
     todo = c.get(f"/api/mmf/{day}").json()["todo"]
     assert [i["kind"] for i in todo] == ["missing_rate"] * len(todo) and len({i["id"] for i in todo}) == len(todo)

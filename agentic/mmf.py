@@ -101,7 +101,7 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
 
     HINT = {"cell": "Type it again, or say “ignore” to leave that row out.", "duplicate": "Type the number of the row to ignore.",
             "new_fund": "Say “add”, “leave out”, or “same as” and a listed fund.",
-            "missing_rate": "Type the percentage, or say “not in today's paper”."}
+            "missing_rate": "Type the percentage, or say “not in today's paper”.", "add": "Check the name, the currency and the rate, then add it again."}
 
     def refused(exc: InputError, kind: str) -> Exception:
         return refuse(422, card("That didn't pass my checks", str(exc), [HINT.get(kind, "Try again.")], tone="warn"))
@@ -264,6 +264,16 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
         except InputError as exc:
             raise refused(exc, "cell")
         return {"funds": [{**fund, "rate": value}], "view": view(when)}
+
+    @app.post("/api/mmf/{day}/add")
+    async def add(day: str, request: Request) -> dict[str, Any]:
+        """A fund typed in by hand for this day alone: the paper does not carry it and the fund list is left as it is."""
+        when, body = day_of(day), await request.json()
+        try:
+            keep(when, typed=[{"fund": str(body.get("fund", "")), "rate": str(body.get("rate", "")).rstrip("% "), "currency": body.get("currency")}])
+        except InputError as exc:
+            raise refused(exc, "add")
+        return view(when)
 
     @app.post("/api/mmf/{day}/generate")
     def make(day: str) -> dict[str, Any]:
