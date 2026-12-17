@@ -21,7 +21,6 @@ from cytonn_weekly.weekly.week import Week, latest_friday
 from api import inbox_ingest
 from api.notice_watch import NoticeWatcher
 from api.notify import notify_drafts_late, notify_section_request, notify_source_gaps, notify_unassigned_sections
-from api.section_requirements import required_files
 from api.deps import Deps, provider_problem
 from api.runs import ACTIVE
 from api.schemas import RunRequest
@@ -308,8 +307,8 @@ class AutoScheduler:
         return missing
 
     def _request_emails(self, week: Week, period: str, local_now: datetime) -> None:
-        """From the Friday request time to the end of the window: ask each assigned analyst for the files, remind them on
-        Saturday while any are missing, and ask the reviewers to assign every section nobody has."""
+        """From the Friday request time to the end of the window: remind each assigned analyst to draft, and again on
+        Saturday while there is no draft, and ask the reviewers to assign every section nobody has."""
         req_h, req_m = (int(x) for x in str(schedule_settings()["request_fri"]).split(":"))
         start = datetime(week.ending.year, week.ending.month, week.ending.day, req_h, req_m, tzinfo=NAIROBI_TZ)
         if local_now < start or local_now > self._window_bounds(week.ending)[3]:
@@ -332,17 +331,12 @@ class AutoScheduler:
             if user is None:
                 unassigned.append(spec.title)
                 continue
-            if not required_files(spec.slug):
-                continue
-            missing = self._missing_sources(spec.slug, week, analyst_only=True)
-            if not missing:
-                continue
             first = spec.slug not in state["requested"]
             if not first and not due:
                 continue
             sent = notify_section_request(
-                analyst=user, section_title=spec.title, missing=missing, period=period,
-                intake_address=inbox_ingest.intake_address(), reminder=not first, send_email=self._deps.send_email,
+                analyst=user, section_title=spec.title, slug=spec.slug, period=period,
+                reminder=not first, send_email=self._deps.send_email,
             )
             if sent and first:
                 state["requested"][spec.slug] = local_now.isoformat(timespec="seconds")

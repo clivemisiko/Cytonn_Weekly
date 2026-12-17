@@ -405,33 +405,23 @@ def notify_auction_notice(
     return send_plain_email(to, subject, "\n".join(lines), attachments=[docx_path])
 
 
+def _section_link(slug: str) -> str:
+    return f"{app_base_url()}/?section={slug}"
+
+
 def notify_section_assigned(
     *,
     analyst: dict[str, str],
     section_title: str,
-    required: list[str],
-    writes_own: bool = False,
+    slug: str,
     period: str,
-    intake_address: str,
     assigned_by: str,
     send_email: Optional[SendEmailFn] = None,
 ) -> bool:
-    """Tell an analyst, as soon as a reviewer assigns them, which section is theirs and which files it needs."""
+    """Tell an analyst, as soon as a reviewer assigns them, which section is theirs, with a link to it."""
     subject = f"[Cytonn Weekly] You are assigned {section_title} ({period or 'Weekly'})"
-    lines = [f"Hi {analyst['name']},", "", f"{assigned_by} has assigned you the {section_title} section for {period or 'this week'}.", ""]
-    if required:
-        lines.append("Please send these files:")
-        lines.extend(f"  - {item}" for item in required)
-        lines.append("")
-        if intake_address:
-            lines.append(f"Email them, attachments included, to {intake_address}. The draft starts as soon as they arrive.")
-        else:
-            lines.append("Upload them in the app. The draft starts as soon as they arrive.")
-    elif writes_own:
-        lines.append(f"You write this section yourself; the tool only gathers research notes for you. Open the app to see them: {app_base_url()}/overview")
-    else:
-        lines.append("You need not send any files: the tool fetches this section's sources and drafts it. You will be emailed when the draft is ready to review.")
-    lines.extend(["", "-- Cytonn Weekly"])
+    lines = [f"Hi {analyst['name']},", "", f"{assigned_by} has assigned you the {section_title} section for {period or 'this week'}.", "",
+             "Open it here and draft the report when you are ready:", _section_link(slug), "", "-- Cytonn Weekly"]
     sender = send_email or send_plain_email
     return bool(sender([analyst["email"]], subject, "\n".join(lines)))
 
@@ -440,21 +430,17 @@ def notify_section_request(
     *,
     analyst: dict[str, str],
     section_title: str,
-    missing: list[str],
+    slug: str,
     period: str,
-    intake_address: str,
     reminder: bool,
     send_email: Optional[SendEmailFn] = None,
 ) -> bool:
-    """The Friday request, or a Saturday reminder, to an analyst whose section still lacks files."""
+    """The Friday reminder to draft a section, or a Saturday one while it still has no draft."""
     label = period or "this week"
-    subject = f"[Cytonn Weekly] {'Reminder: ' if reminder else ''}files needed for {section_title} ({label})"
-    lines = [f"Hi {analyst['name']},", "", f"{section_title} for {label} is still waiting for:" if reminder
-             else f"Please send the files for {section_title} for {label}:", ""]
-    lines.extend(f"  - {item}" for item in missing)
-    lines.append("")
-    lines.append(f"Email them, attachments included, to {intake_address}." if intake_address else "Upload them in the app.")
-    lines.extend(["The draft starts as soon as they all arrive.", "", "-- Cytonn Weekly"])
+    subject = f"[Cytonn Weekly] {'Reminder: ' if reminder else ''}time to draft {section_title} ({label})"
+    lines = [f"Hi {analyst['name']},", "", f"{section_title} for {label} has not been drafted yet." if reminder
+             else f"It is time to draft {section_title} for {label}.", "",
+             "Open it here and draft it:", _section_link(slug), "", "-- Cytonn Weekly"]
     sender = send_email or send_plain_email
     return bool(sender([analyst["email"]], subject, "\n".join(lines)))
 

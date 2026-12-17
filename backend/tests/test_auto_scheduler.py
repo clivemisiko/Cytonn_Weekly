@@ -21,7 +21,7 @@ from tests.review_helpers import ROWS, TODAY, FakeProvider, LocalFakeProvider, m
 
 PW = "correct-horse-1"
 REAL_DP = dp_run.build_digital_payments_review
-ASSIGNMENT_MAIL = ("You are assigned", "files needed for", "Please assign sections")
+ASSIGNMENT_MAIL = ("You are assigned", "time to draft", "Please assign sections")
 
 
 def _seed_users(db_path: Path) -> None:
@@ -406,7 +406,7 @@ def test_friday_request_saturday_reminders_and_unassigned_ask(env, monkeypatch):
 
     scheduler._request_emails(week, "Week ending 2026-12-11", at(11, 18, 0))
     to_eq = [m for m in sent if m[0] == ["eq@cytonn.com"]]
-    assert len(to_eq) == 1 and "files needed for Equities" in to_eq[0][1] and "Reminder" not in to_eq[0][1]
+    assert len(to_eq) == 1 and "time to draft Equities" in to_eq[0][1] and "Reminder" not in to_eq[0][1] and "section=equities" in to_eq[0][2]
     asked = [m for m in sent if "Please assign sections" in m[1]]
     assert len(asked) == 1 and "Fixed Income" in asked[0][2] and "Equities" not in asked[0][2] and "Focus" not in asked[0][2]
 

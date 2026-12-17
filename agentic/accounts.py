@@ -64,7 +64,7 @@ def assignees(request: Request) -> dict[str, dict[str, Any]]:
 
 def assigned_mail(name: str, title: str, friday: str, link: str) -> tuple[str, str]:
     return (f"[Cytonn Weekly] {title} is yours for the week ending {friday}",
-            f"Hi {name},\n\n{title} is assigned to you for the week ending {friday}.\n\nOpen the draft page:\n{link}\n\n-- Cytonn Weekly")
+            f"Hi {name},\n\n{title} is assigned to you for the week ending {friday}.\n\nOpen it here and draft the report when you are ready:\n{link}\n\n-- Cytonn Weekly")
 
 
 def register(app: Any, index: Path) -> None:

@@ -48,7 +48,7 @@ def test_reviewer_assigns_and_the_analyst_is_emailed_at_once(env):
     assert len(sent) == 1
     to, subject, body = sent[0]
     assert to == ["eq@cytonn.com"] and "Equities" in subject
-    assert "Rita Reviewer" in body and "workbook" in body.lower()
+    assert "Rita Reviewer" in body and "?section=equities" in body and "workbook" not in body.lower() and "forward" not in body.lower()
 
     sent.clear()   # the same assignment again sends nothing
     client.put("/api/assignments", headers=headers, json={"assignments": {"equities": "eq@cytonn.com"}})
@@ -108,21 +108,6 @@ def test_reviewer_is_refused_on_every_other_api_area(env, monkeypatch, require_a
     assert client.get("/api/config", headers=_admin_headers(client)).status_code == 200
 
 
-def test_a_section_with_no_files_is_not_described_as_analyst_written_unless_it_is(env):
-    client, app, db_path, _, _ = env
-    sent: list[tuple[list[str], str, str]] = []
-    app.state.auto_scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
-    _add_reviewer(db_path)
-    headers = _headers(client, "rev@cytonn.com")
-    got = client.get("/api/assignments", headers=headers).json()
-    assert got["writes_own"] == ["focus"] and got["required"]["digital_payments"] == []
-    client.put("/api/assignments", headers=headers, json={"assignments": {"digital_payments": "dp@cytonn.com", "focus": "eq@cytonn.com"}})
-    bodies = {m[0][0]: m[2] for m in sent}
-    assert "need not send any files" in bodies["dp@cytonn.com"]
-    assert "Open the app" not in bodies["dp@cytonn.com"]
-    assert "write this section yourself" in bodies["eq@cytonn.com"]
-
-
 def _saved_dp_review(db_path, provider=None):
     from cytonn_weekly.review import store as review_store
     from tests.review_helpers import make_review
@@ -174,7 +159,7 @@ def test_no_email_for_a_dev_draft_or_an_unassigned_section(env):
     assert sent == []
 
 
-def test_fixed_income_asks_for_its_workbook_but_never_for_the_bulletin(env):
+def test_an_assignment_email_links_to_the_section_and_asks_for_no_files(env):
     client, app, db_path, _, _ = env
     sent: list = []
     app.state.auto_scheduler._deps.send_email = lambda to, subject, body, **kw: sent.append((to, subject, body)) or True
@@ -183,8 +168,8 @@ def test_fixed_income_asks_for_its_workbook_but_never_for_the_bulletin(env):
     assert client.get("/api/assignments", headers=headers).json()["required"]["fixed_income"] == ["Fixed income workbook"]
     client.put("/api/assignments", headers=headers, json={"assignments": {"fixed_income": "fi@cytonn.com", "equities": "eq@cytonn.com"}})
     bodies = {m[0][0]: m[2] for m in sent}
-    assert "Fixed income workbook" in bodies["fi@cytonn.com"] and "Bulletin" not in bodies["fi@cytonn.com"]
-    assert "Bulletin" not in bodies["eq@cytonn.com"] and "workbook" in bodies["eq@cytonn.com"].lower()
+    assert "?section=fixed_income" in bodies["fi@cytonn.com"] and "?section=equities" in bodies["eq@cytonn.com"]
+    assert all("workbook" not in body.lower() and "Bulletin" not in body for body in bodies.values())
     assert all("nestaai" not in body and "/overview" not in body for body in bodies.values())
 
 
