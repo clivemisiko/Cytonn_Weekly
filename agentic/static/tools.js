@@ -58,6 +58,7 @@ function mmfNext(v) {
   const a = v.next;
   if (a.kind === "snip") return mmfSnipCard();
   if (a.kind === "read") return mmfRead();
+  if (["cell", "duplicate", "new_fund", "missing_rate"].includes(a.kind)) return mmfBoard(v);
   if (a.kind === "cell") {
     const read = [a.name || "no name", a.currency || "no currency", a.rate ? `${a.rate}%` : "no rate"].join(", ");
     return toolSay(p(`I couldn't read the ${a.missing} on row ${a.row}. I have: ${read}. What is the ${a.missing}? Type it, or say “ignore” to leave the row out.`));
@@ -83,6 +84,54 @@ function mmfNext(v) {
     return suggest("Make the ranking");
   }
   return mmfResult(v);
+}
+
+// Everything still open on one card, the way the old page showed it: type rates down the column, press a button for a decision.
+function mmfBoard(v) {
+  const still = current();
+  const card = el("div", { class: "card board" });
+  toolSay(p("Here is everything to settle before the ranking. Do it on this card in any order, or type an answer below as before."), card);
+  const send = async (items) => {
+    try {
+      const got = await api(`/api/mmf/${S.day}/fix`, json("POST", { items }));
+      if (!still()) return;
+      S.mmf = got.view;
+      if (got.view.todo.length) return draw(got.view.todo, got.errors);
+      card.remove();
+      mmfNext(got.view);
+    } catch (err) { if (still()) fail(err); }
+  };
+  const draw = (todo, errors = {}) => {
+    const typed = [];
+    const rate = (item, label) => {
+      const input = el("input", { type: "text", inputmode: "decimal", placeholder: "Rate %", size: "7", "aria-label": `${label}: rate` });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); send([{ id: item.id, value: input.value.trim() }]); } });
+      typed.push(() => input.value.trim() && { id: item.id, value: input.value.trim() });
+      return input;
+    };
+    const btn = (text, item, value, cls = "ghost") => el("button", { type: "button", class: cls, onclick: () => send([{ id: item.id, value }]) }, text);
+    const row = (item, label, ...controls) => el("div", { class: "board-row" }, el("span", { class: "board-name" }, label), ...controls,
+      errors[item.id] ? el("small", { class: "board-err", role: "alert" }, errors[item.id]) : null);
+    const rows = todo.map((i) => {
+      if (i.kind === "cell") {
+        const what = `Row ${i.row}: ${i.name || "no name"}`;
+        const ctl = i.missing === "currency" ? [btn("USD", i, "USD"), btn("KES", i, "KES")] : [rate(i, what)];
+        return row(i, `${what} (${i.missing} unreadable)`, ...ctl, btn("Ignore row", i, "ignore"));
+      }
+      if (i.kind === "duplicate") return row(i, `${i.fund} is on the page twice`, ...i.rows.map((r) => btn(`Ignore row ${r.id} (${r.rate}%)`, i, String(r.id))));
+      if (i.kind === "new_fund") {
+        return row(i, `${i.name} · ${i.currency === "USD" ? "USD" : "KES"} ${i.rate}% · not on your list`, btn("Add to list", i, "add"), btn("Leave out", i, "leave out"),
+          ...(i.maybe ? [btn(`Same as ${i.maybe}`, i, `same as ${i.maybe}`)] : []));
+      }
+      return row(i, `${i.fund} · ${i.currency} · on your list, not in the paper`, rate(i, i.fund), btn("Not in today's paper", i, "not in today's paper"));
+    });
+    const missing = todo.filter((i) => i.kind === "missing_rate");
+    card.replaceChildren(el("h3", {}, "To settle"), ...rows,
+      el("div", { class: "actions" },
+        el("button", { type: "button", class: "primary", onclick: () => { const items = typed.map((f) => f()).filter(Boolean); if (items.length) send(items); } }, "Save the rates I typed"),
+        missing.length > 1 ? btn(`None of the ${missing.length} missing funds are in the paper`, missing[0], "none") : null));
+  };
+  draw(v.todo);
 }
 
 function mmfSnipCard() {

@@ -42,27 +42,35 @@ def likely_match(name: str, listed: list[str]) -> str | None:
                  or (re.match(r"[A-Z]{2,3}\b", n) and "".join(w[0] for w in words[:len(n.split()[0])]).upper() == n.split()[0])), None)
 
 
+def items(s: dict[str, Any]) -> list[dict[str, Any]]:
+    """Everything still open once the page is read, in the order I ask it, each with an id the board can send back."""
+    out: list[dict[str, Any]] = []
+    for r in s["rows"]:
+        if r["unresolved"]:
+            out.append({"kind": "cell", "id": f"cell:{r['id']}", "row": r["id"], "missing": r["unresolved"][0], "name": r["name"], "currency": r["currency"], "rate": r["rate"]})
+    for fund in s["duplicates"]:
+        out.append({"kind": "duplicate", "id": f"dup:{fund}", "fund": fund,
+                    "rows": [{"id": r["id"], "rate": r["rate"]} for r in s["rows"] if r["duplicate"] and (r["list_name"] or r["name"]) == fund]})
+    seen = set()
+    for r in s["rows"]:
+        if r["group"] in ("new", "new_usd") and (r["name"], r["currency"]) not in seen:
+            seen.add((r["name"], r["currency"]))
+            listed = s["settings"]["include_usd" if r["currency"] == "USD" else "include"]
+            out.append({"kind": "new_fund", "id": f"new:{r['name']}|{r['currency']}", "name": r["name"], "currency": r["currency"], "rate": r["rate"],
+                        "listed": listed, "maybe": likely_match(r["name"], listed)})
+    for f in s["not_on_page"]:
+        out.append({"kind": "missing_rate", "id": f"miss:{f['fund']}|{f['currency']}", **f, "left": len(s["not_on_page"]),
+                    "funds": [f"{g['fund']} ({g['currency']})" for g in s["not_on_page"]]})
+    return out
+
+
 def next_ask(s: dict[str, Any]) -> dict[str, Any]:
-    """The one thing still open, in the order I ask: the snip, an unreadable cell, a repeated fund, a fund not on the list, a listed fund the paper lacks."""
+    """The one thing still open: the snip, the reading, then the first of the open items."""
     if not s["image"]:
         return {"kind": "snip"}
     if not s["read"]:
         return {"kind": "read"}
-    for r in s["rows"]:
-        if r["unresolved"]:
-            return {"kind": "cell", "row": r["id"], "missing": r["unresolved"][0], "name": r["name"], "currency": r["currency"], "rate": r["rate"]}
-    if s["duplicates"]:
-        fund = s["duplicates"][0]
-        return {"kind": "duplicate", "fund": fund,
-                "rows": [{"id": r["id"], "rate": r["rate"]} for r in s["rows"] if r["duplicate"] and (r["list_name"] or r["name"]) == fund]}
-    for r in s["rows"]:
-        if r["group"] in ("new", "new_usd"):
-            listed = s["settings"]["include_usd" if r["currency"] == "USD" else "include"]
-            return {"kind": "new_fund", "name": r["name"], "currency": r["currency"], "rate": r["rate"], "listed": listed,
-                    "maybe": likely_match(r["name"], listed)}
-    if s["not_on_page"]:
-        return {"kind": "missing_rate", **s["not_on_page"][0], "left": len(s["not_on_page"]), "funds": [f"{f['fund']} ({f['currency']})" for f in s["not_on_page"]]}
-    return {"kind": "done" if s["ranking"] else "ready"}
+    return (items(s) or [{"kind": "done" if s["ranking"] else "ready"}])[0]
 
 
 def find_funds(day: date, query: str) -> list[dict[str, Any]]:
@@ -81,7 +89,7 @@ def view(day: date) -> dict[str, Any]:
     reading = READS.get(day.isoformat())
     return {"day": day.isoformat(), "day_label": f"{day.strftime('%A')} {day.day} {day.strftime('%B %Y')}",
             "source": (s["image"] or {}).get("source", ""), "read": s["read"], "kes": s["kes"], "usd": s["usd"], "ranking": s["ranking"],
-            "next": next_ask(s), "reading": reading and {"state": reading["state"], "seconds": int(time.time() - reading["t0"]), "error": reading.get("error")}}
+            "next": next_ask(s), "todo": items(s) if s["read"] else [], "reading": reading and {"state": reading["state"], "seconds": int(time.time() - reading["t0"]), "error": reading.get("error")}}
 
 
 def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exception], failure: Callable[[Exception], dict]) -> None:
@@ -150,6 +158,65 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
                 threading.Thread(target=work, daemon=True).start()
         return view(when)
 
+    def apply(when: date, ask: dict[str, Any], value: str) -> None:
+        kind, low = ask["kind"], value.lower()
+        if kind == "cell":
+            rid = str(ask["row"])
+            if says(value, "skip"):
+                keep(when, {rid: {"ignore": True}})
+            elif ask["missing"] == "currency":
+                cur = _currency(value) or next((c for w, c in (("usd", "USD"), ("dollar", "USD"), ("$", "USD"), ("kes", "KES"), ("ksh", "KES"), ("shilling", "KES")) if w in low), None)
+                if not cur:
+                    raise InputError("Say USD or KES.")
+                keep(when, {rid: {"currency": cur}})
+            elif ask["missing"] == "rate":
+                keep(when, {rid: {"rate": number(value) or value.rstrip("% ")}})
+            else:
+                keep(when, {rid: {ask["missing"]: value.rstrip("% ")}})
+        elif kind == "duplicate":
+            ids = [str(r["id"]) for r in ask["rows"]]
+            pick = number(value)
+            if pick not in ids:
+                raise InputError(f"Say which row to ignore: {' or '.join(ids)}.")
+            keep(when, {pick: {"ignore": True}})
+        elif kind == "new_fund":
+            cur = ask["currency"] or "KES"
+            named = after_same(value) or (plain(value) if any(match_key(n) == match_key(value) for n in ask["listed"]) else None)
+            if named is not None:
+                target = next((n for n in ask["listed"] if match_key(n) == match_key(named)), None)
+                if not target:
+                    raise InputError(f"{named!r} is not on the list of funds.")
+                fund_snip.decide(ask["name"], "alias", to=target, root=ROOT, currency=cur)
+            elif says(value, "skip"):
+                fund_snip.decide(ask["name"], "exclude", root=ROOT, currency=cur)
+            elif says(value, "add"):
+                if ask.get("maybe") and plain(value) in ("yes", "yeah", "ok", "okay", "sure"):   # a plain yes to my suggestion
+                    fund_snip.decide(ask["name"], "alias", to=ask["maybe"], root=ROOT, currency=cur)
+                else:
+                    fund_snip.decide(ask["name"], "include", root=ROOT, currency=cur)
+            else:
+                raise InputError("Say “add”, “leave out”, or “same as” and the fund's name on the list.")
+        elif kind == "missing_rate":
+            missing = mmf_daily.state(when, ROOT)["not_on_page"]
+            # a fund named in the sentence ("Ndovu 10.47", "ndovu's rate is 10.47"); with no name it is the one asked about
+            named = [f for f in missing if f["fund"].split()[0].lower() in plain(value)]
+            if len(named) > 1 and "usd" in low:
+                named = [f for f in named if f["currency"] == "USD"]
+            if says(value, "all") and not named:
+                keep(when, absent=[{"fund": f["fund"], "currency": f["currency"]} for f in missing])
+            else:
+                if not named and re.search(r"[a-z]{3,}", re.sub(r"not in today.?s paper|absent|not there|skip|rate|is|%", "", low)) and not says(value, "absent"):
+                    raise InputError(f"I couldn't tell which fund that is. The ones waiting: {', '.join(f['fund'] for f in missing)}.")
+                fund = (named or [{"fund": ask["fund"], "currency": ask["currency"]}])[0]
+                if says(value, "absent"):
+                    keep(when, absent=[{"fund": fund["fund"], "currency": fund["currency"]}])
+                elif number(value):
+                    keep(when, typed=[{"fund": fund["fund"], "rate": number(value), "currency": fund["currency"]}])
+                else:
+                    raise InputError("Type the percentage, like “Ndovu 10.47”, or say “not in today's paper”.")
+        else:
+            raise InputError("There is nothing waiting for an answer.")
+
     @app.post("/api/mmf/{day}/answer")
     async def answer(day: str, request: Request) -> dict[str, Any]:
         when, body = day_of(day), await request.json()
@@ -157,68 +224,26 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
         if body.get("kind") != ask["kind"]:
             raise refuse(409, card("That question has already been answered", "The page was showing an older question.",
                                    ["I'll ask the current one."], tone="info"))
-        kind, low = ask["kind"], value.lower()
         try:
-            if kind == "cell":
-                rid = str(ask["row"])
-                if says(value, "skip"):
-                    keep(when, {rid: {"ignore": True}})
-                elif ask["missing"] == "currency":
-                    cur = _currency(value) or next((c for w, c in (("usd", "USD"), ("dollar", "USD"), ("$", "USD"), ("kes", "KES"), ("ksh", "KES"), ("shilling", "KES")) if w in low), None)
-                    if not cur:
-                        raise InputError("Say USD or KES.")
-                    keep(when, {rid: {"currency": cur}})
-                elif ask["missing"] == "rate":
-                    keep(when, {rid: {"rate": number(value) or value.rstrip("% ")}})
-                else:
-                    keep(when, {rid: {ask["missing"]: value.rstrip("% ")}})
-            elif kind == "duplicate":
-                ids = [str(r["id"]) for r in ask["rows"]]
-                pick = number(value)
-                if pick not in ids:
-                    raise InputError(f"Say which row to ignore: {' or '.join(ids)}.")
-                keep(when, {pick: {"ignore": True}})
-            elif kind == "new_fund":
-                cur = ask["currency"] or "KES"
-                named = after_same(value) or (plain(value) if any(match_key(n) == match_key(value) for n in ask["listed"]) else None)
-                if named is not None:
-                    target = next((n for n in ask["listed"] if match_key(n) == match_key(named)), None)
-                    if not target:
-                        raise InputError(f"{named!r} is not on the list of funds.")
-                    fund_snip.decide(ask["name"], "alias", to=target, root=ROOT, currency=cur)
-                elif says(value, "skip"):
-                    fund_snip.decide(ask["name"], "exclude", root=ROOT, currency=cur)
-                elif says(value, "add"):
-                    if ask.get("maybe") and plain(value) in ("yes", "yeah", "ok", "okay", "sure"):   # a plain yes to my suggestion
-                        fund_snip.decide(ask["name"], "alias", to=ask["maybe"], root=ROOT, currency=cur)
-                    else:
-                        fund_snip.decide(ask["name"], "include", root=ROOT, currency=cur)
-                else:
-                    raise InputError("Say “add”, “leave out”, or “same as” and the fund's name on the list.")
-            elif kind == "missing_rate":
-                missing = mmf_daily.state(when, ROOT)["not_on_page"]
-                # a fund named in the sentence ("Ndovu 10.47", "ndovu's rate is 10.47"); with no name it is the one asked about
-                named = [f for f in missing if f["fund"].split()[0].lower() in plain(value)]
-                if len(named) > 1 and "usd" in low:
-                    named = [f for f in named if f["currency"] == "USD"]
-                if says(value, "all") and not named:
-                    keep(when, absent=[{"fund": f["fund"], "currency": f["currency"]} for f in missing])
-                else:
-                    if not named and re.search(r"[a-z]{3,}", re.sub(r"not in today.?s paper|absent|not there|skip|rate|is|%", "", low)) and not says(value, "absent"):
-                        raise InputError(f"I couldn't tell which fund that is. The ones waiting: {', '.join(f['fund'] for f in missing)}.")
-                    fund = (named or [{"fund": ask["fund"], "currency": ask["currency"]}])[0]
-                    if says(value, "absent"):
-                        keep(when, absent=[{"fund": fund["fund"], "currency": fund["currency"]}])
-                    elif number(value):
-                        keep(when, typed=[{"fund": fund["fund"], "rate": number(value), "currency": fund["currency"]}])
-                    else:
-                        raise InputError("Type the percentage, like “Ndovu 10.47”, or say “not in today's paper”.")
-            else:
-                raise InputError("There is nothing waiting for an answer.")
+            apply(when, ask, value)
         except InputError as exc:
-            raise refused(exc, kind)
+            raise refused(exc, ask["kind"])
         return view(when)
 
+    @app.post("/api/mmf/{day}/fix")
+    async def fix(day: str, request: Request) -> dict[str, Any]:
+        """Several answers at once, from the board: each names an open item by its id; one that fails is reported and the rest still count."""
+        when, body = day_of(day), await request.json()
+        errors: dict[str, str] = {}
+        for given in body.get("items", []):
+            ask = next((i for i in items(mmf_daily.state(when, ROOT)) if i["id"] == given.get("id")), None)
+            if ask is None:
+                continue
+            try:
+                apply(when, ask, str(given.get("value", "")).strip())
+            except InputError as exc:
+                errors[ask["id"]] = str(exc)
+        return {"view": view(when), "errors": errors}
     @app.post("/api/mmf/{day}/edit")
     async def change(day: str, request: Request) -> dict[str, Any]:
         """Change a rate already given: with no value, or when the words name more than one fund, only say which funds they are."""

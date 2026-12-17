@@ -244,6 +244,12 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
     ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "new_fund", "value": "please leave it out"}).json()["next"]
     assert ask["kind"] == "missing_rate" and ask["left"] > 1 and len(ask["funds"]) == ask["left"]
     first = ask["fund"]
+    todo = c.get(f"/api/mmf/{day}").json()["todo"]
+    assert [i["kind"] for i in todo] == ["missing_rate"] * len(todo) and len({i["id"] for i in todo}) == len(todo)
+    batch = c.post(f"/api/mmf/{day}/fix", json={"items": [{"id": todo[0]["id"], "value": "12.5"}, {"id": todo[1]["id"], "value": "not a rate"}, {"id": "nope", "value": "1"}]}).json()
+    assert list(batch["errors"]) == [todo[1]["id"]] and len(batch["view"]["todo"]) == len(todo) - 1
+    ask = batch["view"]["next"]
+    first = ask["fund"]
     unknown = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "qwertyuiop is 10.47"})
     assert unknown.status_code == 422
     ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": f"{first.split()[0].lower()}'s rate is 10.47"}).json()["next"]
