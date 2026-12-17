@@ -66,12 +66,17 @@ function mmfNext(v) {
     return toolSay(p(`${a.fund} is on the page more than once: ${a.rows.map((r) => `row ${r.id} (${r.rate}%)`).join(" and ")}. Which row should I ignore? Type its number.`));
   }
   if (a.kind === "new_fund") {
-    toolSay(p(`“${a.name}” (${a.currency}, ${a.rate}%) isn't on your list. Say “add” to put it on the list, “leave out” to skip it for good, or “same as” and the name of the listed fund it is.`));
-    return suggest("leave out");
+    const read = `${a.currency === "USD" ? "a USD fund" : "a shilling fund"} read at ${a.rate}%`;
+    toolSay(p(`“${a.name}” (${read}) isn't on your list yet. Say “add” to put it on the list, “leave out” to skip it for good, or “same as” and the name of the listed fund it is.`),
+      ...(a.maybe ? [p(`It may be ${a.maybe}: send “same as ${a.maybe}” if so.`)] : []));
+    return suggest(a.maybe ? `same as ${a.maybe}` : "leave out");
   }
   if (a.kind === "missing_rate") {
-    const more = a.left > 1 ? ` ${a.left - 1} more after this.` : "";
-    return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “not in today's paper”.${more}`));
+    if (a.left > 1) {
+      toolSay(p(`${a.left} funds on your list aren't in today's paper: ${a.funds.join(", ")}. If none of them are there, say “none are in today's paper”. Or type the rate for ${a.fund}, or say “not in today's paper” for it alone.`));
+      return suggest("none are in today's paper");
+    }
+    return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “not in today's paper”.`));
   }
   if (a.kind === "ready") {
     toolSay(p(`Everything is in: ${plural(v.kes, "shilling fund")} and ${plural(v.usd, "USD fund")}. Shall I make the ranking?`));
