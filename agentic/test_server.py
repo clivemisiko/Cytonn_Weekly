@@ -603,3 +603,13 @@ def test_an_automatic_draft_that_works_emails_once_and_is_not_drafted_again(clie
         scheduler.tick(now=datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ), force=True)
     assert "digital_payments" in drafted and len(drafted) == len(set(drafted))   # three looks, each section drafted once
     assert len([s for s in out if "Digital Payments ready for review" in s]) == 1
+
+
+def test_the_result_carries_what_the_draft_noticed(client):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+
+    server, _ = client
+    review = make_review()
+    review.section["warnings"] = ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11", {"not": "text"}]
+    assert server.summarize(review)["notes"] == ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11"]

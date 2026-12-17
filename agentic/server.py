@@ -402,7 +402,8 @@ def summarize(review: Any) -> dict[str, Any]:
     return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
             "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
             "to_check": [i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED][:15],
-            "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"]}
+            "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"],
+            "notes": [w for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
 
 
 def work(d: Draft) -> None:

@@ -740,6 +740,8 @@ function result(slug, r) {
       el("ul", {}, r.flagged.map((f) => el("li", {}, el("b", {}, f.ref), f.why ? `: ${f.why}` : "")))) : null,
     r.missing.length ? el("details", {}, el("summary", {}, `Parts I couldn't write (${r.missing.length})`),
       el("ul", {}, r.missing.map((m) => el("li", {}, el("b", {}, m.title), m.reason ? `: ${m.reason}` : "")))) : null,
+    r.notes?.length ? el("details", { open: "" }, el("summary", {}, `What I noticed while drafting (${r.notes.length})`),
+      el("ul", {}, r.notes.map((n) => el("li", {}, n)))) : null,
     r.to_check.length ? el("details", {}, el("summary", {}, "Not auto-verified: read these yourself"),
       el("ul", {}, r.to_check.map((t) => el("li", {}, t)))) : null,
     el("div", { class: "actions" },
