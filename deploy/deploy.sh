@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pull and restart api and web from ghcr.io. Usage: ./deploy.sh [tag]   (default latest; sha-<commit> to roll back)
+# Pull and restart api, web and agentic from ghcr.io. Usage: ./deploy.sh [tag]   (default latest; sha-<commit> to roll back)
 set -euo pipefail
 
 # Works from a flat copy (deploy.sh beside docker-compose.yml) or a clone (deploy/deploy.sh).
@@ -17,8 +17,9 @@ fi
 export IMAGE_TAG="${1:-latest}"
 compose=(docker compose -f docker-compose.yml -f "$server")
 
-"${compose[@]}" pull api web
-# Only api and web: the proxy is not recreated, so its certificate and login stay as they are.
-"${compose[@]}" up -d api web
+mkdir -p agentic-data   # where the assistant keeps its drafts; made by this user so the container can write to it
+"${compose[@]}" pull api web agentic
+# Only these three: the proxy is not recreated, so its certificate and login stay as they are.
+"${compose[@]}" up -d api web agentic
 docker image prune -f
 "${compose[@]}" ps
