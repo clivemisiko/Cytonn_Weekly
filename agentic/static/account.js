@@ -53,6 +53,9 @@ function signInPage(noAccounts) {
     "Sign in", async (v) => {
       const got = await api("/api/auth/login", json("POST", v));
       sessionStorage.setItem("cwa-toast", `Signed in as ${got.user.name}`);
+      sessionStorage.setItem("cwa-arrive", "1");
+      $(".auth").classList.add("leaving");
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) await new Promise((r) => setTimeout(r, 420));
       location.assign(location.pathname === "/set-password" ? "/" : location.href);
     },
     el("button", { type: "button", class: "auth-link", onclick: forgotPage }, "Forgot your password?"));
@@ -197,6 +200,7 @@ async function enter() {
   if (location.pathname === "/set-password" && token) return setPasswordPage(token);
   if (!s.user) return signInPage(s.no_accounts);
   ME = s.user;
+  if (sessionStorage.getItem("cwa-arrive")) { sessionStorage.removeItem("cwa-arrive"); $(".shell").classList.add("arriving"); }
   if (ME.role === "reviewer") return assignmentsPage();
   accountMenu();
   await boot();
