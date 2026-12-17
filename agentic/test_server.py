@@ -1,4 +1,5 @@
 import os
+import time
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -114,7 +115,7 @@ def test_a_finished_draft_is_filed_under_its_week_and_downloads(client, monkeypa
     assert res.status_code == 200 and res.content[:2] == b"PK"
 
 
-def test_a_second_click_follows_the_running_draft(client, monkeypatch):
+def test_a_second_click_follows_the_draft_and_a_full_house_queues(client, monkeypatch):
     import threading
     from types import SimpleNamespace
 
@@ -127,17 +128,27 @@ def test_a_second_click_follows_the_running_draft(client, monkeypatch):
 
     monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=build))
     monkeypatch.setattr(server, "setup_problem", lambda: None)
+    monkeypatch.setattr(server, "BUSY", threading.BoundedSemaphore(1))   # one seat and one place in the queue
+    monkeypatch.setattr(server, "draft_queue_max", lambda: 1)
     week = friday()
     first = c.post(f"/api/draft/{week}/digital_payments").json()
     try:
         again = c.post(f"/api/draft/{week}/digital_payments").json()
         assert again == {"id": first["id"], "already": True}
-        other = c.post(f"/api/draft/{week}/equities")
-        card = other.json()["detail"]["card"]
-        assert other.status_code == 409 and card["actions"][0]["do"].startswith(f"watch:{first['id']}:digital_payments:")
+        waiting = c.post(f"/api/draft/{week}/equities").json()
+        assert waiting["queued"] and waiting["position"] == 1
+        assert c.post(f"/api/draft/{week}/equities").json() == {"id": waiting["id"], "already": True}
+        state = c.get(f"/api/draft/{waiting['id']}").json()
+        assert state["state"] == "queued" and state["ahead"] == 0
+        full = c.post(f"/api/draft/{week}/real_estate")
+        assert full.status_code == 429 and "queue is full" in full.json()["detail"]["card"]["title"]
         assert c.get("/api/active").json()["id"] == first["id"]
     finally:
         gate.set()
+    deadline = time.time() + 10
+    while c.get(f"/api/draft/{waiting['id']}").json()["state"] != "failed" and time.time() < deadline:
+        time.sleep(0.1)
+    assert c.get(f"/api/draft/{waiting['id']}").json()["state"] == "failed"   # the seat freed, the waiting draft ran
 
 
 def test_the_fixed_income_workbook_is_asked_for_first(client):

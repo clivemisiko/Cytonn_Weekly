@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import deque
 import logging
 import os
 import re
@@ -61,6 +62,7 @@ import notices  # noqa: E402
 import review_chat  # noqa: E402
 import accounts  # noqa: E402
 import auto  # noqa: E402
+from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
 from accounts import assignment_friday  # noqa: E402
 
 log = logging.getLogger("agentic")
@@ -333,8 +335,22 @@ class Draft:
 
 
 DRAFTS: dict[str, Draft] = {}
-# One draft at a time unless CYTONN_DRAFT_SLOTS says otherwise: the local model runs on the processor, a hosted one can take several.
-BUSY = threading.BoundedSemaphore(max(1, int(os.environ.get("CYTONN_DRAFT_SLOTS", "").strip() or 1)))
+# The main tool's own seats: CYTONN_DRAFT_CONCURRENCY drafts at once (default 3), then a queue of CYTONN_DRAFT_QUEUE_MAX (default 20).
+BUSY = threading.BoundedSemaphore(draft_concurrency())
+QUEUE: deque[Draft] = deque()
+QLOCK = threading.Lock()
+
+
+def begin(d: Draft) -> None:
+    d.state = "drafting"
+    threading.Thread(target=work, args=(d,), daemon=True).start()
+
+
+def start_next() -> None:
+    """A seat came free: the longest waiting draft takes it."""
+    with QLOCK:
+        while QUEUE and BUSY.acquire(blocking=False):
+            begin(QUEUE.popleft())
 
 
 def _downloads_db() -> sqlite3.Connection:
@@ -392,6 +408,7 @@ def work(d: Draft) -> None:
         d.error, d.state = failure_card(exc, d.section), "failed"
     finally:
         BUSY.release()
+        start_next()
 
 
 def fetch_cbk_tables(week: Week, on_event: Any = None) -> list[dict[str, Any]]:
@@ -655,22 +672,22 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         problem = setup_problem()
         if problem:
             raise refuse(409, problem)
-        same = next((d for d in DRAFTS.values() if d.state == "drafting" and d.section == section and d.week.ending == week.ending), None)
+        same = next((d for d in DRAFTS.values() if d.state in ("drafting", "queued") and d.section == section and d.week.ending == week.ending), None)
         if same:
-            return {"id": same.id, "already": True}   # a second click on the same draft: follow the one running
-        if not BUSY.acquire(blocking=False):
-            running = next((d for d in DRAFTS.values() if d.state == "drafting"), None)
-            what = SECTIONS[running.section]["title"] if running else "another section"
-            watch = [{"label": f"Watch {what}", "do": f"watch:{running.id}:{running.section}:{running.week.ending.isoformat()}"}] if running else []
-            raise refuse(409, card(f"I'm drafting {what} right now", "I write one section at a time on this machine, so the "
-                                   "model isn't split between two drafts.",
-                                   [f"Watch {what} finish, or keep giving me this section's inputs meanwhile.",
-                                    "Then ask me to draft this one."], tone="info",
-                                   actions=watch + [{"label": "Try again", "do": f"draft:{section}"}]))
+            return {"id": same.id, "already": True}   # a second click on the same draft: follow the one running or waiting
         d = Draft(id=uuid.uuid4().hex, section=section, week=week, by=accounts.user_name(request))
-        DRAFTS[d.id] = d
-        threading.Thread(target=work, args=(d,), daemon=True).start()
-        return {"id": d.id}
+        with QLOCK:
+            if BUSY.acquire(blocking=False):
+                DRAFTS[d.id] = d
+                begin(d)
+                return {"id": d.id}
+            if len(QUEUE) >= draft_queue_max():
+                raise refuse(429, card("The drafting queue is full", f"{len(QUEUE)} drafts are already waiting for a seat.",
+                                       ["Try again in a few minutes."], tone="info", actions=[{"label": "Try again", "do": f"draft:{section}"}]))
+            d.state = "queued"
+            DRAFTS[d.id] = d
+            QUEUE.append(d)
+            return {"id": d.id, "queued": True, "position": len(QUEUE)}
 
     @app.post("/api/history/{section}/{cid}")
     async def save_history(section: str, cid: str, request: Request) -> dict[str, Any]:
@@ -697,7 +714,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     @app.get("/api/active")
     def active() -> dict[str, Any]:
         """The draft running now, so a reloaded page can follow it again."""
-        d = next((d for d in DRAFTS.values() if d.state == "drafting"), None)
+        d = next((d for d in DRAFTS.values() if d.state in ("drafting", "queued")), None)
         return {"id": d.id, "section": d.section, "week": d.week.ending.isoformat()} if d else {}
 
     @app.get("/api/last/{week_ending}/{section}")
@@ -706,7 +723,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         saved draft."""
         week, section = week_of(week_ending), section_of(section)
         d = next((d for d in reversed(list(DRAFTS.values())) if d.section == section and d.week.ending == week.ending), None)
-        if d and d.state == "drafting":
+        if d and d.state in ("drafting", "queued"):
             return {"id": d.id}
         if d and d.state == "failed":
             return {"error": d.error}
@@ -721,7 +738,8 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                                    "follow drafts in memory.", ["Ask me to draft the section again."],
                                    actions=[{"label": "Start over", "do": "home"}]))
         events = [e.to_dict() for e in d.log.events if e.seq > after]
-        return {"state": d.state, "events": events, "result": d.result, "error": d.error}
+        ahead = list(QUEUE).index(d) if d in QUEUE else 0
+        return {"state": d.state, "ahead": ahead, "events": events, "result": d.result, "error": d.error}
 
     @app.get("/api/download/{week_ending}/{section}")
     def download(week_ending: str, section: str) -> FileResponse:

@@ -91,7 +91,8 @@ services:
       CYTONN_AGENTIC_SHARED_DB: "1"
       HOME: /app/data
       MPLCONFIGDIR: /app/data/.mplconfig
-      CYTONN_DRAFT_SLOTS:
+      CYTONN_DRAFT_CONCURRENCY:
+      CYTONN_DRAFT_QUEUE_MAX:
       CYTONN_APP_BASE_URL:
     ports:
       - "127.0.0.1:8020:8010"

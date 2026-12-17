@@ -36,7 +36,7 @@ Try it before anyone else does: `ssh -L 8020:127.0.0.1:8020 <deploy-user>@<produ
 To make it the public app, change `reverse_proxy web:3000` in `Caddyfile` to `reverse_proxy agentic:8010` and restart the
 proxy (see above). Roll back by changing it back. Before switching:
 
-- Set `CYTONN_DRAFT_SLOTS` (for example 3) in `.env` if drafts run on a hosted model; the default is one at a time.
+- Drafts use the old app's seats and queue: `CYTONN_DRAFT_CONCURRENCY` (default 3) at once, `CYTONN_DRAFT_QUEUE_MAX` (default 20) waiting. The two services each have their own seats, so lower the api's if memory is short.
 - Automatic work (`CYTONN_AUTO_DRAFT_ENABLED=1`) belongs to one of the two services. Both read the same `.env`, so turn it
   off in the api by giving it `CYTONN_AUTO_DRAFT_ENABLED: "0"` before the switch, or everyone is emailed twice.
 - Set `CYTONN_APP_BASE_URL` to the public address, so the links in emails open the assistant.

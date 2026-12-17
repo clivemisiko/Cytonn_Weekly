@@ -652,6 +652,7 @@ async function draft(slug = S.section) {
   try {
     got = await api(`/api/draft/${S.week}/${slug}`, { method: "POST" });
   } catch (err) { return fail(err); }
+  if (got.queued) say(p(`Every drafting seat is busy, so ${title(slug)} is waiting its turn (${got.position} in the queue). It starts by itself.`));
   watch(got.id, slug, got.already);
 }
 
@@ -695,6 +696,10 @@ function watch(id, slug, resumed = false) {
       }
     }
     scrollDown();
+    if (got.state === "queued") {
+      lastWhat = got.ahead ? `Waiting for a free seat, ${got.ahead} ahead` : "Waiting for a free seat, you are next"; lastAt = Date.now();
+      return;
+    }
     if (got.state === "drafting") return;
     stopPoll();
     pulse.remove();
