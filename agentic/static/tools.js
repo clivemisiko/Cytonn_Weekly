@@ -49,6 +49,11 @@ async function mmfOpen(quiet = false) {
   let v;
   try { v = await api(`/api/mmf/${S.day}`); } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
+  if (v.ranking) {
+    S.mmf = { ...v, next: { kind: "done" } };
+    say(p(`The ranking for ${v.day_label} is already made. Download it below, or say “make the ranking again” to redo it.`));
+    return mmfResult(v);
+  }
   say(p(`MMF ranking for ${v.day_label}. I read the paper's fund table, ask only about what I can't settle myself, and make the one-page ranking.`));
   mmfNext(v);
 }

@@ -76,6 +76,7 @@ AIDS.mmf = {
     { what: "Change a rate", how: "Say “edit” and part of the fund's name, or “change absa usd to 5.2”, then make the ranking again." },
     { what: "Send today's snip", how: "Drop the PNG or JPEG of the fund table on the card, or press + beside the message box. Tell me which newspaper it is." },
     { what: "Settle everything on one card", how: "After I read the table, one card lists everything still open: type rates down the column, press Add, Leave out or Not in today\'s paper, or Save the rates I typed to send several at once. Add a fund not on the snip adds one by hand for that day only. You can still type an answer in your own words. I ask about a cell I couldn't read, a fund that appears twice, a fund that isn't on your list, and a listed fund missing from today's paper. Answer in your own words: “it is 10.47”, “Ndovu 10.47”, “please leave it out”, “same as” and the fund, “row 3”, “it is USD”. When several listed funds are missing from the paper I ask once: say “none are in today's paper” to clear them all. For a fund I don't know I suggest the listed fund it probably is: press Enter to accept." },
+    { what: "Get a ranking already made today", how: "Open MMF ranking again: if today's ranking exists, I show it first, with the PDF to download. Say “make the ranking again” only if you want to redo it." },
     { what: "Make the ranking", how: "When nothing is open, say “make the ranking” (the words are already in the message box). Then download the PDF." },
   ],
   watch: [
