@@ -64,6 +64,7 @@ import notices  # noqa: E402
 import review_chat  # noqa: E402
 import accounts  # noqa: E402
 import auto  # noqa: E402
+from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
 from accounts import assignment_friday  # noqa: E402
 
@@ -324,6 +325,18 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
             "in_place": [e["label"] for e in groups["in_place"]]}
 
 
+def _started(week: Week, section: str, mark: bool = False) -> bool:
+    """Whether this section was started for this week, so coming back to it carries on instead of starting over."""
+    path, key = DATA / "started.json", f"{week.ending.isoformat()}:{section}"
+    try:
+        seen = set(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        seen = set()
+    if mark and key not in seen:
+        path.write_text(json.dumps(sorted(seen | {key})), encoding="utf-8")
+    return mark or key in seen
+
+
 def _provider() -> str:
     try:
         return factory.provider_name()
@@ -548,6 +561,16 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                 done.append({"label": "Last week's figures carried forward, waiting for you to confirm", "ok": True})
             except weekly_inputs.InputError:
                 pass   # nothing to carry (the first week on this machine, or already carried): nothing to say
+        _started(week, section, mark=True)
+        if inbox_ingest.ingest_configured():
+            try:
+                got = inbox_ingest.ingest_week(week, inputs_root=ROOT, db_path=DB, snips_root=SNIPS, people_db=accounts.users_db())
+                n = len(got.get("stored", []))
+                done.append({"label": f"Mailbox checked: {n} file{'s' if n != 1 else ''} filed for this week" if n else "Mailbox checked: nothing new for this week", "ok": True})
+            except Exception as exc:  # noqa: BLE001 - a mailbox that can't be read must not stop the section
+                log.warning("mailbox check failed: %s", type(exc).__name__)
+                problems.append(card("I couldn't read the mailbox", "The mailbox didn't answer, so I could not look for this week's files.",
+                                     ["Upload the files yourself, or start again in a minute."], tone="warn"))
         bulletin = weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN]
         if section in bulletin.sections and not _received(week, bulletin.slug):
             try:
@@ -781,7 +804,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         if d and d.state == "failed":
             return {"error": d.error}
         review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
-        return {"result": summarize(review)} if review else {}
+        return {"result": summarize(review)} if review else {"started": _started(week, section)}
 
     @app.get("/api/draft/{draft_id}")
     def draft_state(draft_id: str, after: int = 0) -> dict[str, Any]:

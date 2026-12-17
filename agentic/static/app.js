@@ -374,6 +374,7 @@ async function comeBack(slug) {
   if (got.id) { suggest(""); watch(got.id, slug, true); }
   else if (got.error) problem(got.error);
   else if (got.result) result(slug, got.result);
+  else if (got.started) start(slug, true);   // coming back to a section already begun: carry on, don't start over
 }
 
 // Words the analyst can send as they are (or change): the message box is filled in, never the conversation.
