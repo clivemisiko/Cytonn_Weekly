@@ -184,9 +184,13 @@ function homeProblem(card) {
 }
 
 async function loadPlan() {
+  const week = S.week;
+  let plan;
   try {
-    S.plan = await api(`/api/plan/${S.week}`);
-  } catch (err) { $("#starters").replaceChildren(homeProblem(err.card)); return; }
+    plan = await api(`/api/plan/${week}`);
+  } catch (err) { if (week === S.week) $("#starters").replaceChildren(homeProblem(err.card)); return; }
+  if (week !== S.week) return;   // the analyst picked another week while this one loaded
+  S.plan = plan;
   $("#week-label").textContent = `· week ending ${S.plan.week_label}`;
   drawMine(); drawStarters(); drawRail(); drawChips(S.chip || S.plan.suggested);
 }
@@ -251,7 +255,7 @@ function goHome() {
   Object.assign(S, { all: false, tool: null, section: null, active: null, queue: [], skipped: new Set(), extras: false });
   $("#chat").hidden = true; $("#home").hidden = false; thread().replaceChildren();
   $("#ask-home").focus();
-  loadPlan();
+  return loadPlan();
 }
 
 // ---------- a section: prepare, ask, draft ------------------------------------------------------------------------------
@@ -869,7 +873,12 @@ $("#attach").addEventListener("click", () => {
   if (S.active?.kind === "upload") return pick(S.active);
   say(p("Nothing to upload right now. I'll ask when I need a file."));
 });
-$("#week").addEventListener("change", (e) => { S.week = e.target.value; goHome(); });
+$("#week").addEventListener("change", async (e) => {
+  S.week = e.target.value;
+  const parts = [$("#rail-sections"), $("#rail-tools"), $("#home")];   // nothing opens from the old week's plan while the new one loads
+  parts.forEach((n) => { n.inert = true; });
+  try { await goHome(); } finally { parts.forEach((n) => { n.inert = false; }); }
+});
 $("#theme").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   localStorage.setItem("cwa-theme", next); applyTheme(next);
