@@ -184,9 +184,13 @@ function homeProblem(card) {
 }
 
 async function loadPlan() {
+  const week = S.week;
+  let plan;
   try {
-    S.plan = await api(`/api/plan/${S.week}`);
-  } catch (err) { $("#starters").replaceChildren(homeProblem(err.card)); return; }
+    plan = await api(`/api/plan/${week}`);
+  } catch (err) { if (week === S.week) $("#starters").replaceChildren(homeProblem(err.card)); return; }
+  if (week !== S.week) return;   // the analyst picked another week while this one loaded
+  S.plan = plan;
   $("#week-label").textContent = `· week ending ${S.plan.week_label}`;
   drawMine(); drawStarters(); drawRail(); drawChips(S.chip || S.plan.suggested);
 }
@@ -251,7 +255,7 @@ function goHome() {
   Object.assign(S, { all: false, tool: null, section: null, active: null, queue: [], skipped: new Set(), extras: false });
   $("#chat").hidden = true; $("#home").hidden = false; thread().replaceChildren();
   $("#ask-home").focus();
-  loadPlan();
+  return loadPlan();
 }
 
 // ---------- a section: prepare, ask, draft ------------------------------------------------------------------------------
@@ -674,7 +678,8 @@ function watch(id, slug, resumed = false) {
   S.clock = clock;
   let after = 0;
   const still = current();
-  const tick = async () => {
+  let busy = false, over = false;   // a slow reply must not let the next tick start while this one is open, or the finished card is written once per tick
+  const step = async () => {
     let got;
     try { got = await api(`/api/draft/${id}?after=${after}`); } catch (err) { if (still()) { stopPoll(); fail(err); } return; }
     if (!still()) return;
@@ -701,12 +706,18 @@ function watch(id, slug, resumed = false) {
       return;
     }
     if (got.state === "drafting") return;
+    over = true;
     stopPoll();
     pulse.remove();
     open.forEach((li) => li.querySelector(".spin")?.remove());
     b.querySelector(".steps").replaceWith(tracker(got.state === "done" ? 4 : 2));
     if (got.state === "done") result(slug, got.result); else problem(got.error);
     loadPlan();
+  };
+  const tick = async () => {
+    if (busy || over) return;
+    busy = true;
+    try { await step(); } finally { busy = false; }
   };
   S.poll = setInterval(tick, 1200);
   tick();
@@ -869,7 +880,12 @@ $("#attach").addEventListener("click", () => {
   if (S.active?.kind === "upload") return pick(S.active);
   say(p("Nothing to upload right now. I'll ask when I need a file."));
 });
-$("#week").addEventListener("change", (e) => { S.week = e.target.value; goHome(); });
+$("#week").addEventListener("change", async (e) => {
+  S.week = e.target.value;
+  const parts = [$("#rail-sections"), $("#rail-tools"), $("#home")];   // nothing opens from the old week's plan while the new one loads
+  parts.forEach((n) => { n.inert = true; });
+  try { await goHome(); } finally { parts.forEach((n) => { n.inert = false; }); }
+});
 $("#theme").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   localStorage.setItem("cwa-theme", next); applyTheme(next);
