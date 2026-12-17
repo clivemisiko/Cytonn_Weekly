@@ -280,6 +280,12 @@ details li { margin-bottom: 4px; }
 .toast .tick { display: grid; place-items: center; width: 18px; height: 18px; border: 2px solid #49B315; border-radius: 50%; font-size: 11px; color: #49B315; }
 
 .screen { position: fixed; inset: 0; z-index: 50; background: var(--page); overflow: auto; }
+.auth > * { animation: rise .55s cubic-bezier(.2, .7, .2, 1) both; }
+.auth-form { animation-delay: .12s; }
+.auth.leaving { opacity: 0; transform: scale(.985); transition: opacity .4s ease, transform .4s ease; }
+.shell.arriving { animation: arrive .6s cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes arrive { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) { .auth > *, .shell.arriving { animation: none; } .auth.leaving { transition: none; } }
 .auth { min-height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .auth-brand { background: linear-gradient(150deg, #0f1412 40%, #006B5B); color: #fff; padding: 48px; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
 .auth-brand h2 { font-size: 34px; margin: 0; }
