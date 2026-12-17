@@ -195,6 +195,15 @@ def test_a_sections_conversations_are_kept_and_listed(client):
     assert c.get("/api/history/summary").json()["detail"]["card"]["title"] == "I don't draft that section"
 
 
+def test_a_fund_the_list_knows_by_another_spelling_is_suggested():
+    import mmf
+
+    listed = ["Cytonn Money Market Fund", "AA Kenya Shillings Fund", "Absa Money Market Fund USD"]
+    assert mmf.likely_match("African Alliance Kenya Money Market Fund", listed) == "AA Kenya Shillings Fund"
+    assert mmf.likely_match("Absa Dollar MMF", listed) == "Absa Money Market Fund USD"
+    assert mmf.likely_match("Zzyx Money Market Fund", listed) is None
+
+
 def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
     import json
 

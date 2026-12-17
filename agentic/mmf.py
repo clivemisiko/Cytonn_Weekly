@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import threading
 import time
 from datetime import date
@@ -33,6 +34,13 @@ def _currency(text: str) -> str | None:
     return "KES" if t in ("kes", "ksh", "kshs", "shilling", "shillings") else None
 
 
+def likely_match(name: str, listed: list[str]) -> str | None:
+    """The listed fund this name probably is under another spelling: it starts the same way, or the list holds the initials ("AA Kenya Shillings Fund" for "African Alliance Kenya ...")."""
+    key, words = match_key(name)[:4], re.findall(r"[A-Za-z]+", name)
+    return next((n for n in listed if match_key(n)[:4] == key
+                 or (re.match(r"[A-Z]{2,3}\b", n) and "".join(w[0] for w in words[:len(n.split()[0])]).upper() == n.split()[0])), None)
+
+
 def next_ask(s: dict[str, Any]) -> dict[str, Any]:
     """The one thing still open, in the order I ask: the snip, an unreadable cell, a repeated fund, a fund not on the list, a listed fund the paper lacks."""
     if not s["image"]:
@@ -49,9 +57,8 @@ def next_ask(s: dict[str, Any]) -> dict[str, Any]:
     for r in s["rows"]:
         if r["group"] in ("new", "new_usd"):
             listed = s["settings"]["include_usd" if r["currency"] == "USD" else "include"]
-            key = match_key(r["name"])[:4]   # a listed fund that starts the same way is probably the same fund under another spelling
             return {"kind": "new_fund", "name": r["name"], "currency": r["currency"], "rate": r["rate"], "listed": listed,
-                    "maybe": next((n for n in listed if match_key(n)[:4] == key), None)}
+                    "maybe": likely_match(r["name"], listed)}
     if s["not_on_page"]:
         return {"kind": "missing_rate", **s["not_on_page"][0], "left": len(s["not_on_page"]), "funds": [f["fund"] for f in s["not_on_page"]]}
     return {"kind": "done" if s["ranking"] else "ready"}
