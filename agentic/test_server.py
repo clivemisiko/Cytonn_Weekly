@@ -613,3 +613,29 @@ def test_the_result_carries_what_the_draft_noticed(client):
     review = make_review()
     review.section["warnings"] = ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11", {"not": "text"}]
     assert server.summarize(review)["notes"] == ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11"]
+
+
+@pytest.mark.parametrize("provider, searched", [("bedrock", True), ("local", False)])
+def test_a_bedrock_draft_looks_for_sources_first_in_every_section(client, monkeypatch, provider, searched):
+    from types import SimpleNamespace
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+
+    server, c = client
+    looked: list[str] = []
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", provider)
+    monkeypatch.setattr(server.source_gather, "gather", lambda pieces, **kw: looked.append(list(pieces)) or ([], True))
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=lambda ctx: make_review()))
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    monkeypatch.setattr(server, "fetch_cbk_tables", lambda *a, **k: [])
+    for slug in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"):
+        looked.clear()
+        draft_id = c.post(f"/api/draft/{friday()}/{slug}").json()["id"]
+        for _ in range(200):
+            state = c.get(f"/api/draft/{draft_id}").json()
+            if state["state"] != "drafting":
+                break
+            time.sleep(0.05)
+        assert state["state"] == "done", (slug, state)
+        assert len(looked) == (1 if searched else 0), slug
