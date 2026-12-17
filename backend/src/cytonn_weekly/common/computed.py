@@ -219,6 +219,14 @@ def _same(a: Any, b: Any, decimals: Optional[int]) -> bool:
     return normalize(a, decimals) == normalize(b, decimals)
 
 
+def _prints_the_same(fig: dict[str, Any], name: str, item: dict[str, Any], second: dict[str, Any], decimals: Any, expected: Any) -> bool:
+    try:
+        other = evaluate(fig["expr"], {**fig["inputs"], name: {**item, "value": second["value"]}})
+        return round_half_up(other, decimals) == expected
+    except (ComputeError, ValueError, TypeError, KeyError):
+        return False
+
+
 def check_figure_record(block: dict[str, Any], fig: dict[str, Any]) -> tuple[list[Flag], str]:
     """One figure's flags, and the note that says what it rests on when it is not flagged.
 
@@ -281,6 +289,8 @@ def check_figure_record(block: dict[str, Any], fig: dict[str, Any]) -> tuple[lis
                 agrees = _same(item["value"], second["value"], item.get("decimals"))
             except ValueError:
                 agrees = False
+        if agrees is False and _prints_the_same(fig, name, item, second, decimals, expected):
+            agrees = True   # the two readings differ below what the figure prints, so the choice changes nothing
         if agrees is False:
             flags.append(Flag(
                 kind=SOURCES_DISAGREE, source_value=item["value"],
