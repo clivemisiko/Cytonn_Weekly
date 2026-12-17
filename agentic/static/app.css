@@ -279,6 +279,11 @@ details li { margin-bottom: 4px; }
   border: 1px solid #3a3735; box-shadow: 0 8px 24px rgb(0 0 0 / .28); font-weight: 600; }
 .toast .tick { display: grid; place-items: center; width: 18px; height: 18px; border: 2px solid #49B315; border-radius: 50%; font-size: 11px; color: #49B315; }
 
+.board-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #8a908c55; }
+.board-name { flex: 1 1 220px; font-weight: 600; font-size: 14px; }
+.board-row input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #8a908c; background: transparent; color: inherit; }
+.board-row button { padding: 6px 10px; font-size: 13px; }
+.board-err { flex-basis: 100%; color: #c0392b; }
 .screen { position: fixed; inset: 0; z-index: 50; background: var(--page); overflow: auto; }
 .auth > * { animation: rise .55s cubic-bezier(.2, .7, .2, 1) both; }
 .auth-form { animation-delay: .12s; }

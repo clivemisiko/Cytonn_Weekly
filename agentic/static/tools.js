@@ -58,6 +58,7 @@ function mmfNext(v) {
   const a = v.next;
   if (a.kind === "snip") return mmfSnipCard();
   if (a.kind === "read") return mmfRead();
+  if (["cell", "duplicate", "new_fund", "missing_rate"].includes(a.kind)) return mmfBoard(v);
   if (a.kind === "cell") {
     const read = [a.name || "no name", a.currency || "no currency", a.rate ? `${a.rate}%` : "no rate"].join(", ");
     return toolSay(p(`I couldn't read the ${a.missing} on row ${a.row}. I have: ${read}. What is the ${a.missing}? Type it, or say “ignore” to leave the row out.`));
@@ -73,16 +74,87 @@ function mmfNext(v) {
   }
   if (a.kind === "missing_rate") {
     if (a.left > 1) {
-      toolSay(p(`${a.left} funds on your list aren't in today's paper: ${a.funds.join(", ")}. If none of them are there, say “none are in today's paper”. Or type the rate for ${a.fund}, or say “not in today's paper” for it alone.`));
+      toolSay(p(`${a.left} funds on your list aren't in today's paper: ${a.funds.join(", ")}. If none of them are there, say “none are in today's paper”. Or give one fund's rate, like “${a.fund.split(" ")[0]} 10.47”, or say “${a.fund.split(" ")[0]} is not in today's paper”.`));
       return suggest("none are in today's paper");
     }
     return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “not in today's paper”.`));
   }
   if (a.kind === "ready") {
-    toolSay(p(`Everything is in: ${plural(v.kes, "shilling fund")} and ${plural(v.usd, "USD fund")}. Shall I make the ranking?`));
+    toolSay(p(`Everything is in: ${plural(v.kes, "shilling fund")} and ${plural(v.usd, "USD fund")}. Shall I make the ranking?`),
+      el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: mmfAddCard }, "Add a fund not on the snip")));
     return suggest("Make the ranking");
   }
   return mmfResult(v);
+}
+
+// Everything still open on one card, the way the old page showed it: type rates down the column, press a button for a decision.
+function mmfBoard(v) {
+  const still = current();
+  const card = el("div", { class: "card board" });
+  toolSay(p("Here is everything to settle before the ranking. Do it on this card in any order, or type an answer below as before."), card);
+  const send = async (items) => {
+    try {
+      const got = await api(`/api/mmf/${S.day}/fix`, json("POST", { items }));
+      if (!still()) return;
+      S.mmf = got.view;
+      if (got.view.todo.length) return draw(got.view.todo, got.errors);
+      card.remove();
+      mmfNext(got.view);
+    } catch (err) { if (still()) fail(err); }
+  };
+  const draw = (todo, errors = {}) => {
+    const typed = [];
+    const rate = (item, label) => {
+      const input = el("input", { type: "text", inputmode: "decimal", placeholder: "Rate %", size: "7", "aria-label": `${label}: rate` });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); send([{ id: item.id, value: input.value.trim() }]); } });
+      typed.push(() => input.value.trim() && { id: item.id, value: input.value.trim() });
+      return input;
+    };
+    const btn = (text, item, value, cls = "ghost") => el("button", { type: "button", class: cls, onclick: () => send([{ id: item.id, value }]) }, text);
+    const row = (item, label, ...controls) => el("div", { class: "board-row" }, el("span", { class: "board-name" }, label), ...controls,
+      errors[item.id] ? el("small", { class: "board-err", role: "alert" }, errors[item.id]) : null);
+    const rows = todo.map((i) => {
+      if (i.kind === "cell") {
+        const what = `Row ${i.row}: ${i.name || "no name"}`;
+        const ctl = i.missing === "currency" ? [btn("USD", i, "USD"), btn("KES", i, "KES")] : [rate(i, what)];
+        return row(i, `${what} (${i.missing} unreadable)`, ...ctl, btn("Ignore row", i, "ignore"));
+      }
+      if (i.kind === "duplicate") return row(i, `${i.fund} is on the page twice`, ...i.rows.map((r) => btn(`Ignore row ${r.id} (${r.rate}%)`, i, String(r.id))));
+      if (i.kind === "new_fund") {
+        return row(i, `${i.name} · ${i.currency === "USD" ? "USD" : "KES"} ${i.rate}% · not on your list`, btn("Add to list", i, "add"), btn("Leave out", i, "leave out"),
+          ...(i.maybe ? [btn(`Same as ${i.maybe}`, i, `same as ${i.maybe}`)] : []));
+      }
+      return row(i, `${i.fund} · ${i.currency} · on your list, not in the paper`, rate(i, i.fund), btn("Not in today's paper", i, "not in today's paper"));
+    });
+    const missing = todo.filter((i) => i.kind === "missing_rate");
+    card.replaceChildren(el("h3", {}, "To settle"), ...rows,
+      el("div", { class: "actions" },
+        el("button", { type: "button", class: "primary", onclick: () => { const items = typed.map((f) => f()).filter(Boolean); if (items.length) send(items); } }, "Save the rates I typed"),
+        missing.length > 1 ? btn(`None of the ${missing.length} missing funds are in the paper`, missing[0], "none") : null,
+        el("button", { type: "button", class: "ghost", onclick: mmfAddCard }, "Add a fund not on the snip")));
+  };
+  draw(v.todo);
+}
+
+// A one-off for this day: the funds are the same every day, so the list is not touched.
+function mmfAddCard() {
+  const still = current();
+  const name = el("input", { type: "text", maxlength: "80", placeholder: "Fund name", "aria-label": "Fund name", required: "" });
+  const cur = el("select", { "aria-label": "Currency" }, ["KES", "USD"].map((c) => el("option", { value: c }, c)));
+  const rate = el("input", { type: "text", inputmode: "decimal", size: "7", placeholder: "Rate %", "aria-label": "Rate", required: "" });
+  const form = el("form", { class: "board-row" }, name, cur, rate, el("button", { type: "submit", class: "primary" }, "Add fund"));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const v = await api(`/api/mmf/${S.day}/add`, json("POST", { fund: name.value, currency: cur.value, rate: rate.value }));
+      if (!still()) return;
+      form.closest(".card").remove();
+      say(p(`Added ${name.value.trim()} (${cur.value}, ${rate.value.trim().replace(/%$/, "")}%) for ${v.day_label} only.`));
+      mmfNext(v);
+    } catch (err) { if (still()) fail(err); }
+  });
+  toolSay(el("div", { class: "card" }, el("h3", {}, "Add a fund not on the snip"), p("For this day's ranking only. Your fund list stays as it is."), form));
+  name.focus();
 }
 
 function mmfSnipCard() {
