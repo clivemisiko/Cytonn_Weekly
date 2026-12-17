@@ -37,8 +37,11 @@ To make it the public app, change `reverse_proxy web:3000` in `Caddyfile` to `re
 proxy (see above). Roll back by changing it back. Before switching:
 
 - Drafts use the old app's seats and queue: `CYTONN_DRAFT_CONCURRENCY` (default 3) at once, `CYTONN_DRAFT_QUEUE_MAX` (default 20) waiting. The two services each have their own seats, so lower the api's if memory is short.
-- Automatic work (`CYTONN_AUTO_DRAFT_ENABLED=1`) belongs to one of the two services. Both read the same `.env`, so turn it
-  off in the api by giving it `CYTONN_AUTO_DRAFT_ENABLED: "0"` before the switch, or everyone is emailed twice.
+- Automatic work belongs to one of the two services. The assistant ignores `CYTONN_AUTO_DRAFT_ENABLED` in `.env` and
+  follows `AGENTIC_AUTO_DRAFT` (default 0), so starting it changes nothing for the api. At the swap, set
+  `AGENTIC_AUTO_DRAFT=1` and `CYTONN_AUTO_DRAFT_ENABLED=0` in `.env`, then
+  `docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --force-recreate api agentic`.
+  Doing only one of the two means either no automatic work or everyone emailed twice.
 - Set `CYTONN_APP_BASE_URL` to the public address, so the links in emails open the assistant.
 
 ## Rolling back
