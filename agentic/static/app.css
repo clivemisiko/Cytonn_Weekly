@@ -276,7 +276,7 @@ details li { margin-bottom: 4px; }
 
 .toasts { position: fixed; top: 16px; right: 16px; z-index: 60; display: grid; gap: 8px; }
 .toast { display: flex; align-items: center; gap: 10px; min-width: 240px; padding: 14px 18px; border-radius: 14px; background: #1c1a19; color: #fff;
-  border: 1px solid #3a3735; box-shadow: 0 8px 24px rgb(0 0 0 / .28); font-weight: 600; }
+  border: 1px solid #49B315; box-shadow: 0 8px 24px rgb(0 0 0 / .28); font-weight: 600; }
 .toast .tick { display: grid; place-items: center; width: 18px; height: 18px; border: 2px solid #49B315; border-radius: 50%; font-size: 11px; color: #49B315; }
 
 .board-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #8a908c55; }

@@ -672,3 +672,13 @@ def test_the_cbk_watch_looks_as_often_as_notice_poll_minutes_says(client, monkey
     assert notices.every() == 300
     monkeypatch.delenv("CYTONN_NOTICE_POLL_MINUTES")
     assert notices.every() == 15 * 60
+
+
+@pytest.mark.parametrize("slug,title", [("fixed_income", "Fixed Income"), ("equities", "Equities"), ("real_estate", "Real Estate"),
+                                         ("digital_payments", "Digital Payments"), ("focus", "Focus of the Week")])
+def test_the_assignment_email_says_the_draft_is_automatic_only_when_it_is(slug, title):
+    import accounts
+    _, manual = accounts.assigned_mail("Ann", title, "2026-12-18", f"https://x/?section={slug}")
+    _, auto = accounts.assigned_mail("Ann", title, "2026-12-18", f"https://x/?section={slug}", automatic=True)
+    assert "draft the report when you are ready" in manual and "automatically" not in manual
+    assert "made automatically" in auto and "draft the report when you are ready" not in auto and f"section={slug}" in auto
