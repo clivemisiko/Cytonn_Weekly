@@ -129,15 +129,17 @@ async function assignmentsPage() {
       try {
         const done = await api("/api/assignments", json("PUT", { assignments: { [a.slug]: select.value || null } }));
         loadPlan();
-        toast(done.emailed.length ? `${a.title} assigned and the analyst emailed` : done.not_emailed.length ? `${a.title} assigned, but the email didn't send` : "Assignment saved");
+        const said = done.emailed.length ? `${a.title} assigned and the analyst emailed` : done.not_emailed.length ? `${a.title} assigned, but the email didn't send` : "Assignment saved";
+        toast(said);
+        show(done.emailed.length ? " · emailed" : done.not_emailed.length ? " · email didn't send" : "");
       } catch (err) { toast(why(err)); }
     });
     const state = el("p", { class: "desk-state" });
-    const show = () => {
-      state.textContent = select.value ? `With ${select.selectedOptions[0].textContent}` : "Waiting for someone";
+    const show = (sent = "") => {
+      state.textContent = (select.value ? `With ${select.selectedOptions[0].textContent}` : "Waiting for someone") + (sent || "");
       state.classList.toggle("open", !select.value);
     };
-    select.addEventListener("change", show);
+    select.addEventListener("change", () => show());
     show();
     return el("div", { class: "desk-card" }, el("h3", {}, a.title), state, select);
   });
