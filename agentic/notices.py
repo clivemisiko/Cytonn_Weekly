@@ -23,7 +23,13 @@ log = logging.getLogger("agentic")
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 JOBS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
-WATCH_EVERY = 600  # seconds between looks
+
+
+def every() -> int:
+    """Seconds between looks at CBK: CYTONN_NOTICE_POLL_MINUTES, the main tool's own setting (1 to 180, default 15)."""
+    from api.scheduler import notice_poll_minutes
+
+    return notice_poll_minutes() * 60
 
 
 def watching() -> bool:
@@ -47,7 +53,7 @@ def start_watch(stop: threading.Event) -> None:
                 watcher.tick()
             except Exception as exc:  # noqa: BLE001 - the next look tries again
                 log.warning("the CBK watch failed: %s", type(exc).__name__)
-            if stop.wait(WATCH_EVERY):
+            if stop.wait(every()):
                 return
 
     threading.Thread(target=loop, daemon=True).start()
