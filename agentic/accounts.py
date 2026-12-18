@@ -18,9 +18,8 @@ from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 
 from api import auth  # noqa: E402
 from api.notify import app_base_url, render_email_html, send_plain_email  # noqa: E402
-from api.scheduler import NAIROBI_TZ, assignment_friday, auto_enabled  # noqa: E402
+from api.scheduler import NAIROBI_TZ, NEEDS_NO_ANALYST_INPUT, assignment_friday, auto_enabled  # noqa: E402
 from cytonn_weekly import auto_store, db as database, sections  # noqa: E402
-from cytonn_weekly.report_sections import BY_SLUG  # noqa: E402
 
 import mmf  # noqa: E402
 
@@ -66,8 +65,9 @@ def assignees(request: Request) -> dict[str, dict[str, Any]]:
 
 
 def drafts_itself(slug: str) -> bool:
-    """True when the scheduler drafts this section on its own: automatic work is on and the section needs no analyst topic."""
-    return auto_enabled() and not BY_SLUG[slug].needs_topic
+    """True when the draft appears with nothing from the analyst: automatic work is on and the section needs no input.
+    The others are drafted on their own only once their files are in, so their email asks the analyst to open them."""
+    return auto_enabled() and slug in NEEDS_NO_ANALYST_INPUT
 
 
 def assigned_mail(name: str, title: str, friday: str, link: str, automatic: bool = False) -> tuple[str, str]:

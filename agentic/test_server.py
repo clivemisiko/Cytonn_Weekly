@@ -1,6 +1,7 @@
 import os
 import time
 import re
+import smtplib
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -689,7 +690,7 @@ def test_only_the_sections_the_scheduler_drafts_are_called_automatic(monkeypatch
     import accounts
     monkeypatch.setattr(accounts, "auto_enabled", lambda: True)
     assert [s for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus") if accounts.drafts_itself(s)] == \
-        ["fixed_income", "equities", "real_estate", "digital_payments"]
+        ["digital_payments"]
     monkeypatch.setattr(accounts, "auto_enabled", lambda: False)
     assert not any(accounts.drafts_itself(s) for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"))
 
@@ -719,3 +720,12 @@ def test_every_change_to_a_section_is_behind_the_owner_check():
     routes = re.findall(r'@app\.(?:post|put|delete)\("/api/([a-z-]+)', "".join(
         (static.parent / f).read_text(encoding="utf-8") for f in ("server.py", "review_chat.py")))
     assert set(routes) - {"history", "notice"} <= set(listed)
+
+
+def test_no_test_can_reach_the_real_mail_settings(client):
+    server, _ = client
+    server.create_app()                                  # loads .env the way the running app does
+    from api import notify
+    assert notify._smtp_config() is None
+    with pytest.raises(OSError):
+        smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=5)
