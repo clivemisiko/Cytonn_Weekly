@@ -397,7 +397,7 @@ def test_friday_request_saturday_reminders_and_unassigned_ask(env, monkeypatch):
     sent: list[tuple[list[str], str, str]] = []
     scheduler = app.state.auto_scheduler
     scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
-    auto_store.set_assignments({"equities": "eq@cytonn.com"}, db_path)
+    auto_store.set_assignments({"equities": "eq@cytonn.com", "digital_payments": "dp@cytonn.com"}, db_path)
     week = Week(date(2026, 12, 11))
     at = lambda day, h, m: datetime(2026, 12, day, h, m, tzinfo=NAIROBI_TZ)
 
@@ -421,3 +421,4 @@ def test_friday_request_saturday_reminders_and_unassigned_ask(env, monkeypatch):
     scheduler._request_emails(week, "Week ending 2026-12-11", at(12, 15, 5))
     assert len([m for m in sent if "Reminder" in m[1]]) == 2
     assert set(load_assign_state(scheduler._deps.root, week)["reminded"]) == {"09:00", "15:00"}
+    assert not [m for m in sent if m[0] == ["dp@cytonn.com"]]            # Digital Payments needs no input: no "time to draft"

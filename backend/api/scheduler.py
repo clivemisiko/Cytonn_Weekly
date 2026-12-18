@@ -103,6 +103,9 @@ def notice_poll_minutes() -> int:
     return _int_env(NOTICE_POLL_MINUTES_ENV, 15, 1, 180)
 
 
+NEEDS_NO_ANALYST_INPUT = frozenset({"digital_payments"})   # drafted from public sources alone
+
+
 def max_retries() -> int:
     return _int_env(MAX_RETRIES_ENV, DEFAULT_MAX_RETRIES, 1, 10)
 
@@ -331,6 +334,8 @@ class AutoScheduler:
             if user is None:
                 unassigned.append(spec.title)
                 continue
+            if spec.slug in NEEDS_NO_ANALYST_INPUT:
+                continue   # nothing for the analyst to give it: they are emailed when the draft is ready, not asked to start
             first = spec.slug not in state["requested"]
             if not first and not due:
                 continue
