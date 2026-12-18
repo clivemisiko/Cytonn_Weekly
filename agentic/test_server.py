@@ -1,5 +1,6 @@
 import os
 import time
+import re
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -691,3 +692,30 @@ def test_only_the_sections_the_scheduler_drafts_are_called_automatic(monkeypatch
         ["fixed_income", "equities", "real_estate", "digital_payments"]
     monkeypatch.setattr(accounts, "auto_enabled", lambda: False)
     assert not any(accounts.drafts_itself(s) for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"))
+
+
+@pytest.mark.parametrize("section", ["fixed_income", "equities", "real_estate", "digital_payments", "focus"])
+def test_the_approval_keeps_the_name_of_who_decided(client, monkeypatch, section):
+    server, c = client
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+    import accounts
+    from cytonn_weekly.review import store as review_store
+    monkeypatch.setattr(accounts, "user_name", lambda request: "Kelvin Kamau")
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    review = make_review()
+    review.report_type, review.period = "weekly", server.period_of(server.week_of(week))
+    review_store.save_review(review, section=section, db_path=server.DB)
+    url = f"/api/review/{week}/{section}"
+    assert c.get(url).json()["by"] == ""
+    done = c.post(url + "/decide", json={"run_id": review.run_id, "decision": "approved", "flagged": 0}).json()
+    assert done["by"] == "Kelvin Kamau" and c.get(url).json()["by"] == "Kelvin Kamau"
+
+
+def test_every_change_to_a_section_is_behind_the_owner_check():
+    """The page asks before changing someone else's section by the route's first word, so every such route must be listed."""
+    static = Path(__file__).resolve().parent / "static"
+    listed = re.search(r"const CHANGES = .*?\((.*?)\)", (static / "app.js").read_text(encoding="utf-8")).group(1).split("|")
+    routes = re.findall(r'@app\.(?:post|put|delete)\("/api/([a-z-]+)', "".join(
+        (static.parent / f).read_text(encoding="utf-8") for f in ("server.py", "review_chat.py")))
+    assert set(routes) - {"history", "notice"} <= set(listed)

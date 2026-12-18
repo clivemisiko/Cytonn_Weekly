@@ -50,7 +50,21 @@ function drawMarks() {
 }
 
 // Every call goes through here, so every failure is a card: the server's own, or one for a server that is not there.
+// Someone else's section may be looked at and downloaded freely; the first change to it asks, once per week and section.
+const CHANGES = /^\/api\/(prepare|focus|sources|upload|form|snip|draft|review|charts)\//;
+const agreed = new Set();
+function theirs(slug) {
+  const s = S.plan?.sections.find((x) => x.slug === slug);
+  return s && s.who && !s.mine && !agreed.has(`${S.week}:${slug}`) ? s.who : "";
+}
+
 async function api(path, opts = {}) {
+  const who = (opts.method || "GET") !== "GET" && CHANGES.test(path) && theirs(S.section);
+  if (who) {
+    if (!window.confirm(`This is ${who}'s section. Carry on anyway?`)) throw { card: { title: `${title(S.section)} is left as ${who} has it`, tone: "info",
+      why: "Nothing was changed. You can still read the draft and download it.", fix: [] } };
+    agreed.add(`${S.week}:${S.section}`);
+  }
   let res;
   try {
     res = await fetch(path, opts);
@@ -374,7 +388,7 @@ async function comeBack(slug) {
   if (got.id) { suggest(""); watch(got.id, slug, true); }
   else if (got.error) problem(got.error);
   else if (got.result) result(slug, got.result);
-  else if (got.started) start(slug, true);   // coming back to a section already begun: carry on, don't start over
+  else if (got.started && !theirs(slug)) start(slug, true);   // coming back to a section already begun: carry on, don't start over
 }
 
 // Words the analyst can send as they are (or change): the message box is filled in, never the conversation.

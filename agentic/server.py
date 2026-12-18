@@ -337,6 +337,19 @@ def _started(week: Week, section: str, mark: bool = False) -> bool:
     return mark or key in seen
 
 
+def _decided_by(run_id: int, name: str = "") -> str:
+    """Who approved or rejected a draft; given a name, records it. Empty without sign-in."""
+    path = DATA / "approvals.json"
+    try:
+        seen = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        seen = {}
+    if name:
+        seen[str(run_id)] = name
+        path.write_text(json.dumps(seen), encoding="utf-8")
+    return seen.get(str(run_id), "")
+
+
 def _provider() -> str:
     try:
         return factory.provider_name()
@@ -861,7 +874,8 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     def where(week_ending: str, section: str) -> tuple[str, str]:
         return section_of(section), period_of(week_of(week_ending))
 
-    review_chat.register(app, card, refuse, where, lambda: DB, lambda request, review, decision: None)   # no email when a section is approved
+    review_chat.register(app, card, refuse, where, lambda: DB,   # no email when a section is approved, only the name of who decided
+                         lambda request, review, decision: _decided_by(review.run_id, accounts.user_name(request)), _decided_by)
 
     # links in emails and bookmarks made for the old pages
     def to(page: str) -> Any:
