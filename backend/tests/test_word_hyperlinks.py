@@ -108,7 +108,7 @@ def test_the_executive_summary_prints_no_address_or_link():
 ONE, TWO = "https://a.example/one", "https://b.example/two"
 
 
-def test_a_real_estate_export_prints_its_sources_as_plain_words_with_no_links():
+def test_a_real_estate_export_links_the_words_each_source_backs():
     review = sh.real_estate_review()
     review.report_type, review.period = "weekly", PERIOD
     narratives = [b for b in review.section["blocks"] if b["kind"] == "narrative"]
@@ -120,9 +120,10 @@ def test_a_real_estate_export_prints_its_sources_as_plain_words_with_no_links():
     export.build_weekly_document([(BY_SLUG["real_estate"], review)], PERIOD).save(buf)
     doc = Document(io.BytesIO(buf.getvalue()))
     paras = doc.paragraphs
-    # Clive, 16 Dec 2026: no links in the text either (Ryan, 2026-11-26, had already dropped the Sources block)
-    assert sum(len(p._p.findall(qn("w:hyperlink"))) for p in paras) == 0
-    assert not [r for r in doc.part.rels.values() if r.reltype == RT.HYPERLINK]
+    # Clive, 18 Dec 2026: the published issues link words in the text; still no "[n]" markers or Sources block
+    assert {h.address for p in paras for h in p.hyperlinks} == {ONE, TWO}
+    assert sorted(r.target_ref for r in doc.part.rels.values() if r.reltype == RT.HYPERLINK) == [ONE, TWO]
+    assert not any("[1]" in p.text or "https://" in p.text for p in paras)
     text = [p.text for p in paras]
     assert "The county recovered public land valued at Kshs 40.0 mn. Streamlinefeed reported more." in text
     assert not any(p.text.startswith("Sources:") for p in paras)
