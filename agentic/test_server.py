@@ -664,3 +664,11 @@ def test_a_section_started_is_carried_on_when_come_back_to_and_the_mailbox_is_lo
     labels = [d["label"] for d in c.post(f"/api/prepare/{day}/{section}").json()["done"]]
     assert "Mailbox checked: 2 files filed for this week" in labels
     assert c.get(f"/api/last/{day}/{section}").json() == {"started": True}
+
+
+def test_the_cbk_watch_looks_as_often_as_notice_poll_minutes_says(client, monkeypatch):
+    import notices
+    monkeypatch.setenv("CYTONN_NOTICE_POLL_MINUTES", "5")
+    assert notices.every() == 300
+    monkeypatch.delenv("CYTONN_NOTICE_POLL_MINUTES")
+    assert notices.every() == 15 * 60
