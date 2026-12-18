@@ -861,8 +861,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     def where(week_ending: str, section: str) -> tuple[str, str]:
         return section_of(section), period_of(week_of(week_ending))
 
-    review_chat.register(app, card, refuse, where, lambda: DB,
-                         lambda request, review, decision: decision == "approved" and auto.approved(sys.modules[__name__], review))
+    review_chat.register(app, card, refuse, where, lambda: DB, lambda request, review, decision: None)   # no email when a section is approved
 
     # links in emails and bookmarks made for the old pages
     def to(page: str) -> Any:

@@ -167,7 +167,7 @@ def test_scheduler_probes_window_skips_focus_and_notifies_each_assigned_analyst(
     assert len(sent) == 1
     assert sent[0][0] == ["dp@cytonn.com"]
     assert "Digital Payments ready for review" in sent[0][1]
-    assert "https://weekly.example.test/reviews/" in sent[0][2]
+    assert "https://weekly.example.test/?section=digital_payments" in sent[0][2]
 
     # Saturday 08:15 EAT cutoff: Fixed Income, Equities, Real Estate force-start and notify assigned analysts
     sat_cutoff = datetime(2026, 12, 5, 8, 15, tzinfo=NAIROBI_TZ)
@@ -313,18 +313,18 @@ def test_source_gap_alert_goes_out_once_at_the_saturday_check(env):
     assert sent == []
 
     scheduler._gap_alert(week, period, datetime(2026, 12, 5, 18, 5, tzinfo=NAIROBI_TZ))
-    assert len(sent) == 1
-    to_addrs, subject, body = sent[0]
-    assert "Sources still missing" in subject
-    assert "eq@cytonn.com" in to_addrs and "admin@cytonn.com" in to_addrs
-    assert "CBK Weekly Bulletin" in body
-    assert "Equities workbook" in body
-    assert "KCB IB daily trading report" in body
-    assert "Real Estate snips" in body
-    assert "Digital Payments" not in body
+    assert all("Sources still missing" in m[1] for m in sent)
+    assert not [m for m in sent if "admin@cytonn.com" in m[0]]          # an admin who holds no section is not written to
+    assert all(len(m[0]) == 1 for m in sent)                             # one email per person
+    mine = [m for m in sent if m[0] == ["eq@cytonn.com"]]
+    assert len(mine) == 1 and "Equities workbook" in mine[0][2] and "KCB IB daily trading report" in mine[0][2]
+    assert "Digital Payments" not in mine[0][2] and "Fixed Income:" in mine[0][2]     # a section nobody holds is listed for every analyst
+    everyone = "\n".join(m[2] for m in sent)
+    assert "CBK Weekly Bulletin" in everyone and "Real Estate snips" in everyone    # unassigned sections reach the analysts
+    count = len(sent)
 
     scheduler._gap_alert(week, period, datetime(2026, 12, 5, 18, 35, tzinfo=NAIROBI_TZ))
-    assert len(sent) == 1
+    assert len(sent) == count
 
 
 def test_source_gap_alert_is_retried_when_the_email_fails(env):
@@ -339,7 +339,7 @@ def test_source_gap_alert_is_retried_when_the_email_fails(env):
 
     scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
     scheduler._gap_alert(week, "Week ending 2026-12-04", datetime(2026, 12, 5, 18, 35, tzinfo=NAIROBI_TZ))
-    assert len(sent) == 1
+    assert sent
 
 
 def test_late_draft_alert_names_unfinished_sections_once_at_the_saturday_check(env):
@@ -356,16 +356,15 @@ def test_late_draft_alert_names_unfinished_sections_once_at_the_saturday_check(e
     assert sent == []
 
     scheduler._late_alert(week, period, datetime(2026, 12, 5, 12, 5, tzinfo=NAIROBI_TZ))
-    assert len(sent) == 1
-    to_addrs, subject, body = sent[0]
-    assert "Drafts not ready" in subject
-    assert "fi@cytonn.com" in to_addrs and "admin@cytonn.com" in to_addrs
-    assert "Fixed Income: failed (CBK unreachable)" in body
-    assert "Digital Payments: not started" in body
-    assert "Focus" not in body
+    assert all("Drafts not ready" in m[1] for m in sent)
+    assert not [m for m in sent if "admin@cytonn.com" in m[0]]
+    mine = [m for m in sent if m[0] == ["fi@cytonn.com"]]
+    assert len(mine) == 1 and "Fixed Income: failed (CBK unreachable)" in mine[0][2]
+    assert "Focus" not in "\n".join(m[2] for m in sent)
+    count = len(sent)
 
     scheduler._late_alert(week, period, datetime(2026, 12, 5, 12, 35, tzinfo=NAIROBI_TZ))
-    assert len(sent) == 1
+    assert len(sent) == count
 
 
 def test_late_draft_alert_is_retried_when_the_email_fails(env):
@@ -380,7 +379,7 @@ def test_late_draft_alert_is_retried_when_the_email_fails(env):
 
     scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
     scheduler._late_alert(week, "Week ending 2026-12-04", datetime(2026, 12, 5, 12, 35, tzinfo=NAIROBI_TZ))
-    assert len(sent) == 1
+    assert sent
 
 
 def test_friday_request_saturday_reminders_and_unassigned_ask(env, monkeypatch):

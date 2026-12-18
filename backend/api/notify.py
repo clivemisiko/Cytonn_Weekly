@@ -151,7 +151,7 @@ def notify_section_finished(
     prefix = "[DEV MODE] " if is_dev else ""
     subject = f"{prefix}[Cytonn Weekly] {section_title} ready for review ({period_label})"
     draft_file = _draft_attachment(section_slug, review, counts, is_dev)
-    review_url = f"{app_base_url()}/reviews/{review.run_id}"
+    review_url = _section_link(section_slug)
 
     lines = [
         _greeting(recipients),
@@ -170,7 +170,7 @@ def notify_section_finished(
     if draft_file is not None:
         lines.extend(["The draft is attached as a Word file. It is not approved yet: check it, then approve it in the app.", ""])
     lines.extend([
-        f"Review and approve here:\n{review_url}",
+        f"Review it here:\n{review_url}",
         "",
         "-- Cytonn Weekly",
     ])
@@ -237,6 +237,16 @@ def notify_section_failed(
     return bool(sender([r["email"] for r in recipients], subject, body))
 
 
+def _by_recipient(slugs: Any, db_path: Optional[Union[Path, str]]) -> dict[str, tuple[dict[str, str], list[str]]]:
+    """Each person who holds any of these sections (the assigned analyst; every analyst for a section nobody holds), with
+    only their own sections. Nobody else is written to."""
+    out: dict[str, tuple[dict[str, str], list[str]]] = {}
+    for slug in slugs:
+        for user in auto_store.section_recipients(slug, db_path):
+            out.setdefault(user["email"].lower(), (user, []))[1].append(slug)
+    return out
+
+
 def notify_source_gaps(
     db_path: Optional[Union[Path, str]],
     *,
@@ -244,42 +254,28 @@ def notify_source_gaps(
     gaps: dict[str, dict[str, object]],
     send_email: Optional[SendEmailFn] = None,
 ) -> bool:
-    """Email the affected analysts and the admins which sources are still missing for the week.
+    """Email each analyst which sources are still missing for their own sections.
 
     ``gaps`` maps a section slug to ``{"title": str, "missing": [str, ...]}``.
     """
-    recipients: dict[str, dict[str, str]] = {}
-    for slug in gaps:
-        for user in auto_store.section_recipients(slug, db_path):
-            recipients[user["email"].lower()] = user
-    for user in auto_store.list_users_for_notification(db_path):
-        if user["role"] == "admin":
-            recipients[user["email"].lower()] = user
-    if not recipients:
+    people = _by_recipient(gaps, db_path)
+    if not people:
         log.warning("no users configured to notify about source gaps for %s", period)
         return False
 
     period_label = period or "Weekly"
     subject = f"[Cytonn Weekly] Sources still missing ({period_label})"
-    overview_url = f"{app_base_url()}/overview?report=weekly&period={quote(period)}" if period else f"{app_base_url()}/overview"
-    lines = [
-        "Hi team,",
-        "",
-        f"These sources for {period_label} had still not arrived at the Saturday 18:00 check:",
-        "",
-    ]
-    for info in gaps.values():
-        lines.append(f"{info['title']}:")
-        lines.extend(f"  - {item}" for item in info["missing"])  # type: ignore[union-attr]
-    lines.extend([
-        "",
-        "Please send or upload them so the draft can finish before the Sunday 10:00 approval.",
-        f"Open the report overview:\n{overview_url}",
-        "",
-        "-- Cytonn Weekly",
-    ])
     sender = send_email or send_plain_email
-    return bool(sender([u["email"] for u in recipients.values()], subject, "\n".join(lines)))
+    sent = True
+    for user, slugs in people.values():
+        lines = ["Hi %s," % user["name"], "", f"These sources for {period_label} had still not arrived at the Saturday 18:00 check:", ""]
+        for slug in slugs:
+            lines.append(f"{gaps[slug]['title']}:")
+            lines.extend(f"  - {item}" for item in gaps[slug]["missing"])  # type: ignore[union-attr]
+        lines.extend(["", "Please send or upload them so the draft can finish before the Sunday 10:00 approval.",
+                      f"Open it here:\n{_section_link(slugs[0]) if len(slugs) == 1 else app_base_url()}", "", "-- Cytonn Weekly"])
+        sent = bool(sender([user["email"]], subject, "\n".join(lines))) and sent
+    return sent
 
 
 def notify_drafts_late(
@@ -289,44 +285,32 @@ def notify_drafts_late(
     late: dict[str, dict[str, object]],
     send_email: Optional[SendEmailFn] = None,
 ) -> bool:
-    """Email the affected analysts and the admins which section drafts are not ready at the Saturday check.
+    """Email each analyst which of their own section drafts are not ready at the Saturday check.
 
     ``late`` maps a section slug to ``{"title": str, "status": str, "detail": str | None}``.
     """
-    recipients: dict[str, dict[str, str]] = {}
-    for slug in late:
-        for user in auto_store.section_recipients(slug, db_path):
-            recipients[user["email"].lower()] = user
-    for user in auto_store.list_users_for_notification(db_path):
-        if user["role"] == "admin":
-            recipients[user["email"].lower()] = user
-    if not recipients:
+    people = _by_recipient(late, db_path)
+    if not people:
         log.warning("no users configured to notify about late drafts for %s", period)
         return False
 
     period_label = period or "Weekly"
     subject = f"[Cytonn Weekly] Drafts not ready ({period_label})"
-    overview_url = f"{app_base_url()}/overview?report=weekly&period={quote(period)}" if period else f"{app_base_url()}/overview"
-    lines = [
-        "Hi team,",
-        "",
-        f"These drafts for {period_label} were not ready at the Saturday 12:00 check:",
-        "",
-    ]
-    for info in late.values():
-        line = f"  - {info['title']}: {info['status']}"
-        if info.get("detail"):
-            line += f" ({info['detail']})"
-        lines.append(line)
-    lines.extend([
-        "",
-        f"Open the report overview to check inputs or start a draft by hand:\n{overview_url}",
-        "",
-        "-- Cytonn Weekly",
-    ])
     sender = send_email or send_plain_email
-    return bool(sender([u["email"] for u in recipients.values()], subject, "\n".join(lines)))
-  
+    sent = True
+    for user, slugs in people.values():
+        lines = ["Hi %s," % user["name"], "", f"These drafts for {period_label} were not ready at the Saturday 12:00 check:", ""]
+        for slug in slugs:
+            info = late[slug]
+            line = f"  - {info['title']}: {info['status']}"
+            if info.get("detail"):
+                line += f" ({info['detail']})"
+            lines.append(line)
+        lines.extend(["", f"Open it to check inputs or start a draft by hand:\n{_section_link(slugs[0]) if len(slugs) == 1 else app_base_url()}", "", "-- Cytonn Weekly"])
+        sent = bool(sender([user["email"]], subject, "\n".join(lines))) and sent
+    return sent
+
+
 def notify_cost_alert(
     db_path: Optional[Union[Path, str]],
     *,

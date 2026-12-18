@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from api import inbox_ingest
-from api.approved_mail import email_approved_section_later
 from api.notify import notify_section_failed, notify_section_finished
 from api.scheduler import AutoScheduler, auto_enabled, max_retries, poll_minutes
 from cytonn_weekly import auto_store
@@ -75,10 +74,3 @@ def start(server: Any, stop: threading.Event) -> None:
                 return
 
     threading.Thread(target=loop, daemon=True).start()
-
-
-def approved(server: Any, review: Any) -> None:
-    """Send the assigned analyst an approved section's Word file, as the main tool does; only while automatic work is on."""
-    if auto_enabled() and accounts.sign_in_on():
-        email_approved_section_later(SimpleNamespace(db_path=server.DB, people_db=accounts.users_db(), root=server.ROOT,
-                                                     export_root=server.EXPORTS, charts_root=None, send_email=None), review)
