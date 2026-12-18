@@ -71,7 +71,7 @@ def drafts_itself(slug: str) -> bool:
 
 
 def assigned_mail(name: str, title: str, friday: str, link: str, automatic: bool = False) -> tuple[str, str]:
-    ask = ("The draft is made automatically once its inputs are in, and you are emailed when it is ready to review. "
+    ask = ("The draft is made automatically, and you are emailed when it is ready to review. "
            "You can also open it here and start it yourself:" if automatic else "Open it here and draft the report when you are ready:")
     return (f"[Cytonn Weekly] {title} is yours for the week ending {friday}",
             f"Hi {name},\n\n{title} is assigned to you for the week ending {friday}.\n\n{ask}\n{link}\n\n-- Cytonn Weekly")
