@@ -147,6 +147,8 @@ def test_citation_links_keep_only_their_words_with_no_markers_or_sources_list(db
     assert "During the week, Visa announced a thing and expanded it, as announced earlier." in text
     assert "Sources:" not in text and "[1]" not in text and "https://investor.visa.com" not in text
     assert "](http" not in text and not LINK_RE.search(text)  # no raw markdown left
+    linked = {h.address for p in Document(latest_summary(db, tmp_path)).paragraphs for h in p.hyperlinks}
+    assert {"https://investor.visa.com/a", "https://investor.visa.com/b"} <= linked   # the words stay linked
 
 
 def test_footnote_links_unit():

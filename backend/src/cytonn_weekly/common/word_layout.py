@@ -271,6 +271,27 @@ def _with_urls(paragraph, text: str) -> list:
     return runs
 
 
+_WEB_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+_HELD = re.compile("\ue000(.*?)\ue001", re.S)
+
+
+def add_report_text(paragraph, md: str, numbers: bool = False) -> None:
+    """Drafted prose as the published issue prints it: each inline link is its own words, linked. No "[n]" markers,
+    no Sources list and no written-out addresses (see ``report_text``)."""
+    urls: list[str] = []
+
+    def hold(m: re.Match) -> str:   # private-use marks carry the phrase through the text clean-up untouched
+        urls.append(m.group(2))
+        return f"\ue000{m.group(1)}\ue001"
+
+    parts = _HELD.split(report_text(_WEB_LINK.sub(hold, md), numbers=numbers))
+    for n, part in enumerate(parts):
+        if n % 2:
+            add_hyperlink(paragraph, part, urls[n // 2])
+        elif part:
+            paragraph.add_run(part)
+
+
 def add_linked_text(paragraph, text: str, sources: Optional[dict[int, tuple[str, str]]] = None) -> list:
     """Write ``text`` into ``paragraph`` with its "[n]" markers turned into links; return the runs written.
 

@@ -43,6 +43,7 @@ from cytonn_weekly.charts import store as chart_store
 from cytonn_weekly.charts.block import PROVENANCE, team_chart_chosen
 from cytonn_weekly.common.plain_style import house_numbers, report_text, scrub_dashes
 from cytonn_weekly.common.word_layout import (
+    add_report_text,
     apply_report_look,
     executive_summary,
     keep_together,
@@ -244,15 +245,15 @@ def _plain(text: str) -> str:
 
 
 def _add_text(doc, body_md: str, numbers: bool = False) -> None:
-    """Paragraphs and "- " bullets of a block's text, printed as plain report text.
+    """Paragraphs and "- " bullets of a block's text, printed as report text.
 
-    The published report prints no source links, "[n]" markers or Sources list in its narrative (Clive, 16 Dec 2026:
-    analysts were removing them by hand), so each inline link keeps only its phrase (see ``report_text``).  ``numbers``
-    (drafted pieces only) also puts figures in house style: mn, bn, USD, Kshs, one decimal place, percentages too."""
-    text = report_text(body_md or "", numbers=numbers)
+    Each inline link stays a link on its own words, as the published issues print them; there are no "[n]" markers and
+    no Sources list (see ``add_report_text``).  ``numbers`` (drafted pieces only) also puts figures in house style:
+    mn, bn, USD, Kshs, one decimal place, percentages too."""
+    text = body_md or ""
 
     def para(line: str, style: Optional[str] = None) -> None:
-        doc.add_paragraph(_plain(line), style=style)
+        add_report_text(doc.add_paragraph(style=style), _plain(line), numbers)
 
     for block in re.split(r"\n\s*\n", text.strip()):
         lines = [line for line in block.splitlines() if line.strip()]
@@ -268,7 +269,7 @@ def _add_text(doc, body_md: str, numbers: bool = False) -> None:
             for line in lines:
                 if line.lstrip().startswith("- "):
                     para(line.lstrip()[2:], "List Bullet")
-    # No Sources list and no links after narrative text; tables and charts keep their own source lines.
+    # No Sources list after narrative text; tables and charts keep their own source lines.
 
 
 def _source_line(doc, source: dict[str, Any]):
@@ -536,7 +537,7 @@ def _add_digital_payments(doc, section: dict[str, Any]) -> None:
             small_line(doc, SOURCE_LINE)
     text = outlook.get("text") or (outlook.get("text_md") or "").strip("*")
     for para in [t.strip() for t in text.split("\n\n") if t.strip()]:
-        doc.add_paragraph(report_text(_plain(para)))
+        add_report_text(doc.add_paragraph(), _plain(para))
 
 
 def _watermark(doc) -> None:
