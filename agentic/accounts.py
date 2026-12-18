@@ -71,7 +71,7 @@ def drafts_itself(slug: str) -> bool:
 
 
 def assigned_mail(name: str, title: str, friday: str, link: str, automatic: bool = False) -> tuple[str, str]:
-    ask = ("The draft is generated automatically once inputs are ready, and you will be emailed for review. "
+    ask = ("The draft is generated automatically, and you will be emailed for review. "
            "You can also open the section in the assistant now:" if automatic
            else "Please open the section in the assistant to draft it when ready:")
     return (f"[Cytonn Weekly] Section Assigned: {title} (Week ending {friday})",
@@ -80,7 +80,7 @@ def assigned_mail(name: str, title: str, friday: str, link: str, automatic: bool
 
 def assigned_mail_html(name: str, title: str, friday: str, link: str, automatic: bool = False) -> str:
     tail = (
-        "The draft is generated automatically once inputs are ready, and you will be emailed for review. "
+        "The draft is generated automatically, and you will be emailed for review. "
         "You can also open the section in the assistant now."
         if automatic
         else "Please open the section in the assistant to draft it when ready."
