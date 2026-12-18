@@ -125,5 +125,5 @@ def test_cost_alert_email_goes_to_the_admins_only(tmp_path):
                                     send_email=lambda to, subject, body: sent.append((to, subject, body)) or True)
     to, subject, body = sent[0]
     assert to == ["admin@cytonn.com"]
-    assert "Run cost alert: Equities" in subject
+    assert "Cost Alert: Equities" in subject
     assert "USD 7.5000" in body and "USD 6.0000" in body

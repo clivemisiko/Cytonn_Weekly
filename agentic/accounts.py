@@ -17,7 +17,7 @@ from fastapi import Depends, HTTPException, Request  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 
 from api import auth  # noqa: E402
-from api.notify import app_base_url, send_plain_email  # noqa: E402
+from api.notify import app_base_url, render_email_html, send_plain_email  # noqa: E402
 from api.scheduler import NAIROBI_TZ, assignment_friday, auto_enabled  # noqa: E402
 from cytonn_weekly import auto_store, db as database, sections  # noqa: E402
 from cytonn_weekly.report_sections import BY_SLUG  # noqa: E402
@@ -71,10 +71,28 @@ def drafts_itself(slug: str) -> bool:
 
 
 def assigned_mail(name: str, title: str, friday: str, link: str, automatic: bool = False) -> tuple[str, str]:
-    ask = ("The draft is made automatically once its inputs are in, and you are emailed when it is ready to review. "
-           "You can also open it here and start it yourself:" if automatic else "Open it here and draft the report when you are ready:")
-    return (f"[Cytonn Weekly] {title} is yours for the week ending {friday}",
-            f"Hi {name},\n\n{title} is assigned to you for the week ending {friday}.\n\n{ask}\n{link}\n\n-- Cytonn Weekly")
+    ask = ("The draft is generated automatically once inputs are ready, and you will be emailed for review. "
+           "You can also open the section in the assistant now:" if automatic
+           else "Please open the section in the assistant to draft it when ready:")
+    return (f"[Cytonn Weekly] Section Assigned: {title} (Week ending {friday})",
+            f"Dear {name},\n\nYou have been assigned {title} for the week ending {friday}.\n\n{ask}\n{link}\n\n-- Cytonn Weekly")
+
+
+def assigned_mail_html(name: str, title: str, friday: str, link: str, automatic: bool = False) -> str:
+    tail = (
+        "The draft is generated automatically once inputs are ready, and you will be emailed for review. "
+        "You can also open the section in the assistant now."
+        if automatic
+        else "Please open the section in the assistant to draft it when ready."
+    )
+    return render_email_html(
+        eyebrow="SECTION ASSIGNED",
+        heading=f"{title} is assigned to you",
+        period=f"Week ending {friday}",
+        tone="teal",
+        paragraphs=(f"Dear {name},", f"You have been assigned {title} for the week ending {friday}.", tail),
+        buttons=((f"Open {title}", link),),
+    )
 
 
 def register(app: Any, index: Path) -> None:
@@ -137,8 +155,11 @@ def register(app: Any, index: Path) -> None:
             email = (row["current_analyst"] or "").lower()
             if not email or email == before.get(row["slug"]) or email not in names:
                 continue
-            subject, body = assigned_mail(names[email], row["title"], friday, link_to(auth._base_url(request), row["slug"]), drafts_itself(row["slug"]))
-            (sent if send_plain_email([email], subject, body) else failed).append(row["title"])
+            link = link_to(auth._base_url(request), row["slug"])
+            auto = drafts_itself(row["slug"])
+            subject, body = assigned_mail(names[email], row["title"], friday, link, auto)
+            html = assigned_mail_html(names[email], row["title"], friday, link, auto)
+            (sent if send_plain_email([email], subject, body, html=html) else failed).append(row["title"])
         return {"assignments": updated, "emailed": sent, "not_emailed": failed}
 
 

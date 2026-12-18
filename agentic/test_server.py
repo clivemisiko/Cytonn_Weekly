@@ -602,7 +602,7 @@ def test_an_automatic_draft_that_works_emails_once_and_is_not_drafted_again(clie
     for hour in (9, 10, 11):
         scheduler.tick(now=datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ), force=True)
     assert "digital_payments" in drafted and len(drafted) == len(set(drafted))   # three looks, each section drafted once
-    assert len([s for s in out if "Digital Payments ready for review" in s]) == 1
+    assert len([s for s in out if "Ready for Review: Digital Payments" in s]) == 1
 
 
 def test_the_result_carries_what_the_draft_noticed(client):
@@ -680,8 +680,8 @@ def test_the_assignment_email_says_the_draft_is_automatic_only_when_it_is(slug, 
     import accounts
     _, manual = accounts.assigned_mail("Ann", title, "2026-12-18", f"https://x/?section={slug}")
     _, auto = accounts.assigned_mail("Ann", title, "2026-12-18", f"https://x/?section={slug}", automatic=True)
-    assert "draft the report when you are ready" in manual and "automatically" not in manual
-    assert "made automatically once its inputs are in" in auto and "draft the report when you are ready" not in auto and f"section={slug}" in auto
+    assert "open the section in the assistant to draft it when ready" in manual and "automatically" not in manual
+    assert "generated automatically once inputs are ready" in auto and "draft it when ready" not in auto and f"section={slug}" in auto
 
 
 def test_only_the_sections_the_scheduler_drafts_are_called_automatic(monkeypatch):

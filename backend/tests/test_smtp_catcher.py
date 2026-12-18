@@ -27,6 +27,8 @@ class FakeSmtp:
 
     def send_message(self, msg, from_addr=None, to_addrs=None):
         self.sent.append((msg["Subject"], from_addr, to_addrs))
+        self.messages = getattr(self, "messages", [])
+        self.messages.append(msg)
 
 
 @pytest.fixture()
@@ -80,3 +82,49 @@ def test_without_the_switch_a_real_server_still_gets_starttls_and_login(monkeypa
     monkeypatch.setenv("CYTONN_SMTP_PASSWORD", "x")
     assert notify.send_plain_email(["a@cytonn.com"], "Hello", "body") is True
     assert FakeSmtp.made[0].calls == ["starttls", "login"]
+
+
+def test_html_alternative_is_sent_with_agentic_buttons_only(catcher):
+    html = notify.render_email_html(
+        eyebrow="SECTION ASSIGNED",
+        heading="Equities is assigned to you",
+        period="Weekly #50.2026",
+        paragraphs=("Dear Eli,", "You have been assigned Equities."),
+        callout=("error", "Detail", ["bad <script> & value"]),
+        buttons=(("Open Equities", "https://weekly.cytonn.com/?section=equities"),),
+    )
+    assert notify.send_plain_email(["eq@cytonn.com"], "Assigned", "Plain body", html=html) is True
+    msg = FakeSmtp.made[0].messages[0]
+    assert msg.is_multipart()
+    parts = {p.get_content_type(): p.get_content() for p in msg.walk() if not p.is_multipart()}
+    assert parts["text/plain"].strip() == "Plain body"
+    rendered = parts["text/html"]
+    assert "#006B5B" in rendered and "#F3F3F3" in rendered and "#FEFEFE" in rendered
+    assert 'href="https://weekly.cytonn.com/?section=equities"' in rendered
+    assert "Open Equities &rarr;</a>" in rendered
+    assert "Direct link" not in rendered
+    assert "&lt;script&gt; &amp; value" in rendered
+
+
+def test_dispatch_email_only_forwards_html_when_sender_accepts_it():
+    seen_plain = []
+    notify.notify_section_assigned(
+        analyst={"name": "Eli", "email": "eq@cytonn.com"},
+        section_title="Equities",
+        slug="equities",
+        period="Weekly #50.2026",
+        assigned_by="Rita",
+        send_email=lambda to, subject, body: seen_plain.append((to, subject, body)) or True,
+    )
+    assert len(seen_plain) == 1 and "Dear Eli," in seen_plain[0][2]
+
+    seen_html = []
+    notify.notify_section_assigned(
+        analyst={"name": "Eli", "email": "eq@cytonn.com"},
+        section_title="Equities",
+        slug="equities",
+        period="Weekly #50.2026",
+        assigned_by="Rita",
+        send_email=lambda to, subject, body, html=None: seen_html.append(html) or True,
+    )
+    assert len(seen_html) == 1 and "Open Equities" in seen_html[0]
