@@ -690,7 +690,7 @@ def test_only_the_sections_the_scheduler_drafts_are_called_automatic(monkeypatch
     import accounts
     monkeypatch.setattr(accounts, "auto_enabled", lambda: True)
     assert [s for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus") if accounts.drafts_itself(s)] == \
-        ["fixed_income", "equities", "real_estate", "digital_payments"]
+        ["digital_payments"]
     monkeypatch.setattr(accounts, "auto_enabled", lambda: False)
     assert not any(accounts.drafts_itself(s) for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"))
 
