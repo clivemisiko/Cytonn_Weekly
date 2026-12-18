@@ -729,3 +729,15 @@ def test_no_test_can_reach_the_real_mail_settings(client):
     assert notify._smtp_config() is None
     with pytest.raises(OSError):
         smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=5)
+
+
+def test_a_link_in_real_estate_goes_to_a_sector(client, monkeypatch):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    parts = [p["subject"] for p in c.get(f"/api/sources/{week}/real_estate").json()["pieces"]]
+    assert parts == list(server.snip_store.LIVE.values())
+    seen = []
+    monkeypatch.setattr(server.source_store, "fetch_page",
+                        lambda url, subject, end: seen.append((url, subject)) or type("S", (), {"meta": lambda self: {"host": "example.com"}})())
+    got = c.post(f"/api/sources/{week}/real_estate", json={"url": "https://example.com/a", "subject": "Land"}).json()
+    assert got["host"] == "example.com" and seen == [("https://example.com/a", "Land")]
