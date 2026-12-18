@@ -134,7 +134,7 @@ def test_approving_a_section_emails_its_word_file_to_the_assigned_analyst(env):
         time.sleep(0.05)
     assert len(sent) == 1
     to, subject, _, kw = sent[0]
-    assert to == ["dp@cytonn.com"] and "Digital Payments approved" in subject
+    assert to == ["dp@cytonn.com"] and "Digital Payments Approved" in subject
     (path,) = kw["attachments"]
     assert path.suffix == ".docx" and path.is_file()
 

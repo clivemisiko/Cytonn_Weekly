@@ -244,7 +244,7 @@ def test_a_new_file_the_date_look_did_find_is_not_reported_as_unplaced(tmp_path)
     watcher.tick(now=datetime(2026, 12, 10, 18, 0, tzinfo=EAT))
     listing["tbill"].insert(0, auction["url"])
     watcher.tick(now=datetime(2026, 12, 10, 18, 15, tzinfo=EAT))
-    assert not any("not recognised" in m[1] for m in mails)
+    assert not any("Not Recognised" in m[1] for m in mails)
 
 
 def test_tap_sale_and_buyback_files_are_not_reported(tmp_path):
@@ -254,7 +254,7 @@ def test_tap_sale_and_buyback_files_are_not_reported(tmp_path):
     watcher.tick(now=datetime(2026, 12, 10, 18, 0, tzinfo=EAT))
     listing["tbond"] += ["https://cbk.test/TAP-SALE-RESULTS-DATED-10-12-2026.pdf", "https://cbk.test/BUYBACK-DATED-10-12-2026.pdf"]
     watcher.tick(now=datetime(2026, 12, 10, 18, 15, tzinfo=EAT))
-    assert not any("not recognised" in m[1] for m in mails)
+    assert not any("Not Recognised" in m[1] for m in mails)
 
 
 def test_the_real_bond_look_reads_through_the_kept_files(tmp_path, monkeypatch):
