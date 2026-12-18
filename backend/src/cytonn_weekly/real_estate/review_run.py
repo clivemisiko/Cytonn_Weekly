@@ -143,7 +143,7 @@ def layout(section: dict[str, Any], report_type: str) -> list[dict[str, Any]]:
 FACTS_ONLY = ("Write only from facts that appear in the supplied sources: a figure, a named proposal or a named event. Every "
               "sentence must rest on one of them and be quoted. Leave out any sentence you cannot support, and make no "
               "general statement, forecast or advice that the sources do not state.")
-SNIP_FOCUS = "the figures, named proposals and named events printed in the analyst's snips for this sector"
+SNIP_FOCUS = "the figures, named proposals and named events in the analyst's snips and article links for this sector"
 # Every snip sector is drafted. The Markets Review link paragraph, the hospitality outlook and the REITs outlook are the
 # analyst's own text (analyst_block), and the REITs prices are worked out from the Ibuka rows, so REITs has no snips or brief.
 SECTOR_BRIEFS: list[NarrativeBrief] = [
@@ -155,7 +155,7 @@ SECTOR_BRIEFS: list[NarrativeBrief] = [
 
 NEEDS_BEDROCK = ("The weekly Real Estate section is written from the snips you upload, and reading and drafting them needs "
                  "the production model on Amazon Bedrock (CYTONN_LLM_PROVIDER=bedrock). This server is not using it, so nothing was drafted.")
-UNBLOCK = "Upload a snip for this sector on the start screen, read and confirm it, then draft again."
+UNBLOCK = "Upload a snip for this sector, read and confirm it, or give me an article link for it, then draft again."
 PLACEHOLDER = "Analyst to add the standing text"
 INDUSTRY_CLOSING = "Industry reports: link to the Markets Review"
 HOSPITALITY_OUTLOOK = "Hospitality: going forward"
@@ -389,12 +389,11 @@ def standing_block(approved: Optional[CoordinatorReview], issue: Optional[Any] =
 
 
 def industry_briefs(friday: date) -> list[NarrativeBrief]:
-    """One brief for each report the analyst confirmed: a PDF's pages are one report, every image its own."""
+    """One brief for each report the analyst confirmed or linked: a PDF's pages are one report, every image and link its own."""
     base = next(b for b in SECTOR_BRIEFS if b.id == "industry")
     reports: dict[str, list[str]] = {}
     for s in source_store.list_for(base.label, friday):
-        if s.origin == "snip":
-            reports.setdefault(s.url.split("#")[0], []).append(s.id)
+        reports.setdefault(s.url.split("#")[0], []).append(s.id)
     return [replace(base, id=base.id if n == 0 else f"{base.id}_{n + 1}", source_ids=tuple(ids))
             for n, ids in enumerate(reports.values())]
 
@@ -466,7 +465,7 @@ def build_real_estate_review(
     today = today or date.today()
     friday = latest_friday(today)
     reits = fetch_source(on_event, fetcher.SOURCE_NAME, fetch_reits, today)
-    have = {b.id for b in SECTOR_BRIEFS if any(s.origin == "snip" for s in source_store.list_for(b.label, friday))}
+    have = {b.id for b in SECTOR_BRIEFS if source_store.list_for(b.label, friday)}   # confirmed snips and the analyst's article links
     approved, warnings = None, []
     try:
         approved = review_store.load_latest_review(SECTION, report_type="weekly", db_path=db_path, approved_only=True)

@@ -14,6 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 HERE = Path(__file__).resolve().parent
@@ -551,7 +552,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             if slug == "real_estate":
                 snips = next((a for a in got["asks"] if a["kind"] == "snips"), {"sectors": []})
                 if not any(s["confirmed"] for s in snips["sectors"]):
-                    hint = "REITs ready now; send snips for the sector news"
+                    hint = "REITs ready now; send snips or article links for the sector news"
             out.append({"slug": slug, **meta, "needs": needs, "optional": [a["label"] for a in got["optional"]],
                         "hint": hint, "drafted": bool(run), "run_id": run and run["run_id"]})
         if week.ending == assignment_friday():   # assignments are only about this week
@@ -629,16 +630,22 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         focus_file(week).write_text(json.dumps(saved), encoding="utf-8")
         return asks_for("focus", week)
 
+    def link_parts(week: Week, section: str) -> list[Any]:
+        """Where a pasted link can go. Real Estate searches nothing, so its parts are the sectors a snip can go to."""
+        if section == "real_estate":
+            return [SimpleNamespace(subject=label, end=week.ending) for label in snip_store.LIVE.values()]
+        return pieces(week, section)
+
     @app.get("/api/sources/{week_ending}/{section}")
     def list_sources(week_ending: str, section: str) -> dict[str, Any]:
         week = week_of(week_ending)
         return {"reads": _provider() == "bedrock",
-                "pieces": [{"subject": p.subject, "sources": len(source_store.list_for(p.subject, p.end))} for p in pieces(week, section_of(section))]}
+                "pieces": [{"subject": p.subject, "sources": len(source_store.list_for(p.subject, p.end))} for p in link_parts(week, section_of(section))]}
 
     @app.post("/api/sources/{week_ending}/{section}")
     async def add_source(week_ending: str, section: str, request: Request) -> dict[str, Any]:
         week, body = week_of(week_ending), await request.json()
-        piece = next((p for p in pieces(week, section_of(section)) if p.subject == body.get("subject")), None)
+        piece = next((p for p in link_parts(week, section_of(section)) if p.subject == body.get("subject")), None)
         if piece is None:
             raise refuse(422, card("I don't know which part that link is for", "Pick one of the parts I listed.", ["Type its number."], tone="warn"))
         try:

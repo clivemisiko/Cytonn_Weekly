@@ -211,3 +211,13 @@ def test_the_new_figures_are_worked_out_again_by_the_checker():
                                       fetch_previous_issue=lambda _d: LAST)
     figures = [i for i in review.review_items if i.kind == COMPUTED_FIGURE and "REIT" in i.ref]
     assert len(figures) >= 21 and all(i.status == CLEAN for i in figures)
+
+
+def test_a_sector_with_only_an_article_link_is_drafted():
+    label = review_run.snips.LABELS["land"]
+    review_run.source_store.from_paste("https://example.com/land-prices", sh.TODAY.isoformat(),
+                                       "Land prices in Ruiru rose 5.0% in the year to September.", label, sh.TODAY)
+    review = build_real_estate_review(provider=sh.FakeNarrativeProvider(), today=sh.TODAY, fetch_reits=lambda _d: sh.reits(),
+                                      fetch_previous_issue=lambda _day: None)
+    assert [b["sector"] for b in review.section["blocks"] if b["id"] == "sector_land"] == ["land"]
+    assert "sector_residential" not in [b["id"] for b in review.section["blocks"]]   # no snip and no link: left out

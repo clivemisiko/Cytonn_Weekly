@@ -12,6 +12,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from cytonn_weekly import auto_store
 from cytonn_weekly.common import atomic
+from cytonn_weekly.common import sources as source_store
 from cytonn_weekly.real_estate import snips as snip_store
 from cytonn_weekly.report_sections import SECTIONS, latest_runs
 from cytonn_weekly.report_types import WEEKLY
@@ -431,7 +432,8 @@ class AutoScheduler:
             inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
             return inputs.equities_book is not None and week.as_at in inputs.kcb_daily
         if slug == "real_estate":
-            return bool(snip_store.list_snips(week.ending, self._deps.snips_dir))
+            return bool(snip_store.list_snips(week.ending, self._deps.snips_dir)
+                        or any(source_store.list_for(label, week.ending) for label in snip_store.LIVE.values()))
         return False
 
     def tick(self, *, now: Optional[datetime] = None, force: bool = False) -> list[dict[str, Any]]:
