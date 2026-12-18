@@ -681,4 +681,13 @@ def test_the_assignment_email_says_the_draft_is_automatic_only_when_it_is(slug, 
     _, manual = accounts.assigned_mail("Ann", title, "2026-12-18", f"https://x/?section={slug}")
     _, auto = accounts.assigned_mail("Ann", title, "2026-12-18", f"https://x/?section={slug}", automatic=True)
     assert "draft the report when you are ready" in manual and "automatically" not in manual
-    assert "made automatically" in auto and "draft the report when you are ready" not in auto and f"section={slug}" in auto
+    assert "made automatically once its inputs are in" in auto and "draft the report when you are ready" not in auto and f"section={slug}" in auto
+
+
+def test_only_the_sections_the_scheduler_drafts_are_called_automatic(monkeypatch):
+    import accounts
+    monkeypatch.setattr(accounts, "auto_enabled", lambda: True)
+    assert [s for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus") if accounts.drafts_itself(s)] == \
+        ["fixed_income", "equities", "real_estate", "digital_payments"]
+    monkeypatch.setattr(accounts, "auto_enabled", lambda: False)
+    assert not any(accounts.drafts_itself(s) for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"))
