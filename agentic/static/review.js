@@ -19,7 +19,7 @@ async function reviewOpen() {
   if (!still()) return;
   S.review = { section: S.section, week: S.week, data, passed: new Set(), warned: false, item: null };
   if (data.decision) {
-    say(p(`This draft was already ${data.decision}. Say “redraft” for a new one, or “download”.`));
+    say(p(`This draft was already ${data.decision}${data.by ? ` by ${data.by}` : ""}. Say “redraft” for a new one, or “download”.`));
     return;
   }
   say(p(`${plural(data.flagged.length, "item")} flagged and ${data.unverified.length} to check by eye. ${data.flagged.length ? "Here they are, one at a time." : "Nothing is flagged."} You can say “approve” or “reject” whenever you're ready.`), tracker(4));

@@ -30,7 +30,7 @@ def view(review: Any) -> dict[str, Any]:
 
 
 def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exception], where: Callable[[str, str], tuple[str, str]],
-             db: Callable[[], Any], notify: Callable[..., None]) -> None:
+             db: Callable[[], Any], notify: Callable[..., None], by: Callable[[int], str]) -> None:
     def latest(week_ending: str, section: str) -> Any:
         section, period = where(week_ending, section)
         review = review_store.load_latest_review(section, report_type=WEEKLY, period=period, db_path=db())
@@ -54,9 +54,13 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
         if new:
             chart_store.persist(review)
 
+    def signed(review: Any) -> dict[str, Any]:
+        return {**view(review), "by": by(review.run_id) if review.decision else ""}
+
     @app.get("/api/review/{week_ending}/{section}")
     def get_review(week_ending: str, section: str) -> dict[str, Any]:
-        return view(latest(week_ending, section))
+        return signed(latest(week_ending, section))
+
 
     @app.post("/api/review/{week_ending}/{section}/item")
     async def change(week_ending: str, section: str, request: Request) -> dict[str, Any]:
@@ -99,4 +103,4 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
             raise refuse(409, card("I can't record that yet", str(exc), ["Say “review” and look again."], tone="warn"))
         save(review)
         notify(request, review, decision)
-        return view(review)
+        return signed(review)

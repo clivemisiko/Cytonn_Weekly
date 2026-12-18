@@ -119,6 +119,7 @@ for (const [kind, name] of [["tbill", "T-bills"], ["tbond", "T-bonds"]]) {
 }
 
 AIDS.section.does.push(
+  { what: "Working on someone else's section", how: "You can read it and download it freely. Before your first change to it I ask “This is their section. Carry on anyway?”. The approval records your name." },
   { what: "Review it with me", how: "Send “review”. I show each flagged item; answer “keep”, “needs fixing” and a note, “change to” and your wording, “remove” or “skip”. Then “approve” or “reject”." },
   { what: "Give the analysts' own calls (Fixed Income)", how: "Send “bidding range: ” or “inflation projection: ” followed by your wording, from anywhere in the chat, then “redraft”. They are also offered as optional extras." },
   { what: "Come back to a section", how: "A section you already started carries on where you left it: I check the mailbox and the sources again and ask only for what is still missing. Nothing you gave me is asked twice." },
