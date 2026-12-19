@@ -64,6 +64,7 @@ import mmf  # noqa: E402
 import notices  # noqa: E402
 import review_chat  # noqa: E402
 import accounts  # noqa: E402
+import activity  # noqa: E402
 import auto  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
@@ -900,6 +901,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             return RedirectResponse("/")
         return RedirectResponse(f"/?section={review.section.get('section', 'digital_payments')}&week={review.period.rsplit(' ', 1)[-1]}")
     accounts.register(app, HERE / "static" / "index.html")
+    activity.register(app, lambda: DATA / "history.db", lambda: DB)   # after sign-in, so it sees what was refused
 
     auto.start(sys.modules[__name__], threading.Event())
     mmf.register(app, card, refuse, lambda e: card("I couldn't read that snip", f"The reader couldn't get a fund table out of it ({user_message(e)}).", ["Send a clearer, tighter crop of just the table."], actions=[{"label": "Reload", "do": "reload"}]))

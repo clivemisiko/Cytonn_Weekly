@@ -89,6 +89,7 @@ function panel(page, heading, lead, ...content) {
   const tab = (key, text, open) => el("button", { type: "button", "aria-current": key === page ? "page" : false, onclick: open }, text);
   const tabs = [ME && ME.role !== "analyst" ? tab("assignments", "Assignments", assignmentsPage) : null,
     ME?.role === "admin" ? tab("team", "Team", adminPage) : null,
+    ME?.role === "admin" ? tab("activity", "Activity", () => activityPage()) : null,
     ME ? tab("downloads", "Downloads", downloadsPage) : null].filter(Boolean);
   screen(page, el("div", { class: "desk" },
     el("header", { class: "desk-top" }, el("span", { class: "mark small", "data-mark": "" }), el("strong", {}, "Cytonn Weekly"),
@@ -147,6 +148,46 @@ async function assignmentsPage() {
     got.analysts.length ? null : el("p", { class: "why" }, "No analyst accounts yet. An admin adds them under Admin."), el("div", { class: "desk-grid" }, cards));
 }
 
+// The audit log, newest first. A section's name in it opens that week's trail: the same lines oldest first, and what was flagged.
+const logTime = (iso) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const logDay = (iso) => iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "–";
+
+function logTable(entries, open) {
+  const change = (e) => [e.before ? el("div", {}, el("small", {}, "Before: "), e.before) : null, e.after ? el("div", {}, el("small", {}, "After: "), e.after) : null];
+  const rows = entries.map((e) => el("tr", {},
+    el("td", {}, logTime(e.at)), el("td", {}, e.who || "–"), el("td", {}, e.action),
+    el("td", {}, e.section && e.week && open ? el("button", { type: "button", class: "ghost", onclick: () => open(e.section, e.week), "aria-label": `Trail of ${title(e.section)}, week ending ${logDay(e.week)}` }, title(e.section)) : e.section ? title(e.section) : "–"),
+    el("td", {}, logDay(e.week)), el("td", {}, e.detail, change(e))));
+  return el("table", { class: "desk-table" }, el("thead", {}, el("tr", {}, ["When", "Who", "What", "Section", "Week ending", "Detail"].map((h) => el("th", { scope: "col" }, h)))), el("tbody", {}, rows));
+}
+
+async function activityPage(filter = {}) {
+  const query = new URLSearchParams(Object.entries(filter).filter(([, v]) => v)).toString();
+  let got;
+  try { got = await api(`/api/activity?${query}`); } catch (err) { toast(why(err)); return; }
+  const pick = (key, label, options) => {
+    const select = el("select", { "aria-label": label }, el("option", { value: "" }, label), options.map(([value, text]) => el("option", { value }, text)));
+    select.value = filter[key] || "";
+    select.addEventListener("change", () => activityPage({ ...filter, [key]: select.value }));
+    return select;
+  };
+  const sections = (S.plan?.sections || []).map((s) => [s.slug, s.title]);
+  panel("activity", "Activity", "Who did what, and when. Open a section for that week's full trail.",
+    el("div", { class: "desk-card" }, el("div", { class: "desk-add" },
+      pick("section", "Every section", sections), pick("week", "Every week", got.weeks.map((w) => [w, `Week ending ${logDay(w)}`])),
+      pick("who", "Everyone", got.people.map((n) => [n, n])), el("a", { class: "ghost", href: `/api/activity.csv?${query}`, download: "" }, "Export to a spreadsheet"))),
+    el("div", { class: "desk-card" }, got.entries.length ? logTable(got.entries, trailPage) : el("p", {}, "Nothing recorded for this yet. The log starts from when this page was added.")));
+}
+
+async function trailPage(section, week) {
+  let got;
+  try { got = await api(`/api/activity/trail/${week}/${section}`); } catch (err) { toast(why(err)); return; }
+  const flags = got.flagged.map((f) => el("li", {}, el("b", {}, f.ref), `: ${f.why}`, el("span", { class: f.resolution ? "tag" : "tag warn" }, f.resolution ? f.resolution.replace("_", " ") : "not answered")));
+  panel("activity", `${title(section)}, week ending ${logDay(week)}`, got.decision ? `The latest draft was ${got.decision}.` : "The latest draft has not been approved or rejected.",
+    el("div", { class: "desk-card" }, el("div", {}, el("button", { type: "button", class: "ghost", onclick: () => activityPage() }, "Back to all activity")), el("h3", {}, "What happened, oldest first"), got.entries.length ? logTable(got.entries) : el("p", {}, "Nothing recorded for this section and week.")),
+    el("div", { class: "desk-card" }, el("h3", {}, `Flagged on the latest draft (${got.flagged.length})`), flags.length ? el("ul", {}, flags) : el("p", {}, "Nothing is flagged.")));
+}
+
 // Active means a password is set (the signed-in admin counts, their first password is typed at the machine); Invited means a link went out; Pending means none did.
 const state = (u) => u.password_set_at || u.user_id === ME.user_id ? el("span", { class: "tag" }, "Active")
   : el("span", { class: "tag warn" }, u.invite_sent_at ? "Invited" : "Pending");
@@ -180,7 +221,7 @@ function accountMenu() {
   const menu = el("details", { class: "account" },
     el("summary", {}, el("span", { class: "avatar", "aria-hidden": "true" }, initialsOf(ME.name)),
       el("span", { class: "who" }, el("b", {}, ME.name), el("small", {}, ME.role))),
-    el("div", { class: "account-menu" }, ME.role === "admin" ? [link("assign", "Assignments", assignmentsPage), link("team", "Admin", adminPage)] : null,
+    el("div", { class: "account-menu" }, ME.role === "admin" ? [link("assign", "Assignments", assignmentsPage), link("team", "Admin", adminPage), link("bars", "Activity", () => activityPage())] : null,
       $("#theme"), link("out", "Sign out", signOut)));
   menu.addEventListener("click", (e) => { if (e.target.closest("button")) menu.open = false; });
   // a pop-up closes the usual ways: a click elsewhere, or Escape

@@ -154,6 +154,17 @@ Object.assign(AIDS, {
       THEME_STEP,
     ],
   },
+  activity: {
+    label: "Activity",
+    purpose: "Who did what, and when. Only admins see it.",
+    does: [
+      { what: "Find something", how: "Pick a section, week or person at the top." },
+      { what: "See one section's story", how: "Press its name in the list: everything done to it that week, with the old and new wording, and what was flagged." },
+      { what: "Keep a copy", how: "Press Export to a spreadsheet. It holds what the filters show." },
+    ],
+    watch: ["The list starts from when this page was added.", "Reading a page is not recorded. Changes, sign-ins and downloads are."],
+    tour: [{ anchor: ".desk-add", title: "Filter", body: "Section, week or person.", side: "bottom" }, { anchor: ".desk-table", title: "Newest first", body: "Each line is one thing someone did.", side: "top" }, THEME_STEP],
+  },
   team: {
     label: "The team",
     purpose: "Who can sign in, and what each person may do.",
