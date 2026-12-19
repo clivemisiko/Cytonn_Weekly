@@ -1,5 +1,6 @@
 import io
 from datetime import date
+from pathlib import Path
 
 from docx import Document
 
@@ -122,7 +123,7 @@ def test_an_approved_review_comes_before_the_previous_issue_and_an_unapproved_on
     first.report_type, first.period = "weekly", PERIOD
     review_store.save_review(first, section="real_estate", db_path=db)   # saved, not approved: it must not be used
     other = Issue(issue_id=900, published=date(2026, 11, 16), sections={"real-estate": {"name": "Real Estate", "body": (
-        "<p>REITs offer various benefits, from the newer issue.</p>")}})
+        "<p>REITs offer various benefits, from the newer issue.</p><p>Additional general challenges include:</p><p>Few buyers</p>")}})
     block = _block(_build(fetch_previous_issue=lambda _day: other, db_path=db), "standing")
     assert block["carried_from"]["issue_id"] == 900   # the issue, because the saved review is undecided
     for i in first.review_items:
@@ -221,3 +222,38 @@ def test_a_sector_with_only_an_article_link_is_drafted():
                                       fetch_previous_issue=lambda _day: None)
     assert [b["sector"] for b in review.section["blocks"] if b["id"] == "sector_land"] == ["land"]
     assert "sector_residential" not in [b["id"] for b in review.section["blocks"]]   # no snip and no link: left out
+
+
+def test_no_snips_and_no_ibuka_summary_flags_no_sector_and_keeps_the_reits_heading():
+    review = build_real_estate_review(provider=sh.FakeNarrativeProvider(), today=sh.TODAY, fetch_previous_issue=lambda _day: None,
+                                      fetch_reits=lambda d: review_run.fetcher.missing_reits(d))
+    assert [b["id"] for b in review.section["blocks"]] == ["reits_prices", "standing", "outlook_reits"]
+    review.report_type, review.period = "weekly", PERIOD
+    buf = io.BytesIO()
+    export.build_weekly_document([(BY_SLUG["real_estate"], review)], PERIOD).save(buf)
+    assert any(p.style.name == "Heading 2" and "REITs" in p.text for p in Document(io.BytesIO(buf.getvalue())).paragraphs)
+
+
+def test_when_nse_skips_weeks_the_newest_summary_is_used_with_its_date_and_a_warning():
+    from datetime import timedelta
+    old = sh.TODAY - timedelta(days=21 + (sh.TODAY.weekday() - 4) % 7)   # a Friday three weeks or more back
+    pdf = (Path(__file__).parent / "fixtures" / "sources" / "ibuka_2026-09-25.pdf").read_bytes()
+
+    def get(url):
+        if url == review_run.fetcher.ibuka_url(old):
+            return pdf
+        raise review_run.fetcher.NotFound(url)
+
+    out = review_run.fetcher.fetch_reits(sh.TODAY, get=get)
+    assert not out.get("missing") and all(r["price"] for r in out["rows"])
+    assert f"since {old.isoformat()}" in out["warnings"][0]
+
+
+def test_the_standing_text_is_found_however_its_lead_in_is_worded():
+    got = review_run.standing_text(["Fahari closed at Kshs 13.8.",
+                                    "Despite the gains, the market is constrained by several challenges, including:",
+                                    "Insufficient understanding,", "Lengthy approvals.", "We expect the sector to remain resilient."])
+    assert got.split("\n") == ["Despite the gains, the market is constrained by several challenges, including:",
+                               "i. Insufficient understanding,", "ii. Lengthy approvals."]
+    got = review_run.standing_text(["Prices rose. REITs offer various benefits. Additional general challenges include:", "A,"])
+    assert got.startswith("REITs offer various benefits") and got.endswith("i. A,")

@@ -150,9 +150,9 @@ def latest_summary(on_or_before: date, get: Getter = http_get_pdf, lookback: int
 def missing_reits(today: date) -> dict[str, Any]:
     """The result when NSE has published no summary in the lookback window: every REIT row empty and saying why, and one warning.
 
-    NSE skips weeks at times (nothing between 5 Dec 2025 and January 2026; none after 27 Nov 2026 at the time of writing), so
-    this is not an error: the draft goes on without the REITs paragraph and says so, and nothing is carried over from an older week."""
-    why = f"NSE has published no Ibuka weekly summary in the {MAX_LOOKBACK_DAYS} days to {today.isoformat()}"
+    NSE skips weeks at times, and an older summary is then used with its date (see ``fetch_reits``). With none this far back
+    the draft goes on without the REITs paragraph and says so."""
+    why = f"NSE has published no Ibuka weekly summary in the {BASE_FRIDAY_LOOKBACK_DAYS} days to {today.isoformat()}"
     rows = [{"reit": key, "name": name, "price": None, "inception_gain_pct": None, "prior_price": None, "ytd_base_price": None,
              "wow_pct": None, "ytd_pct": None, "year_ago_price": None, "volume": None, "market_cap_kes_bn": None, "error": why}
             for key, name, _ in REITS]
@@ -166,14 +166,18 @@ def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dic
     """REIT rows for the week ending on or before ``today``.
 
     Returns {"as_of", "source_url", "prior_url", "ytd_url", the dates of the summaries compared with, "rows", "warnings"}.
-    When no summary is found for the current week, returns ``missing_reits`` (rows empty, one warning) instead of raising.
+    When NSE has skipped weeks, the newest summary it has is used, dated, with a warning, as the published weekly does
+    (#49.2026 printed 27 November's figures). With none in ``BASE_FRIDAY_LOOKBACK_DAYS``, returns ``missing_reits``.
     """
     today = today or date.today()
-    current = latest_summary(today, get)
+    current = latest_summary(today, get, fridays_up_to=BASE_FRIDAY_LOOKBACK_DAYS)
     if current is None:
         return missing_reits(today)
     cur_date, cur_url, cur = current
     warnings: list[str] = []
+    if (today - cur_date).days > MAX_LOOKBACK_DAYS:
+        warnings.append(f"NSE has published no Ibuka weekly summary since {cur_date.isoformat()}, so the REIT figures are as at "
+                        "that date. Check for a newer one before publishing.")
     # The week before is looked for from a week back, or from six days back when the summary is not a Friday's
     # (a holiday Friday's week is summarised on the day before), so the earlier Friday is not stepped over.
     prior = latest_summary(cur_date - timedelta(days=7 if cur_date.weekday() == 4 else 6), get)
