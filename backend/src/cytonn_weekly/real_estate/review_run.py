@@ -155,6 +155,7 @@ SECTOR_BRIEFS: list[NarrativeBrief] = [
 
 NEEDS_BEDROCK = ("The weekly Real Estate section is written from the snips you upload, and reading and drafting them needs "
                  "the production model on Amazon Bedrock (CYTONN_LLM_PROVIDER=bedrock). This server is not using it, so nothing was drafted.")
+REITS_UNBLOCK = "Add the REIT prices by hand from the NSE Ibuka weekly summary when it is out, then draft again."
 UNBLOCK = "Upload a snip for this sector, read and confirm it, or give me an article link for it, then draft again."
 PLACEHOLDER = "Analyst to add the standing text"
 INDUSTRY_CLOSING = "Industry reports: link to the Markets Review"
@@ -425,6 +426,8 @@ def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, An
             blocks.append(closing[b.id])
     if (prices := reits_prices_block(reits, week_ending, totals)) is not None:
         blocks.append(prices)
+    elif reits.get("missing"):   # no Ibuka summary this week: say so where the paragraph would be, and carry on
+        blocks.append({**unavailable_block("reits_prices", "REITs", reits["warnings"][0], REITS_UNBLOCK), "sector": "reits"})
     chart = None
     if prices is not None and week_ending is not None:   # the REITs bar chart, worked out from the same Ibuka rows
         chart, drawn_files = reit_chart_block(reits, week_ending)

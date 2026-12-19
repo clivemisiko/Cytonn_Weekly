@@ -68,9 +68,10 @@ def test_fetch_reits_leaves_changes_empty_rather_than_guessing():
     assert len(out["warnings"]) == 3
 
 
-def test_fetch_reits_with_no_summary_at_all_raises():
-    with pytest.raises(LookupError, match="no Ibuka weekly summary"):
-        fetcher.fetch_reits(TODAY, get=_getter({}))
+def test_fetch_reits_with_no_summary_at_all_is_marked_missing():
+    out = fetcher.fetch_reits(TODAY, get=_getter({}))
+    assert out["missing"] and all(r["price"] is None for r in out["rows"])
+    assert "no Ibuka weekly summary" in out["warnings"][0]
 
 
 def _reits_block(review):
@@ -171,3 +172,19 @@ def test_a_weeks_volume_is_read_as_units_a_dash_as_none_traded_and_a_blank_as_no
 
 def test_a_year_before_a_leap_day_is_the_28th():
     assert fetcher.year_before(date(2028, 2, 29)) == date(2027, 2, 28) and fetcher.year_before(date(2026, 11, 27)) == date(2025, 11, 27)
+
+
+def test_missing_ibuka_summary_does_not_stop_the_draft():
+    """NSE sometimes publishes no weekly summary; the REIT rows come back empty with a warning instead of a LookupError."""
+    from datetime import date
+    from cytonn_weekly.common.http import NotFound
+    from cytonn_weekly.real_estate import fetcher
+
+    def nothing(url):
+        raise NotFound(url)
+
+    out = fetcher.fetch_reits(date(2026, 12, 18), get=nothing)
+    assert out["missing"] and out["source_url"] is None and out["as_of"] is None
+    assert [r["price"] for r in out["rows"]] == [None, None, None]
+    assert all("no Ibuka weekly summary" in r["error"] for r in out["rows"])
+    assert "2026-12-18" in out["warnings"][0]

@@ -147,16 +147,31 @@ def latest_summary(on_or_before: date, get: Getter = http_get_pdf, lookback: int
     return None
 
 
+def missing_reits(today: date) -> dict[str, Any]:
+    """The result when NSE has published no summary in the lookback window: every REIT row empty and saying why, and one warning.
+
+    NSE skips weeks at times (nothing between 5 Dec 2025 and January 2026; none after 27 Nov 2026 at the time of writing), so
+    this is not an error: the draft goes on without the REITs paragraph and says so, and nothing is carried over from an older week."""
+    why = f"NSE has published no Ibuka weekly summary in the {MAX_LOOKBACK_DAYS} days to {today.isoformat()}"
+    rows = [{"reit": key, "name": name, "price": None, "inception_gain_pct": None, "prior_price": None, "ytd_base_price": None,
+             "wow_pct": None, "ytd_pct": None, "year_ago_price": None, "volume": None, "market_cap_kes_bn": None, "error": why}
+            for key, name, _ in REITS]
+    return {"as_of": None, "source_url": None, "prior_url": None, "ytd_url": None, "ytd_base_as_of": None, "prior_as_of": None,
+            "year_ago_as_of": None, "rows": rows, "missing": True,
+            "warnings": [f"{why}, so the REITs paragraph and chart are left out. Add them by hand once NSE publishes the summary, "
+                         "then draft again."]}
+
+
 def fetch_reits(today: Optional[date] = None, get: Getter = http_get_pdf) -> dict[str, Any]:
     """REIT rows for the week ending on or before ``today``.
 
     Returns {"as_of", "source_url", "prior_url", "ytd_url", the dates of the summaries compared with, "rows", "warnings"}.
-    Raises LookupError if no summary at all is found for the current week.
+    When no summary is found for the current week, returns ``missing_reits`` (rows empty, one warning) instead of raising.
     """
     today = today or date.today()
     current = latest_summary(today, get)
     if current is None:
-        raise LookupError(f"no Ibuka weekly summary found in the {MAX_LOOKBACK_DAYS} days to {today.isoformat()}")
+        return missing_reits(today)
     cur_date, cur_url, cur = current
     warnings: list[str] = []
     # The week before is looked for from a week back, or from six days back when the summary is not a Friday's
