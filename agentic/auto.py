@@ -18,6 +18,7 @@ from cytonn_weekly.review import store as review_store
 from cytonn_weekly.weekly.week import week_for
 
 import accounts
+import activity
 
 log = logging.getLogger("agentic")
 
@@ -36,6 +37,8 @@ def build(server: Any, send: Any = None) -> AutoScheduler:
         server.DRAFTS[d.id] = d
         on_registered(SimpleNamespace(run_id=d.id, status="running"))
         server.work(d)   # releases BUSY
+        activity.record(server.DATA / "history.db", "Automatic", "Drafted the section" if d.state == "done" else "Automatic draft failed",
+                        d.section, week.ending.isoformat())
         title = BY_SLUG[d.section].title
         record = auto_store.list_auto_runs("weekly", request.period, server.DB)[d.section]
         review = d.state == "done" and review_store.load_latest_review(d.section, period=request.period, db_path=server.DB)

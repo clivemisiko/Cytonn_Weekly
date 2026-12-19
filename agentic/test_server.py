@@ -741,3 +741,52 @@ def test_a_link_in_real_estate_goes_to_a_sector(client, monkeypatch):
                         lambda url, subject, end: seen.append((url, subject)) or type("S", (), {"meta": lambda self: {"host": "example.com"}})())
     got = c.post(f"/api/sources/{week}/real_estate", json={"url": "https://example.com/a", "subject": "Land"}).json()
     assert got["host"] == "example.com" and seen == [("https://example.com/a", "Land")]
+
+
+def test_the_activity_log_keeps_changes_and_downloads_and_not_reads(client):
+    server, c = client
+    week = c.get("/api/hello").json()["weeks"][0]["value"]
+    assert c.get("/api/activity").json()["entries"] == []
+    c.post(f"/api/focus/{week}", json={"text": "=Rates this year"})
+    c.get(f"/api/asks/{week}/focus")
+    c.get(f"/api/download/{week}/focus")   # nothing to download yet: refused, so not logged
+    c.post(f"/api/form/{week}", json={"fields": {"not_a_field": "1"}})   # refused: not logged
+    got = c.get("/api/activity").json()
+    assert [(e["action"], e["section"], e["week"], e["detail"]) for e in got["entries"]] == [("Set the Focus topic", "focus", week, "=Rates this year")]
+    assert got["weeks"] == [week]
+    assert c.get(f"/api/activity?section=equities").json()["entries"] == []
+    assert "'=Rates this year" in c.get("/api/activity.csv").text   # never read as a formula
+    trail = c.get(f"/api/activity/trail/{week}/focus").json()
+    assert len(trail["entries"]) == 1 and trail["flagged"] == [] and trail["decision"] is None
+
+
+def test_who_is_named_and_only_an_admin_reads_the_log(tmp_path):
+    import activity
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import accounts
+
+    real = accounts.sign_in_on
+    accounts.sign_in_on = lambda: True
+    try:
+        other = FastAPI()
+        activity.register(other, lambda: tmp_path / "h.db", lambda: tmp_path / "x.db")
+        for url in ("/api/activity", "/api/activity.csv", "/api/activity/trail/2026-12-18/focus"):
+            assert TestClient(other).get(url).status_code in (401, 403)
+    finally:
+        accounts.sign_in_on = real
+
+
+def test_a_review_change_is_logged_with_the_old_and_new_wording(tmp_path):
+    import activity
+    from review_helpers import make_review
+    from cytonn_weekly.report_types import normalize_period
+    from cytonn_weekly.review import store as review_store
+
+    review = make_review()
+    index, item = next((i, x) for i, x in enumerate(review.review_items) if (x.context or {}).get("text"))
+    review.period = normalize_period("weekly", "2026-12-18")
+    review_store.save_review(review, section="digital_payments", db_path=tmp_path / "a.db")
+    said = activity.describe("POST", "/api/review/2026-12-18/digital_payments/item", {}, {"index": index, "action": "change", "text": "New wording."}, tmp_path / "a.db")
+    assert (said["action"], said["before"], said["after"]) == ("Rewrote text", item.context["text"], "New wording.")
