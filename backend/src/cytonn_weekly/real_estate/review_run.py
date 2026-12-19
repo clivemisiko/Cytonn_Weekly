@@ -420,10 +420,10 @@ def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, An
         found = [p for pid, p in pieces.items() if pid == b.id or (b.id == "industry" and pid.startswith("industry_"))]
         for p in found:
             blocks.append({**narrative_block(f"sector_{p['brief_id']}", p), "sector": b.id})
-        if not found and b.id in (have or set()):
-            blocks.append(missing(b, f"sector_{b.id}", b.label))
-        elif b.id in closing:
+        if found and b.id in closing:
             blocks.append(closing[b.id])
+        elif not found and b.id in (have or set()):
+            blocks.append(missing(b, f"sector_{b.id}", b.label))
     if (prices := reits_prices_block(reits, week_ending, totals)) is not None:
         blocks.append(prices)
     elif reits.get("missing"):   # no Ibuka summary this week: say so where the paragraph would be, and carry on
@@ -434,9 +434,10 @@ def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, An
         blocks.append(chart)
         if files is not None:
             files.update(drawn_files)
-    blocks.append({**table_block("reits", "REITs weekly performance", fetcher.COLUMNS, reits["rows"], "reit", "name",
-                                 {"name": fetcher.SOURCE_NAME, "url": reits["source_url"], "as_of": reits["as_of"]}),
-                   "sector": "reits", "export": False})   # the review screen's table; the Word file prints the paragraph
+    if not reits.get("missing"):   # an all-empty table would flag each REIT for the one missing summary, and take the REITs heading with it
+        blocks.append({**table_block("reits", "REITs weekly performance", fetcher.COLUMNS, reits["rows"], "reit", "name",
+                                     {"name": fetcher.SOURCE_NAME, "url": reits["source_url"], "as_of": reits["as_of"]}),
+                       "sector": "reits", "export": False})   # the review screen's table; the Word file prints the paragraph
     blocks.append(standing)
     blocks.append(analyst_block("outlook_reits", REITS_OUTLOOK, "reits", outlook=True))
     sectors = {b["sector"] for b in blocks if b["kind"] == "narrative"}

@@ -221,3 +221,13 @@ def test_a_sector_with_only_an_article_link_is_drafted():
                                       fetch_previous_issue=lambda _day: None)
     assert [b["sector"] for b in review.section["blocks"] if b["id"] == "sector_land"] == ["land"]
     assert "sector_residential" not in [b["id"] for b in review.section["blocks"]]   # no snip and no link: left out
+
+
+def test_no_snips_and_no_ibuka_summary_flags_no_sector_and_keeps_the_reits_heading():
+    review = build_real_estate_review(provider=sh.FakeNarrativeProvider(), today=sh.TODAY, fetch_previous_issue=lambda _day: None,
+                                      fetch_reits=lambda d: review_run.fetcher.missing_reits(d))
+    assert [b["id"] for b in review.section["blocks"]] == ["reits_prices", "standing", "outlook_reits"]
+    review.report_type, review.period = "weekly", PERIOD
+    buf = io.BytesIO()
+    export.build_weekly_document([(BY_SLUG["real_estate"], review)], PERIOD).save(buf)
+    assert any(p.style.name == "Heading 2" and "REITs" in p.text for p in Document(io.BytesIO(buf.getvalue())).paragraphs)
