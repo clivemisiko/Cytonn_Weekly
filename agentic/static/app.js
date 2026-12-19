@@ -374,21 +374,37 @@ function introduce(slug) {
   drawRail(); scoped(slug); beginSegment(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
   if (s.who) thread().append(el("li", {}, banner(s.mine ? `${s.title} is assigned to you this week.` : `${s.who} is assigned ${s.title} this week.`, s.mine)));
-  say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
+  const intro = say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
     el("p", { class: "muted" }, `Send the message below and I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`));
   suggest(`Start ${title(slug)}`);
-  comeBack(slug);
+  comeBack(slug, intro);
 }
 
 // Drafting carries on when the analyst leaves, so opening the section again shows where it has got to.
-async function comeBack(slug) {
+async function comeBack(slug, intro) {
   const still = current();
   const got = await api(`/api/last/${S.week}/${slug}`).catch(() => null);
   if (!got || !still() || S.section !== slug) return;
-  if (got.id) { suggest(""); watch(got.id, slug, true); }
+  if (!got.id && !got.error && !got.result && !got.started) return;   // never begun: the intro stands
+  intro.closest("li").remove();   // begun already: no "send Start" again
+  suggest("");
+  if (got.id) watch(got.id, slug, true);
   else if (got.error) problem(got.error);
   else if (got.result) result(slug, got.result);
-  else if (got.started && !theirs(slug)) start(slug, true);   // coming back to a section already begun: carry on, don't start over
+  else resume(slug);
+}
+
+// Back to the next thing still owed, without starting over. Someone else's section is only read: preparing it would change it.
+async function resume(slug) {
+  const still = current();
+  say(p(`${title(slug)}, week ending ${S.plan.week_label}. Picking up where this was left. Earlier messages are above.`));
+  let got;
+  try { got = await api(theirs(slug) ? `/api/asks/${S.week}/${slug}` : `/api/prepare/${S.week}/${slug}`, theirs(slug) ? {} : { method: "POST" }); }
+  catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  got.problems?.forEach(problem);
+  take(got);
+  nextAsk(true);
 }
 
 // Words the analyst can send as they are (or change): the message box is filled in, never the conversation.
