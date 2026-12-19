@@ -126,7 +126,8 @@ _REF_CHARS = 80
 
 def carried_ref(block: dict[str, Any]) -> str:
     """The review item's label for a carried block: a part only the analyst can write says so, real carried text keeps its own."""
-    return f"{block['title']} ({'analyst to write' if block.get('role') == 'analyst' else 'carried forward'})"
+    label = {"analyst": "analyst to write", "suggested": "suggested, edit it"}.get(block.get("role"), "carried forward")
+    return f"{block['title']} ({label})"
 
 
 def numbered(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:

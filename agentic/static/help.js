@@ -48,6 +48,7 @@ const AIDS = {
       "Flagged means the draft does not equal its own source after rounding. Check the figure against the source, not the wording.",
       "Not auto-verified is not a failure. It is a figure nobody could check mechanically, usually one you typed.",
       "A value you type is kept exactly as typed. A value I carried from last week is not used until you confirm it.",
+      "In Real Estate the closing outlook is a suggestion built from the week's headlines and REIT gains. Edit it, and add what holds the sector back.",
       "Nothing in a draft is recalled from memory. Every figure traces to a document I fetched or you gave me.",
       "Every section keeps its conversations. Scroll up in a section to read earlier weeks' drafting, read only. A chat started from New chat is filed under the section it ends up on.",
       "A section's chat is only about that section. To work on another, pick it in the rail or go back to the home screen; only “Draft them all” walks through every section.",

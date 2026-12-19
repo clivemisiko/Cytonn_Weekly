@@ -72,7 +72,7 @@ def test_the_reit_item_names_only_the_reits_with_a_price():
 def test_the_parts_only_the_analyst_can_write_are_flagged_and_printed_as_red_lines():
     review = _build(fetch_previous_issue=lambda _day: None)
     mine = [b for b in review.section["blocks"] if b.get("role") == "analyst"]
-    assert [b["id"] for b in mine] == ["industry_closing", "outlook_reits"]   # no hospitality piece (no story), so no "going forward"
+    assert [b["id"] for b in mine] == ["industry_closing"]   # no hospitality piece (no story), so no "going forward"
     flagged = {i.ref for i in review.review_items if i.kind == CARRIED_TEXT and i.status == FLAGGED}
     assert {f"{b['title']} (analyst to write)" for b in mine} <= flagged
     assert any(r.endswith("(carried forward)") for r in flagged)   # the standing text is real carried text and keeps its label
@@ -80,14 +80,14 @@ def test_the_parts_only_the_analyst_can_write_are_flagged_and_printed_as_red_lin
     buf = io.BytesIO()
     export.build_weekly_document([(BY_SLUG["real_estate"], review)], PERIOD).save(buf)
     text = [p.text for p in Document(io.BytesIO(buf.getvalue())).paragraphs]
-    assert f"[Analyst to write: {review_run.INDUSTRY_CLOSING}]" in text and f"[Analyst to write: {review_run.REITS_OUTLOOK}]" in text
-    assert f"Analyst to write: {review_run.REITS_OUTLOOK}" not in text   # only the bracketed line, never the placeholder body
+    assert f"[Analyst to write: {review_run.INDUSTRY_CLOSING}]" in text
+    assert export.SUGGESTED_NOTE in text and any(t.startswith(review_run.OUTLOOK_OPENING) for t in text)
 
 
 def test_an_analyst_to_write_part_can_be_written_by_editing_it():
     review = _build(fetch_previous_issue=lambda _day: None)
     review.report_type, review.period = "weekly", PERIOD
-    title = f"{review_run.REITS_OUTLOOK} (analyst to write)"
+    title = f"{review_run.REITS_OUTLOOK} (suggested, edit it)"
     index = next(n for n, i in enumerate(review.review_items) if i.ref == title)
     edited = sentence_edit.apply_paragraph(review, index, "We expect REIT performance to remain muted.")
     assert _block(edited.review, "outlook_reits")["body_md"] == "We expect REIT performance to remain muted."
@@ -257,3 +257,13 @@ def test_the_standing_text_is_found_however_its_lead_in_is_worded():
                                "i. Insufficient understanding,", "ii. Lengthy approvals."]
     got = review_run.standing_text(["Prices rose. REITs offer various benefits. Additional general challenges include:", "A,"])
     assert got.startswith("REITs offer various benefits") and got.endswith("i. A,")
+
+
+def test_the_outlook_is_suggested_from_the_weeks_stories_and_the_reits_that_are_up():
+    block = review_run.outlook_block(["A hotel opens.", "A road is funded"], {"rows": [
+        {"name": "Acorn D-REIT", "price": 29.65, "ytd_base_price": 27.40}, {"name": "ILAM Fahari I-REIT", "price": 10.0, "ytd_base_price": 11.0}]})
+    assert block["body_md"] == ("We expect Kenya's Real Estate sector to remain resilient, supported by: i) A hotel opens, "
+                                "ii) A road is funded, and iii) the improved YTD performance of Acorn D-REIT, whose unit prices "
+                                "increased by 8.2%.")
+    assert block["role"] == "suggested"
+    assert review_run.outlook_block([], {"rows": []})["role"] == "analyst"   # nothing to build it from

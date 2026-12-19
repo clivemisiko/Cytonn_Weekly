@@ -331,6 +331,10 @@ def carried_flag(block: dict[str, Any]) -> Flag:
     if block.get("role") == "analyst":   # a part only the analyst can write: nothing was carried, so say that
         return Flag(kind=CARRIED_FORWARD, scope=CARRIED_SCOPE, subject=block["id"], field=None,
                     message=f"Analyst to write: {block['title']}. The tool writes no text here; write it by editing this paragraph before approving")
+    if block.get("role") == "suggested":   # put together by the tool from this week's draft, for the analyst to rewrite
+        return Flag(kind=CARRIED_FORWARD, scope=CARRIED_SCOPE, subject=block["id"], field=None,
+                    message=f"Suggested {block['title']}: put together from this week's story headlines and REIT figures. Read it, "
+                            "add what holds the sector back, and edit this paragraph before approving")
     where = f"issue {src.get('issue_id')} on cytonnreport.com" if src.get("issue_id") else "the previous issue"
     when = f", published {src['published']}" if src.get("published") else ""
     return Flag(kind=CARRIED_FORWARD, scope=CARRIED_SCOPE, subject=block["id"], field=None,

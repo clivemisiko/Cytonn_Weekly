@@ -160,7 +160,8 @@ UNBLOCK = "Upload a snip for this sector, read and confirm it, or give me an art
 PLACEHOLDER = "Analyst to add the standing text"
 INDUSTRY_CLOSING = "Industry reports: link to the Markets Review"
 HOSPITALITY_OUTLOOK = "Hospitality: going forward"
-REITS_OUTLOOK = "REITs sector outlook"
+REITS_OUTLOOK = "Real Estate sector outlook"
+OUTLOOK_OPENING = "We expect Kenya's Real Estate sector to remain resilient, supported by: "
 BENEFITS_START = "REITs offer various benefits"   # how the standing text opens in the published issues
 CHALLENGES_LEAD = re.compile(r"challenges\b[^.]*:\s*$")
 CHALLENGES_END = "Together,"
@@ -172,6 +173,25 @@ def analyst_block(block_id: str, title: str, sector: str, **extra: Any) -> dict[
     """A part only the analyst can write: a carried block with no text, flagged until they write it by editing the paragraph."""
     return {**carried_block(block_id, title, f"Analyst to write: {title}", {"note": "the tool writes no text here"}),
             "sector": sector, "role": "analyst", "placeholder": True, **extra}
+
+
+def outlook_block(headlines: list[str], reits: dict[str, Any]) -> dict[str, Any]:
+    """The section's closing outlook as the issues word it: the usual opening, then the week's story headlines and the REITs
+    that are up since the year end. No model writes it, so nothing is added to what the draft already says. It is a
+    suggestion the analyst edits (the reasons against are theirs); with nothing to list, it is left for them to write."""
+    reasons = [h.strip().rstrip(".") for h in headlines if h.strip()]
+    up = [(r["name"], round_half_up((r["price"] / r["ytd_base_price"] - 1) * 100, 1))
+          for r in reits["rows"] if r.get("price") and r.get("ytd_base_price")]
+    up = [(name, gain) for name, gain in up if gain > 0]
+    if up:
+        reasons.append(f"the improved YTD performance of {join_names([n for n, _ in up])}, whose unit prices increased by "
+                       f"{join_names([f'{g}%' for _, g in up])}{', respectively' if len(up) > 1 else ''}")
+    if not reasons:
+        return analyst_block("outlook_reits", REITS_OUTLOOK, "reits", outlook=True)
+    listed = [f"{LOWER_ROMAN[n]}) {reason}" for n, reason in enumerate(reasons[:len(LOWER_ROMAN)])]
+    text = OUTLOOK_OPENING + (", ".join(listed[:-1]) + ", and " if len(listed) > 1 else "") + listed[-1] + "."
+    return {**carried_block("outlook_reits", REITS_OUTLOOK, text, {"note": "put together from this week's draft"}),
+            "sector": "reits", "role": "suggested", "outlook": True}
 
 
 _TOTALS = re.compile(r"In terms of cumulative trading activity, (.{10,120}?) have recorded total traded volumes of (.{5,60}?) units", re.I)
@@ -445,7 +465,7 @@ def compose(draft: dict[str, Any], reits: dict[str, Any], standing: dict[str, An
                                      {"name": fetcher.SOURCE_NAME, "url": reits["source_url"], "as_of": reits["as_of"]}),
                        "sector": "reits", "export": False})   # the review screen's table; the Word file prints the paragraph
     blocks.append(standing)
-    blocks.append(analyst_block("outlook_reits", REITS_OUTLOOK, "reits", outlook=True))
+    blocks.append(outlook_block([b.get("headline", "") for b in blocks if b["kind"] == "narrative"], reits))
     sectors = {b["sector"] for b in blocks if b["kind"] == "narrative"}
     content = {
         "section": SECTION, "title": TITLE, "week_start": draft["week_start"], "week_end": draft["week_end"],

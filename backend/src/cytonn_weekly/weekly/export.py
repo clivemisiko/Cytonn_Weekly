@@ -77,6 +77,7 @@ WATERMARK = "DEV MODE DRAFT"
 SUMMARY_HEADING = "Executive Summary:"
 GUIDE_LINE = "Focus of the Week: analyst to write"
 CARRIED_NOTE = "[Carried forward from the previous issue: edit before publishing]"
+SUGGESTED_NOTE = "[Suggested by the tool: edit before publishing]"
 CHART_WIDTH = Inches(6.0)
 CHART_NOT_VERIFIED = f"{PROVENANCE[0].upper()}{PROVENANCE[1:]}."   # its own paragraph, so the editor can delete it
 PICTURE_UNVERIFIED = "[Chart not drawn: the stored picture could not be verified]"
@@ -481,6 +482,11 @@ def _add_blocks(doc, review: CoordinatorReview, charts_root: Optional[Union[Path
             #     small_line(doc, "Source: " + "; ".join(names))
         elif kind == "carried" and block.get("role") == "analyst" and not block.get("edits"):
             _red_line(doc, f"[Analyst to write: {block['title']}]")
+        elif kind == "carried" and block.get("role") == "suggested":
+            if not block.get("edits"):
+                note = _mark(doc, SUGGESTED_NOTE)
+                note.bold, note.font.color.rgb = True, _RED
+            doc.add_paragraph(block["body_md"])
         elif kind == "carried" and block.get("role") == "standing":
             if not block.get("edits"):
                 note = _mark(doc, CARRIED_NOTE)
