@@ -162,9 +162,9 @@ INDUSTRY_CLOSING = "Industry reports: link to the Markets Review"
 HOSPITALITY_OUTLOOK = "Hospitality: going forward"
 REITS_OUTLOOK = "REITs sector outlook"
 BENEFITS_START = "REITs offer various benefits"   # how the standing text opens in the published issues
-CHALLENGES_START = "Additional general challenges include"
+CHALLENGES_LEAD = re.compile(r"challenges\b[^.]*:\s*$")
 CHALLENGES_END = "Together,"
-OUTLOOK_START = "We expect"
+OUTLOOK_STARTS = ("We expect", "Going forward")
 LOWER_ROMAN = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x")
 
 
@@ -346,23 +346,29 @@ def _volumes_text(reits: dict[str, Any], rows: list[dict[str, Any]], figs: Figur
 
 
 def standing_text(paragraphs: list[str]) -> Optional[str]:
-    """The REITs benefits paragraph and the challenges list from a published issue's Real Estate section, the list numbered
-    i., ii., iii. as the issue prints it; None when the section does not hold the benefits paragraph."""
-    start = next((i for i, p in enumerate(paragraphs) if p.startswith(BENEFITS_START)), None)
-    if start is None:
+    """The REITs standing text from a published issue's Real Estate section: the sentence that leads into the challenges (from
+    the benefits sentence when there is one) and the list, numbered i., ii., iii. as printed; None when there is no list.
+
+    The lead-in is reworded from week to week, so it is found by the colon it ends on, not by how it opens."""
+    lead = next((i for i, p in enumerate(paragraphs) if CHALLENGES_LEAD.search(p)), None)
+    if lead is None:
         return None
-    end = next((i for i in range(start + 1, len(paragraphs)) if paragraphs[i].startswith(OUTLOOK_START)), len(paragraphs))
-    lines, n = [], None
-    for p in paragraphs[start:end]:
-        if n is not None and p.startswith(CHALLENGES_END):
+    first = paragraphs[lead]
+    start = next((i for i in range(lead, -1, -1) if paragraphs[i].startswith(BENEFITS_START)), None)
+    if start is None and BENEFITS_START in first:   # the benefits sentence ends the week's prices paragraph
+        first = first[first.index(BENEFITS_START):]
+    lines = [*paragraphs[start:lead], first] if start is not None else [first]
+    n: Optional[int] = 0
+    for p in paragraphs[lead + 1:]:
+        if p.startswith(OUTLOOK_STARTS):
+            break
+        if p.startswith(CHALLENGES_END):
             n = None
         if n is not None and n < len(LOWER_ROMAN):
             lines.append(f"{LOWER_ROMAN[n]}. {p}")
             n += 1
         else:
             lines.append(p)
-        if p.startswith(CHALLENGES_START):
-            n = 0
     return "\n".join(lines)
 
 
