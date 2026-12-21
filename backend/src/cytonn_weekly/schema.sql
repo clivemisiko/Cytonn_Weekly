@@ -18,6 +18,23 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 -- ---------------------------------------------------------------------------
+-- login_sessions: one row per sign-in.  The session id itself is only in the
+-- user's token; this table keeps its SHA-256, so signing out, a password change
+-- or a removed account can end a sign-in before its token runs out.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS login_sessions (
+    session_id    TEXT    PRIMARY KEY,   -- SHA-256 hex of the id in the token
+    user_id       INTEGER NOT NULL,
+    created_at    TEXT    NOT NULL,      -- ISO-8601 UTC
+    last_seen_at  TEXT    NOT NULL,      -- ISO-8601 UTC; updated at most every 30 seconds
+    expires_at    TEXT    NOT NULL,      -- ISO-8601 UTC
+    remember      INTEGER NOT NULL DEFAULT 1,   -- 1 = "Keep me signed in"
+    device        TEXT    NOT NULL DEFAULT '',  -- e.g. "Chrome on Windows"
+    ended_at      TEXT                   -- set by signing out; NULL while open
+);
+CREATE INDEX IF NOT EXISTS idx_login_sessions_user ON login_sessions (user_id);
+
+-- ---------------------------------------------------------------------------
 -- sections: one row per report section; access and settings are section-based
 -- (analysts rotate weekly, so ownership is stored here, not in a user table).
 -- ---------------------------------------------------------------------------

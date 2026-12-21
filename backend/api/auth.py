@@ -2,12 +2,18 @@
 
 The app is invite-only: an admin seeds users (name + email), the system sends a
 "set your password" email, and the user follows the link to pick a password.  Passwords
-are hashed with bcrypt; sessions are stateless JWT tokens.
+are hashed with bcrypt.  A sign-in is a login session kept on the server (table login_sessions): the JWT carries
+its id ("sid"), so signing out, a password change or a removed account ends the session at once, not when the token
+runs out.  "Keep me signed in" gives a session of SESSION_REMEMBER_SECONDS with a cookie that outlives the browser;
+without it the session lasts SESSION_SHORT_SECONDS and the cookie goes when the browser closes.
 
 Routes:
     POST /api/auth/login            email + password -> JWT
     POST /api/auth/set-password     token + new password (from the invite or reset link)
     POST /api/auth/forgot-password  email -> sends a reset link
+    POST /api/auth/logout           end this session
+    POST /api/auth/logout-all       end every session of the signed-in user (every browser and computer)
+    GET  /api/auth/sessions         the signed-in user's open sessions
     GET  /api/auth/me               the logged-in user (from the JWT)
     GET  /api/auth/users            (admin) list all users
     POST /api/auth/users            (admin) add a user and send the invite
@@ -18,11 +24,12 @@ Routes:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import secrets
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
@@ -41,7 +48,10 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 JWT_SECRET_ENV = "CYTONN_JWT_SECRET"
 JWT_ALGORITHM = "HS256"
-JWT_EXPIRY_SECONDS = 7 * 24 * 3600  # 7 days
+SESSION_REMEMBER_SECONDS = 14 * 24 * 3600   # "Keep me signed in": two weeks from signing in
+SESSION_SHORT_SECONDS = 12 * 3600            # otherwise a working day, and the cookie ends with the browser
+JWT_EXPIRY_SECONDS = SESSION_REMEMBER_SECONDS   # the longest a token can live; its session may end sooner
+SESSION_CHECK_SECONDS = 30                   # how long "this session is still open" is remembered per session
 MAX_USERS = 12
 # The browser cannot put a header on an image, a download link or the run's event stream, so the login also sets
 # this HttpOnly cookie and the API accepts either the Bearer header or the cookie.  SameSite=Lax keeps other sites'
@@ -74,16 +84,92 @@ def _check_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode(), hashed.encode())
 
 
-def _make_token(user_id: int, email: str, role: str) -> str:
-    import time
+def _make_token(user_id: int, email: str, role: str, sid: str = "", seconds: int = JWT_EXPIRY_SECONDS) -> str:
     payload = {
         "sub": user_id,
         "email": email,
         "role": role,
         "iat": int(time.time()),
-        "exp": int(time.time()) + JWT_EXPIRY_SECONDS,
+        "exp": int(time.time()) + seconds,
     }
+    if sid:
+        payload["sid"] = sid
     return jwt.encode(payload, _jwt_secret(), algorithm=JWT_ALGORITHM)
+
+
+# ---------------------------------------------------------------------------
+# Login sessions (server side)
+# ---------------------------------------------------------------------------
+_UNSET = object()
+_sessions_db = _UNSET                       # set by make_router: where login_sessions lives; unset, tokens are not checked
+_open_sessions: dict[str, tuple[int, float]] = {}   # sid hash -> (user_id, when it was last confirmed open)
+
+
+def _sid_key(sid: str) -> str:
+    """Only a hash of the session id is stored, so a copy of the database cannot be used to sign in."""
+    return hashlib.sha256(sid.encode()).hexdigest()
+
+
+def _device(request: Request) -> str:
+    """A short, readable name for the browser, for the "where you are signed in" list."""
+    agent = request.headers.get("user-agent", "")
+    browser = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Chrome/", "Chrome"), ("Firefox/", "Firefox"),
+                                    ("Safari/", "Safari")) if k in agent), "")
+    system = next((n for k, n in (("Windows", "Windows"), ("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"),
+                                   ("Mac OS", "Mac"), ("Linux", "Linux")) if k in agent), "")
+    return " on ".join(p for p in (browser, system) if p) or (agent[:60] if agent else "Unknown browser")
+
+
+def _start_session(conn, user_id: int, remember: bool, request: Request) -> tuple[str, int]:
+    """Open a session for the user; the id to put in the token and how many seconds it lasts.  Clears long-ended rows."""
+    seconds = SESSION_REMEMBER_SECONDS if remember else SESSION_SHORT_SECONDS
+    sid, now = secrets.token_urlsafe(32), datetime.now(timezone.utc)
+    stamp = now.isoformat(timespec="seconds")
+    with conn.transaction():
+        conn.execute("DELETE FROM login_sessions WHERE expires_at < ? OR ended_at < ?",
+                     ((now - timedelta(days=30)).isoformat(timespec="seconds"),) * 2)
+        conn.execute("INSERT INTO login_sessions (session_id, user_id, created_at, last_seen_at, expires_at, remember, device) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (_sid_key(sid), user_id, stamp, stamp, (now + timedelta(seconds=seconds)).isoformat(timespec="seconds"),
+                      1 if remember else 0, _device(request)))
+    return sid, seconds
+
+
+def _end_sessions(conn, user_id: Optional[int] = None, sid: str = "") -> None:
+    """End one session (by its id) or every open session of a user."""
+    stamp = _now()
+    with conn.transaction():
+        if sid:
+            conn.execute("UPDATE login_sessions SET ended_at = ? WHERE session_id = ? AND ended_at IS NULL", (stamp, _sid_key(sid)))
+        else:
+            conn.execute("UPDATE login_sessions SET ended_at = ? WHERE user_id = ? AND ended_at IS NULL", (stamp, user_id))
+    for key, (uid, _) in list(_open_sessions.items()):
+        if (sid and key == _sid_key(sid)) or (not sid and uid == user_id):
+            _open_sessions.pop(key, None)
+
+
+def _check_session(payload: dict) -> None:
+    """Refuse a token whose session has ended, run out, or never existed (a token from before sessions)."""
+    if _sessions_db is _UNSET:
+        return
+    sid = str(payload.get("sid") or "")
+    if not sid:
+        raise HTTPException(401, "Please sign in again")
+    key = _sid_key(sid)
+    held = _open_sessions.get(key)
+    if held and held[0] == payload.get("sub") and time.monotonic() - held[1] < SESSION_CHECK_SECONDS:
+        return
+    conn = database.open_db(_sessions_db)
+    try:
+        row = conn.execute("SELECT user_id, expires_at, ended_at FROM login_sessions WHERE session_id = ?", (key,)).fetchone()
+        if not row or row["ended_at"] or row["user_id"] != payload.get("sub") or row["expires_at"] <= _now():
+            _open_sessions.pop(key, None)
+            raise HTTPException(401, "Your sign-in has ended. Please sign in again")
+        with conn.transaction():
+            conn.execute("UPDATE login_sessions SET last_seen_at = ? WHERE session_id = ?", (_now(), key))
+    finally:
+        conn.close()
+    _open_sessions[key] = (row["user_id"], time.monotonic())
 
 
 def _invite_token() -> str:
@@ -137,11 +223,13 @@ def _get_current_user(request: Request) -> dict:
         raise HTTPException(401, "Token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(401, "Invalid token")
+    _check_session(payload)
     return payload
 
 
-def _set_cookie(response: Response, token: str, request: Request) -> None:
-    response.set_cookie(COOKIE_NAME, token, max_age=JWT_EXPIRY_SECONDS, httponly=True, samesite="lax", path="/",
+def _set_cookie(response: Response, token: str, request: Request, max_age: Optional[int] = None) -> None:
+    """max_age None: a cookie that lasts until the browser closes ("Keep me signed in" left unticked)."""
+    response.set_cookie(COOKIE_NAME, token, max_age=max_age, httponly=True, samesite="lax", path="/",
                         secure=request.headers.get("origin", "").startswith("https://"))
 
 
@@ -212,6 +300,7 @@ def require_reviewer(request: Request) -> dict:
 class LoginRequest(BaseModel):
     email: str
     password: str
+    remember: bool = True   # "Keep me signed in"
 
 
 class SetPasswordRequest(BaseModel):
@@ -251,6 +340,9 @@ def _base_url(request: Request) -> str:
 
 
 def make_router(db_path) -> APIRouter:
+    global _sessions_db
+    _sessions_db = db_path
+    _open_sessions.clear()
     router = APIRouter()
 
     # -- Login ---------------------------------------------------------------
@@ -268,18 +360,62 @@ def make_router(db_path) -> APIRouter:
             raise HTTPException(401, "Password not set. Check your email for the invite link.")
         if not _check_password(body.password, row["password_hash"]):
             raise HTTPException(401, "Invalid email or password")
-        token = _make_token(row["user_id"], row["email"], row["role"])
-        _set_cookie(response, token, request)
-        return {"token": token, "user": {"user_id": row["user_id"], "email": row["email"], "name": row["name"], "role": row["role"]}}
+        conn = database.open_db(db_path)
+        try:
+            sid, seconds = _start_session(conn, row["user_id"], body.remember, request)
+        finally:
+            conn.close()
+        token = _make_token(row["user_id"], row["email"], row["role"], sid, seconds)
+        _set_cookie(response, token, request, seconds if body.remember else None)
+        return {"token": token, "expires_in": seconds,
+                "user": {"user_id": row["user_id"], "email": row["email"], "name": row["name"], "role": row["role"]}}
+
+    def _held_session(request: Request) -> dict:
+        """The token's claims, read without the session check, so an ended session can still be signed out of."""
+        try:
+            return jwt.decode(auth_token(request), _jwt_secret(), algorithms=[JWT_ALGORITHM])
+        except jwt.InvalidTokenError:
+            return {}
 
     @router.post("/api/auth/logout")
-    def logout(response: Response):
+    def logout(request: Request, response: Response):
+        sid = str(_held_session(request).get("sid") or "")
+        if sid:
+            conn = database.open_db(db_path)
+            try:
+                _end_sessions(conn, sid=sid)
+            finally:
+                conn.close()
         response.delete_cookie(COOKIE_NAME, path="/")
         return {"ok": True}
 
+    @router.post("/api/auth/logout-all")
+    def logout_all(response: Response, user: dict = Depends(require_auth)):
+        conn = database.open_db(db_path)
+        try:
+            _end_sessions(conn, user_id=user["sub"])
+        finally:
+            conn.close()
+        response.delete_cookie(COOKIE_NAME, path="/")
+        return {"ok": True}
+
+    @router.get("/api/auth/sessions")
+    def my_sessions(user: dict = Depends(require_auth)):
+        conn = database.open_db(db_path)
+        try:
+            rows = conn.execute("SELECT session_id, created_at, last_seen_at, expires_at, remember, device FROM login_sessions "
+                                "WHERE user_id = ? AND ended_at IS NULL AND expires_at > ? ORDER BY last_seen_at DESC",
+                                (user["sub"], _now())).fetchall()
+        finally:
+            conn.close()
+        mine = _sid_key(str(user.get("sid") or ""))
+        return {"sessions": [{"device": r["device"], "signed_in_at": r["created_at"], "last_seen_at": r["last_seen_at"],
+                              "expires_at": r["expires_at"], "remember": bool(r["remember"]), "this_one": r["session_id"] == mine}
+                             for r in rows]}
+
     # -- Set password (from invite or reset link) ----------------------------
     @router.post("/api/auth/set-password")
-    def set_password(body: SetPasswordRequest):
+    def set_password(body: SetPasswordRequest, request: Request, response: Response):
         if len(body.password) < 8:
             raise HTTPException(422, "Password must be at least 8 characters")
         conn = database.open_db(db_path)
@@ -293,10 +429,14 @@ def make_router(db_path) -> APIRouter:
             with conn.transaction():
                 conn.execute("UPDATE users SET password_hash = ?, invite_token = NULL, password_set_at = ? WHERE user_id = ?",
                              (hashed, now, row["user_id"]))
+            _end_sessions(conn, user_id=row["user_id"])   # a new password signs the old one out everywhere
+            sid, seconds = _start_session(conn, row["user_id"], True, request)
         finally:
             conn.close()
-        token = _make_token(row["user_id"], row["email"], row["role"])
-        return {"token": token, "user": {"user_id": row["user_id"], "email": row["email"], "name": row["name"], "role": row["role"]}}
+        token = _make_token(row["user_id"], row["email"], row["role"], sid, seconds)
+        _set_cookie(response, token, request, seconds)
+        return {"token": token, "expires_in": seconds,
+                "user": {"user_id": row["user_id"], "email": row["email"], "name": row["name"], "role": row["role"]}}
 
     # -- Forgot password -----------------------------------------------------
     @router.post("/api/auth/forgot-password")
@@ -384,7 +524,9 @@ def make_router(db_path) -> APIRouter:
             row = conn.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,)).fetchone()
             if not row:
                 raise HTTPException(404, "User not found")
+            _end_sessions(conn, user_id=user_id)
             with conn.transaction():
+                conn.execute("DELETE FROM login_sessions WHERE user_id = ?", (user_id,))
                 conn.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
             _active.pop(user_id, None)
         finally:
@@ -420,6 +562,7 @@ def make_router(db_path) -> APIRouter:
             with conn.transaction():
                 conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ?, password_hash = NULL, password_set_at = NULL WHERE user_id = ?",
                              (token, _now(), row["user_id"]))
+            _end_sessions(conn, user_id=row["user_id"])   # the old password no longer works, so neither do its sign-ins
         finally:
             conn.close()
         _send_reset(row["email"], row["name"], token, _base_url(request))
