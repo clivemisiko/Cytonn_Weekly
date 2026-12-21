@@ -91,7 +91,7 @@ def test_a_garbage_or_expired_token_is_refused(env, monkeypatch):
     client, _ = env
     monkeypatch.setenv("CYTONN_REQUIRE_AUTH", "1")
     assert client.get("/api/config", headers={"Authorization": "Bearer nonsense"}).status_code == 401
-    monkeypatch.setattr(auth, "JWT_EXPIRY_SECONDS", -10)
+    monkeypatch.setattr(auth, "SESSION_REMEMBER_SECONDS", -10)
     token = login(client).json()["token"]
     client.cookies.clear()
     assert client.get("/api/config", headers={"Authorization": f"Bearer {token}"}).status_code == 401
@@ -162,3 +162,52 @@ def test_the_seat_limit_and_self_removal_are_refused(env, monkeypatch):
     h = {"Authorization": f"Bearer {admin['token']}"}
     assert client.post("/api/auth/users", headers=h, json={"email": "c@x.com", "name": "C", "role": "analyst"}).status_code == 409
     assert client.delete(f"/api/auth/users/{admin['user']['user_id']}", headers=h).status_code == 409
+
+
+def test_signing_out_ends_the_session_on_the_server_even_for_a_copied_token(env, monkeypatch):
+    client, _ = env
+    monkeypatch.setenv("CYTONN_REQUIRE_AUTH", "1")
+    token = login(client).json()["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/config", headers=h).status_code == 200
+    assert client.post("/api/auth/logout", headers=h).status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/config", headers=h).status_code == 401   # the token itself has not expired
+
+
+def test_keep_me_signed_in_sets_a_lasting_cookie_and_leaving_it_unticked_a_browser_session_cookie(env):
+    client, _ = env
+    kept = login(client)
+    assert "max-age=" in kept.headers["set-cookie"].lower() and kept.json()["expires_in"] == auth.SESSION_REMEMBER_SECONDS
+    client.cookies.clear()
+    short = client.post("/api/auth/login", json={"email": "ana@x.com", "password": PW, "remember": False})
+    assert "max-age" not in short.headers["set-cookie"].lower() and short.json()["expires_in"] == auth.SESSION_SHORT_SECONDS
+
+
+def test_sign_out_everywhere_ends_every_session_of_that_user_only(env, monkeypatch):
+    client, _ = env
+    monkeypatch.setenv("CYTONN_REQUIRE_AUTH", "1")
+    a = login(client).json()["token"]
+    b = login(client).json()["token"]
+    other = login(client, "admin@x.com").json()["token"]
+    ha, hb, ho = ({"Authorization": f"Bearer {t}"} for t in (a, b, other))
+    assert [s["this_one"] for s in client.get("/api/auth/sessions", headers=ha).json()["sessions"]].count(True) == 1
+    assert client.post("/api/auth/logout-all", headers=ha).status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/config", headers=ha).status_code == 401
+    assert client.get("/api/config", headers=hb).status_code == 401
+    assert client.get("/api/config", headers=ho).status_code == 200
+
+
+def test_a_new_password_signs_out_the_old_sessions(env, monkeypatch):
+    client, db = env
+    monkeypatch.setenv("CYTONN_REQUIRE_AUTH", "1")
+    token = login(client).json()["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    conn = database.open_db(db)
+    with conn.transaction():
+        conn.execute("UPDATE users SET invite_token = 'reset-me' WHERE email = 'ana@x.com'")
+    conn.close()
+    assert client.post("/api/auth/set-password", json={"token": "reset-me", "password": "another-password"}).status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/config", headers=h).status_code == 401

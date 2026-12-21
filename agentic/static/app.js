@@ -88,7 +88,7 @@ async function api(path, opts = {}) {
   } catch {
     throw { card: unreachable() };
   }
-  if (res.status === 401 && ME) { location.reload(); }   // the sign-in ran out
+  if (res.status === 401 && ME) { sessionStorage.setItem("cwa-toast", "Your sign-in ended. Please sign in again"); location.reload(); }   // the sign-in ran out
   if (res.ok) return res.headers.get("content-type")?.includes("json") ? res.json() : res;
   // on the live site a server that is down or restarting shows as the proxy's 502, 503 or 504, not as a network error
   if (!ON_PC && [502, 503, 504].includes(res.status)) throw { card: unreachable() };

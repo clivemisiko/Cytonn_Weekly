@@ -28,7 +28,21 @@ function pageTools() {
 
 function field(label, attrs) {
   const id = `f-${attrs.name}`;
-  return el("label", { class: "auth-field", for: id }, label, el("input", { id, required: "", ...attrs }));
+  const input = el("input", { id, required: "", ...attrs });
+  if (attrs.type !== "password") return el("label", { class: "auth-field", for: id }, label, input);
+  // an eye button inside the field shows or hides what was typed; it keeps the caret and the text where they are
+  const eye = el("button", { type: "button", class: "pw-toggle", "aria-label": "Show password", "aria-pressed": "false", title: "Show password" });
+  eye.addEventListener("click", () => {
+    const show = input.type === "password";
+    const [start, end] = [input.selectionStart, input.selectionEnd];
+    input.type = show ? "text" : "password";
+    eye.setAttribute("aria-pressed", String(show));
+    eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    eye.title = eye.getAttribute("aria-label");
+    input.focus();
+    try { input.setSelectionRange(start, end); } catch { /* not every input type has a selection */ }
+  });
+  return el("label", { class: "auth-field", for: id }, label, el("span", { class: "pw-wrap" }, input, eye));
 }
 
 function authPage(heading, lead, fields, button, onSubmit, ...after) {
@@ -49,9 +63,10 @@ function authPage(heading, lead, fields, button, onSubmit, ...after) {
 
 function signInPage(noAccounts) {
   authPage("Sign in", noAccounts ? "No account can sign in yet. On this computer, in the agentic folder, run: python accounts.py you@example.com \"Your Name\"" : "Use your Cytonn Weekly account.",
-    [field("Email", { name: "email", type: "email", autocomplete: "username" }), field("Password", { name: "password", type: "password", autocomplete: "current-password" })],
+    [field("Email", { name: "email", type: "email", autocomplete: "username" }), field("Password", { name: "password", type: "password", autocomplete: "current-password" }),
+      el("label", { class: "auth-keep" }, el("input", { type: "checkbox", name: "remember", checked: "" }), "Keep me signed in")],
     "Sign in", async (v) => {
-      const got = await api("/api/auth/login", json("POST", v));
+      const got = await api("/api/auth/login", json("POST", { email: v.email, password: v.password, remember: v.remember === "on" }));
       sessionStorage.setItem("cwa-toast", `Signed in as ${got.user.name}`);
       sessionStorage.setItem("cwa-arrive", "1");
       $(".auth").classList.add("leaving");
@@ -71,15 +86,15 @@ function setPasswordPage(token) {
   authPage("Set your password", "At least 8 characters.", [field("New password", { name: "password", type: "password", minlength: "8", autocomplete: "new-password" })],
     "Save and sign in", async (v) => {
       const got = await api("/api/auth/set-password", json("POST", { token, password: v.password }));
-      await api("/api/auth/login", json("POST", { email: got.user.email, password: v.password }));
       sessionStorage.setItem("cwa-toast", "Password saved. You're signed in");
       location.assign("/");
     });
 }
 
-async function signOut() {
-  try { await api("/api/auth/logout", { method: "POST" }); } catch (err) { fail(err); return; }
-  sessionStorage.setItem("cwa-toast", "Signed out");
+async function signOut(everywhere = false) {
+  if (everywhere === true && !confirm("Sign out of every browser and computer you are signed in on, including this one?")) return;
+  try { await api(everywhere === true ? "/api/auth/logout-all" : "/api/auth/logout", { method: "POST" }); } catch (err) { fail(err); return; }
+  sessionStorage.setItem("cwa-toast", everywhere === true ? "Signed out everywhere" : "Signed out");
   location.assign("/");
 }
 
@@ -97,7 +112,7 @@ function panel(page, heading, lead, ...content) {
       el("div", { class: "desk-tools" }, pageTools(),
         ME ? el("span", { class: "avatar", title: `${ME.name} · ${ME.role}`, role: "img", "aria-label": `${ME.name}, ${ME.role}` }, initialsOf(ME.name)) : null,
         ME?.role !== "reviewer" ? el("button", { type: "button", class: "ghost", onclick: closeScreen }, "Back to the chat") : null,
-        ME ? el("button", { type: "button", class: "ghost", onclick: signOut }, "Sign out") : null)),
+        ME ? el("button", { type: "button", class: "ghost", onclick: () => signOut() }, "Sign out") : null)),
     el("div", { class: "desk-hero" }, el("h1", {}, heading), el("p", {}, lead)),
     el("main", { class: "desk-main" }, ...content)));
   drawMarks();
@@ -222,7 +237,7 @@ function accountMenu() {
     el("summary", {}, el("span", { class: "avatar", "aria-hidden": "true" }, initialsOf(ME.name)),
       el("span", { class: "who" }, el("b", {}, ME.name), el("small", {}, ME.role))),
     el("div", { class: "account-menu" }, ME.role === "admin" ? [link("assign", "Assignments", assignmentsPage), link("team", "Admin", adminPage), link("bars", "Activity", () => activityPage())] : null,
-      $("#theme"), link("out", "Sign out", signOut)));
+      $("#theme"), link("out", "Sign out", () => signOut()), link("out", "Sign out everywhere", () => signOut(true))));
   menu.addEventListener("click", (e) => { if (e.target.closest("button")) menu.open = false; });
   // a pop-up closes the usual ways: a click elsewhere, or Escape
   document.addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.open = false; });

@@ -134,11 +134,13 @@ Object.assign(AIDS, {
     label: "Signing in",
     purpose: "Your account for Cytonn Weekly. An admin adds you, and you get an email with a link to set your password.",
     does: [
-      { what: "Sign in", how: "Type your email and password, then press Sign in." },
+      { what: "Sign in", how: "Type your email and password, then press Sign in. Press the eye in the password box to see what you typed, and again to hide it." },
+      { what: "Stay signed in", how: "“Keep me signed in” is ticked by default: you stay signed in for two weeks, even after closing the browser. Untick it on a shared computer and you are signed out after 12 hours or when the browser closes." },
+      { what: "Sign out", how: "Open your name at the foot of the rail and press Sign out, or Sign out everywhere to end every browser and computer you are signed in on. A new password also signs you out everywhere." },
       { what: "Forgotten password", how: "Press “Forgot your password?” and I email you a link to set a new one." },
       { what: "Set a password", how: "The link in your invitation or reset email opens this page. Use at least 8 characters." },
     ],
-    watch: ["Adding, resetting and signing in work only for accounts on this server.", "If no email arrives, ask an admin to check your address under Team."],
+    watch: ["Adding, resetting and signing in work only for accounts on this server.", "If no email arrives, ask an admin to check your address under Team.", "If you are told your sign-in ended, it was ended from another place or has run out. Sign in again."],
     tour: [{ anchor: ".auth-form", title: "Your account", body: "Fill this in and press the green button.", side: "left" }, THEME_STEP],
   },
   assignments: {
