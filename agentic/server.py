@@ -527,7 +527,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     async def unexpected(request: Request, exc: Exception) -> JSONResponse:
         log.exception("unexpected error on %s", request.url.path)
         return JSONResponse({"detail": {"card": card("Something went wrong on my side", user_message(exc),
-                                                     ["Try that again.", "If it keeps happening, restart this app."],
+                                                     ["Try that again.", "If it keeps happening, let Clive know."],
                                                      actions=[{"label": "Start over", "do": "home"}])}}, status_code=500)
 
     @app.get("/api/hello")
