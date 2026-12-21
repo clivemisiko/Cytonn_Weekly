@@ -22,6 +22,7 @@ const AIDS = {
       "Up to three sections draft at once. If every seat is busy, yours waits in a queue, says how many are ahead, and starts by itself. You can keep giving another section its inputs meanwhile.",
       "Reading Real Estate snips needs Bedrock. On the local model only the REITs part is drafted, and a sector with no snip is left out.",
       "A problem shows as a card that says what happened, why, and what to do, with a button to try again.",
+      "If the page says the assistant is unavailable, check your internet, wait a minute and reload. If it still doesn't load, let Clive know. Nothing is lost: what you gave me before is already saved.",
     ],
     tour: [
       { anchor: "#week", title: "The week you are drafting", body: "The Friday the week ends on. Everything below, and every section in the rail, is for this week.", side: "right" },

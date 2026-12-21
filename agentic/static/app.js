@@ -58,6 +58,23 @@ function theirs(slug) {
   return s && s.who && !s.mine && !agreed.has(`${S.week}:${slug}`) ? s.who : "";
 }
 
+// Only someone running the assistant on their own computer can restart it, so only they are told how.  Analysts on the live
+// site get a plain message instead.
+const ON_PC = ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname);
+function unreachable() {
+  const reload = [{ label: "Reload", do: "reload" }];
+  if (ON_PC) return { title: "I can't reach my server", tone: "error",
+    why: "The page is open but the assistant's server isn't answering, so nothing you do here can be saved.",
+    fix: ["Check the terminal where you started the assistant is still running.", "Start it again with the command below, then reload this page."],
+    command: "python -m uvicorn server:app --port 8010", actions: reload, label: "What to do", fine: false };
+  if (navigator.onLine === false) return { title: "You're offline", tone: "warn",
+    why: "This device has lost its internet connection, so I can't load or save anything right now.",
+    fix: ["Check your Wi-Fi or mobile data.", "Reload this page once you're back online."], actions: reload, label: "What to do", fine: false };
+  return { title: "The assistant is unavailable right now", tone: "error",
+    why: "I can't reach the assistant at the moment. It may be restarting, or your connection may have dropped. Nothing you do here can be saved until it's back.",
+    fix: ["Check your internet connection.", "Wait a minute, then reload this page.", "If it still doesn't load, let Clive know."], actions: reload, label: "What to do", fine: false };
+}
+
 async function api(path, opts = {}) {
   const who = (opts.method || "GET") !== "GET" && CHANGES.test(path) && theirs(S.section);
   if (who) {
@@ -69,17 +86,16 @@ async function api(path, opts = {}) {
   try {
     res = await fetch(path, opts);
   } catch {
-    throw { card: { title: "I can't reach my server", tone: "error",
-      why: "The page is open but the assistant's server isn't answering, so nothing you do here can be saved.",
-      fix: ["Check the terminal where you started the assistant is still running.", "Start it again with the command below, then reload this page."],
-      command: "python -m uvicorn server:app --port 8010", actions: [{ label: "Reload", do: "reload" }] } };
+    throw { card: unreachable() };
   }
   if (res.status === 401 && ME) { location.reload(); }   // the sign-in ran out
   if (res.ok) return res.headers.get("content-type")?.includes("json") ? res.json() : res;
+  // on the live site a server that is down or restarting shows as the proxy's 502, 503 or 504, not as a network error
+  if (!ON_PC && [502, 503, 504].includes(res.status)) throw { card: unreachable() };
   let body = null;
   try { body = await res.json(); } catch { /* not JSON */ }
   // a bare "Not Found" is a route the running server doesn't have: it was started before this page's code
-  const stale = res.status === 404 && body?.detail === "Not Found" && { title: "Restart the assistant's server", tone: "info",
+  const stale = ON_PC && res.status === 404 && body?.detail === "Not Found" && { title: "Restart the assistant's server", tone: "info",
     why: "This page is newer than the server that is running, so the server can't do this yet.",
     fix: ["Stop the server in its terminal with Ctrl+C.", "Start it again with the command below, then reload this page."],
     command: "python -m uvicorn server:app --port 8010", actions: [{ label: "Reload", do: "reload" }] };
@@ -190,9 +206,9 @@ function showModel() {
 function homeProblem(card) {
   const box = el("div", { class: `card problem ${card.tone || "error"}`, role: "alert", style: "text-align:left;margin-top:16px;border-radius:14px;padding:14px 16px" },
     el("h3", {}, el("span", { class: "sym" }, "!"), card.title), el("p", { class: "why" }, card.why),
-    el("p", { class: "label" }, "Before you draft"), el("ol", {}, (card.fix || []).map((f) => el("li", {}, f))),
+    el("p", { class: "label" }, card.label || "Before you draft"), el("ol", {}, (card.fix || []).map((f) => el("li", {}, f))),
     card.command ? el("div", { class: "cmd" }, el("code", {}, card.command), el("button", { type: "button", onclick: (e) => copy(card.command, e.target) }, "Copy")) : null,
-    el("p", { class: "fine", style: "text-align:left" }, "You can still look around and give me your inputs; only drafting waits for this."),
+    card.fine === false ? null : el("p", { class: "fine", style: "text-align:left" }, "You can still look around and give me your inputs; only drafting waits for this."),
     el("div", { class: "actions" }, (card.actions || []).map((a) => el("button", { type: "button", class: "ghost", onclick: () => act(a.do) }, a.label))));
   return box;
 }
