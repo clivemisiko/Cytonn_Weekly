@@ -87,13 +87,25 @@ def _too_old_to_answer(msg: Message, now: Optional[datetime] = None) -> bool:
     return (now or datetime.now(timezone.utc)) - sent > timedelta(hours=hours)
 
 
+def _sent_at(msg: Message) -> Optional[datetime]:
+    try:
+        sent = parsedate_to_datetime((msg.get("Date") or "").strip())
+    except (TypeError, ValueError):
+        return None
+    return sent if sent.tzinfo else sent.replace(tzinfo=timezone.utc)
+
+
 def _sections_for(entry: dict[str, Any]) -> tuple[str, ...]:
+    if entry["slot"] == "final":
+        return (entry["section"],)
     if entry["slot"] == "snip":
         return ("real_estate",)
     return weekly_inputs.BY_SLUG[entry["slot"]].sections
 
 
 def _filed_label(entry: dict[str, Any]) -> str:
+    if entry["slot"] == "final":
+        return f"{entry['title']}, final version: {entry['stored_name']}"
     title = weekly_inputs.BY_SLUG[entry["slot"]].title if entry["slot"] != "snip" else f"Real Estate snip ({snip_store.LABELS[entry['sector']]})"
     return f"{title}: {entry['stored_name']}"
 
@@ -347,8 +359,12 @@ def ingest_week(
     snips_root: Optional[Path] = None,
     send_reply: Optional[Callable[..., bool]] = None,
     people_db: Any = ...,
+    on_word: Optional[Callable[..., Optional[dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
-    """Poll the configured Google Workspace/IMAP mailbox for KCB PDFs and workbooks matching ``week``."""
+    """Poll the configured Google Workspace/IMAP mailbox for KCB PDFs and workbooks matching ``week``.
+
+    ``on_word(data, filename, sender, sent)`` is offered each Word file from an allowed sender and returns an entry when it keeps
+    it; it is not called while there is no sender list, because then anyone could replace a section's final."""
     cfg = _ingest_settings()
     if cfg is None:
         return {"enabled": False, "checked_messages": 0, "stored": []}
@@ -416,6 +432,7 @@ def ingest_week(
             msg_filed: list[dict[str, Any]] = []
             msg_unplaced: list[str] = []
             msg_unused: list[str] = []
+            retry = False
             for part in msg.walk():
                 if part.is_multipart():
                     continue
@@ -423,6 +440,18 @@ def ingest_week(
                 if not payload:
                     continue
                 filename = _decode_filename(part)
+                if on_word is not None and filename.lower().endswith(".docx"):
+                    try:
+                        entry = on_word(payload, filename, _decode_header_text(msg.get("From", "")), _sent_at(msg)) if cfg["allowed"] else None
+                    except Exception as exc:  # noqa: BLE001 - one file never stops the intake, and the message is read again next time
+                        log.warning("emailed Word file not read: %s", type(exc).__name__)
+                        retry = True
+                        continue
+                    if entry is not None:
+                        saved_names.append(entry["stored_name"])
+                        stored.append(entry)
+                        msg_filed.append(entry)
+                    continue   # any other Word file is the team's own business: not filed, and not answered about
                 entry = _store_attachment(week, payload, filename, root=inputs_root, db_path=db_path, subject=subject,
                                           snips_root=snips_root, unplaced=msg_unplaced)
                 if entry is not None:
@@ -434,6 +463,8 @@ def ingest_week(
                 elif filename and filename not in msg_unplaced:
                     msg_unused.append(filename)
             unplaced.extend(msg_unplaced)
+            if retry:
+                continue
             state[msg_key] = saved_names
             if send_reply is not None:
                 try:

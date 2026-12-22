@@ -320,7 +320,8 @@ class AutoScheduler:
     def _redraft_due(self, slug: str, week: Week, period: str) -> bool:
         """The saved draft is automatic, nobody has worked on it, and a file it did not have has arrived since."""
         review = review_store.load_latest_review(slug, report_type=WEEKLY, period=period, db_path=self._deps.db_path)
-        return review is not None and untouched(review) and bool(
+        worked_on = getattr(self._deps, "worked_on", None)   # the assistant's: someone sent in an edited version of this draft
+        return review is not None and untouched(review) and not (worked_on and worked_on(slug, week)) and bool(
             late_files(review, slug, week, self._deps.root, self._deps.snips_dir))
 
     def _request_emails(self, week: Week, period: str, local_now: datetime) -> None:
