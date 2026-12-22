@@ -253,7 +253,7 @@ async function enter() {
   applyTheme(localStorage.getItem("cwa-theme") || "light");
   let s;
   try { s = await api("/api/session"); } catch (err) { return boot(); }   // boot shows the card for a server that isn't answering
-  if (!s.sign_in) { await boot(); return reopen(); }
+  if (!s.sign_in) { await boot(); await reopen(); return firstVisitAid(); }
   const token = new URLSearchParams(location.search).get("token");
   if (location.pathname === "/set-password" && token) return setPasswordPage(token);
   if (!s.user) return signInPage(s.no_accounts);
@@ -263,6 +263,7 @@ async function enter() {
   accountMenu();
   await boot();
   await reopen();
+  firstVisitAid();
 }
 
 enter();

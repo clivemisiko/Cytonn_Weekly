@@ -28,7 +28,7 @@ Tables, computed paragraphs and the exact-match checks need no model, so most of
 
 ## How a section goes
 
-1. The start screen ranks the four sections by how little each needs from you this week ("Quickest start"), and offers "Draft them all, quickest first".
+1. The start screen ranks the five sections by how little each needs from you this week ("Quickest start"), and offers "Draft them all, quickest first".
 2. **Fetch:** it carries last week's form forward and fetches the CBK Weekly Bulletin and the CBK tables itself.
 3. **Your inputs:** it asks only for what is still missing, one card at a time (upload, a value, a pasted or grid table, values to confirm, snips). "skip" moves on; a skipped item is marked missing in the draft.
 4. **Draft and check:** the real run events stream in as they happen.

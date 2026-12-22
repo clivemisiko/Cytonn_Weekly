@@ -633,7 +633,7 @@ def test_the_result_carries_what_the_draft_noticed(client):
     server, _ = client
     review = make_review()
     review.section["warnings"] = ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11", {"not": "text"}]
-    assert server.summarize(review)["notes"] == ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11"]
+    assert server.summarize(review)["notes"] == ["only 0 of 4 highlights found for 4 Dec 2026 to 11 Dec 2026"]
 
 
 @pytest.mark.parametrize("provider, searched", [("bedrock", True), ("local", False)])
@@ -652,6 +652,8 @@ def test_a_bedrock_draft_looks_for_sources_first_in_every_section(client, monkey
     monkeypatch.setattr(server, "fetch_cbk_tables", lambda *a, **k: [])
     for slug in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"):
         looked.clear()
+        if (provider, slug) == ("local", "real_estate"):
+            continue   # refused before it starts: the local model can't write it
         draft_id = c.post(f"/api/draft/{friday()}/{slug}").json()["id"]
         for _ in range(200):
             state = c.get(f"/api/draft/{draft_id}").json()
@@ -962,3 +964,52 @@ def test_a_figure_typed_after_the_cutoff_redrafts_an_untouched_draft_and_the_dra
     for hour in (10, 11):
         scheduler.tick(now=at(hour))
     assert drafted.count("fixed_income") == 2 and drafted.count("equities") == 1
+
+
+def test_the_engines_wording_is_said_the_way_the_chat_works():
+    from wording import plain
+
+    assert plain("Type the analysts' range under \"This week's inputs\" on the start screen and draft again.") == \
+        "Type the analysts' range here in the chat and say “redraft”."
+    assert plain("x.pdf could not be read (ValueError: it lists 3 bonds; only one is read).") == "x.pdf could not be read (it lists 3 bonds; only one is read)."
+    assert plain("CBK T-bill results (history store), fi.tbill.yield") == "CBK T-bill results, earlier weeks kept here"
+    assert plain("Average change: last_0 is 8.7545 in analyst input typed on the weekly form (interbank rate) but 8.7585 in analyst input from "
+                 "Fixed income workbook 'Liquidity'!C2; a human call is needed on which to use") == \
+        "Average change: the figure typed here (interbank rate) says 8.7545, but the fixed income workbook 'Liquidity'!C2 says 8.7585. Please decide which is right"
+    assert plain("settled between 2026-12-19 and 2026-12-25.") == "settled between 19 Dec 2026 and 25 Dec 2026."
+    for kept in ("RESULTS-DATED-14-12-2026-1.pdf", "https://example.com/2026-12-11/story", "notes-2026-12-11.pdf", "yield 8.75% to 9.00%"):
+        assert plain(kept) == kept
+
+
+def test_a_bidding_range_without_a_percentage_is_sent_back(client):
+    _, c = client
+    res = c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": "560000"}})
+    assert res.status_code == 422 and "560000" in res.json()["detail"]["card"]["why"]
+    assert c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": ""}}).status_code == 200   # clearing it is allowed
+
+
+def test_real_estate_on_the_local_model_is_refused_before_a_draft_starts(client, monkeypatch):
+    server, c = client
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    res = c.post(f"/api/draft/{friday()}/real_estate")
+    assert res.status_code == 409 and res.json()["detail"]["card"]["title"] == "Real Estate needs the production model"
+    assert not server.DRAFTS
+    hint = next(s for s in c.get(f"/api/plan/{friday()}").json()["sections"] if s["slug"] == "real_estate")["hint"]
+    assert "ready" not in hint
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to run the page's own function")
+def test_a_draft_shows_one_line_for_each_part():
+    js = (Path(__file__).resolve().parent / "static" / "app.js").read_text(encoding="utf-8")
+    names = "\n".join(re.search(rf"^const {n} = .*?;$", js, re.M).group(0) for n in ("START", "END"))
+    script = names + re.search(r"^function stepRow.*?^}", js, re.S | re.M).group(0) + """
+    const rows = new Map(), seen = new Set();
+    for (const [kind, label, detail] of [["run_started", ""], ["piece_started", "Yield chart"], ["part_skipped", "Yield chart", "too few points"],
+      ["check_started", "Yield chart"], ["check_finished", "Yield chart"], ["piece_finished", "Liquidity"], ["check_started", "Liquidity"], ["check_finished", "Liquidity"],
+      ["piece_started", "Policy"], ["piece_finished", "Policy", "Rates held"], ["check_started", "Rates held"], ["check_finished", "Rates held"],
+      ["source_started", "CBK"], ["source_failed", "CBK", "no answer"], ["source_started", "NSE"]]) { const r = stepRow(rows, { kind, label, detail }, 1); if (r) seen.add(r); }
+    console.log(JSON.stringify([...seen].map((r) => [r.label, r.state, r.detail])));"""
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [["Yield chart", "skipped", "too few points"], ["Liquidity", "ok", ""], ["Policy", "ok", "Rates held"],
+                               ["CBK", "bad", "no answer"], ["NSE", "open", ""]]
