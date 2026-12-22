@@ -293,7 +293,7 @@ function goHome() {
 // ---------- memory: every section keeps its conversations ------------------------------------------------------------------
 // What is said in a section is saved under that section (a "segment"), and opening the section again shows the earlier
 // ones above, read only. A chat started from "New chat" is filed under the section it ends up working on.
-const hist = { timer: 0 };
+const hist = { timer: 0, saving: Promise.resolve() };
 const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
 function snapshot() {
@@ -301,7 +301,7 @@ function snapshot() {
   const box = document.createElement("div");
   const mine = [...thread().children].filter((n) => n.dataset.seg === S.cid);
   if (mine.length < 2) return "";   // only the opening message: nothing was done here, so nothing to keep
-  mine.forEach((n) => {
+  mine.filter((n) => !n.contains(S.activeBox)).forEach((n) => {   // the card still waiting is asked again on return, so a copy would show it twice
     const c = n.cloneNode(true);
     [c, ...c.querySelectorAll("[data-tour], [id]")].forEach((x) => { x.removeAttribute("data-tour"); x.removeAttribute("id"); });
     c.querySelectorAll(".w").forEach((w) => w.replaceWith(w.textContent));   // history keeps the words, not their timing
@@ -318,9 +318,10 @@ const worthKeeping = (html) => /class="(msg me|ticks)/.test(html);   // somethin
 function flush() {
   clearTimeout(hist.timer); hist.timer = 0;
   const html = snapshot();
-  if (!worthKeeping(html || "")) return Promise.resolve();   // opened and left without a word: nothing to keep
-  return fetch(`/api/history/${S.hsec}/${S.cid}`, { method: "POST", headers: { "content-type": "application/json" },
+  if (!worthKeeping(html || "")) return hist.saving;   // opened and left without a word: nothing to keep, but an earlier save may still be on its way
+  const sent = fetch(`/api/history/${S.hsec}/${S.cid}`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ week_label: S.plan?.week_label || "", started: S.started, html }), keepalive: html.length < 60000 }).catch(() => {});
+  return hist.saving = Promise.all([hist.saving, sent]);
 }
 
 new MutationObserver((muts) => {
@@ -350,6 +351,19 @@ async function reopen() {
   if (S.plan.sections.some((x) => x.slug === slug)) introduce(slug);
 }
 
+// Leaving a section and coming back the same day carries the same chat on. A chat is an earlier one only when it is from
+// another day or another week's report, or from before the analyst pressed New chat (fresh).
+function splitChats(chats, week, fresh, now = new Date()) {
+  const same = (c) => c.week_label === week && new Date(c.started).toDateString() === now.toDateString() && !(fresh && new Date(c.started) < new Date(fresh));
+  return { earlier: chats.filter((c) => !same(c)), today: chats.filter(same) };
+}
+
+function pastChat(c, live) {
+  const body = el("li", { class: live ? "hist-body live" : "hist-body", inert: "" });
+  body.append(cleanHtml(c.html));
+  return body;
+}
+
 async function beginSegment(slug) {
   $("#ask-chat").value = "";   // a suggested message belongs to the page it was made on
   remember(slug);
@@ -365,15 +379,16 @@ async function beginSegment(slug) {
   const kept = got.conversations?.filter((c) => worthKeeping(c.html));
   if (!still() || S.cid !== mine || !kept?.length) return;
   const top = document.createDocumentFragment();
-  kept.forEach((c) => {
-    const sep = el("li", { class: "hist-sep" }, el("span", {}, `${c.week_label ? `Week ending ${c.week_label}` : "Earlier"} · ${when(c.started)}`));
-    const body = el("li", { class: "hist-body", inert: "" });
-    body.append(cleanHtml(c.html));
-    [sep, body].forEach((n) => { n.dataset.seg = "hist"; top.append(n); });
-  });
-  const now = el("li", { class: "hist-now" }, el("span", {}, `New chat starts here · today, ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`));
-  now.dataset.seg = "hist";
-  top.append(now);
+  const { earlier, today } = splitChats(kept, S.plan.week_label, sessionStorage.getItem("cwa-fresh"));
+  earlier.forEach((c) => top.append(
+    el("li", { class: "hist-sep" }, el("span", {}, `${c.week_label ? `Week ending ${c.week_label}` : "Earlier"} · ${when(c.started)}`)), pastChat(c)));
+  if (earlier.length) {
+    const began = new Date(today[0]?.started || S.started);
+    top.append(el("li", { class: "hist-now" }, el("span", {}, `New chat starts here · today, ${began.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`)));
+  }
+  // a visit where the analyst did nothing only repeats the card that is asked again below
+  top.append(...today.map((c) => pastChat(c, true)).filter((b) => $(".msg.me, .answered", b)));
+  [...top.children].forEach((n) => { n.dataset.seg = "hist"; });
   const t = thread(), keep = t.scrollHeight - t.scrollTop;
   t.prepend(top);
   t.scrollTop = t.scrollHeight - keep;   // stay where the analyst is; the history is above, one scroll away
@@ -891,7 +906,8 @@ async function heard(text) {
 }
 
 function act(what) {
-  if (what === "home") return goHome();
+  if (what === "new") sessionStorage.setItem("cwa-fresh", new Date().toISOString());
+  if (what === "home" || what === "new") return goHome();
   if (what === "aid") return openPanel();
   if (what === "tour") return startTour();
   if (what === "reload") return location.reload();

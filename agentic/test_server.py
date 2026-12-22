@@ -1,7 +1,10 @@
+import json
 import os
 import time
 import re
+import shutil
 import smtplib
+import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -195,6 +198,22 @@ def test_a_sections_conversations_are_kept_and_listed(client):
     assert c.get("/api/history/equities?exclude=abcd1234efgh").json()["conversations"] == []
     assert c.post("/api/history/equities/NOT VALID", json={"html": "x"}).status_code == 422
     assert c.get("/api/history/summary").json()["detail"]["card"]["title"] == "I don't draft that section"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to run the page's own function")
+def test_a_section_left_and_reopened_the_same_day_is_the_same_chat():
+    js = (Path(__file__).resolve().parent / "static" / "app.js").read_text(encoding="utf-8")
+    split = re.search(r"^function splitChats.*?^}", js, re.S | re.M).group(0)
+    script = split + """
+    const at = (d, h, m) => new Date(2026, 11, d, h, m).toISOString(), now = new Date(2026, 11, 22, 9, 2);
+    const chats = [{ id: "yesterday", week_label: "18 Dec 2026", started: at(21, 9, 1) }, { id: "other week", week_label: "11 Dec 2026", started: at(22, 9, 0) },
+                   { id: "undated", week_label: "18 Dec 2026", started: "" }, { id: "just now", week_label: "18 Dec 2026", started: at(22, 9, 1) }];
+    const ids = (fresh) => { const r = splitChats(chats, "18 Dec 2026", fresh, now); return [r.earlier.map((c) => c.id), r.today.map((c) => c.id)]; };
+    console.log(JSON.stringify([ids(null), ids(at(22, 9, 2))]));"""
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    switched, new_chat = json.loads(out)
+    assert switched == [["yesterday", "other week", "undated"], ["just now"]]
+    assert new_chat == [["yesterday", "other week", "undated", "just now"], []]
 
 
 def test_answers_are_understood_in_plain_sentences():
