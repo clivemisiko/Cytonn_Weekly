@@ -40,7 +40,8 @@ _WEEKDAYS = ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY",
 _MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
 _D, _Y = r"(?P<d>[0-9OIL]{1,2})(?:ST|ND|RD|TH)?", r"(?P<y>2[0O][0-9OIL]{2})"
 _M = "(?P<m>" + "|".join(_MONTHS) + ")"
-_PRINTED = [re.compile(f"(?P<w>{'|'.join(_WEEKDAYS)}){order}") for order in (_M + _D + _Y, _D + _M + _Y)]
+# The weekend papers carry the weekday in their name: "SATURDAY NATION NOVEMBER 14, 2026".
+_PRINTED = [re.compile(f"(?P<w>{'|'.join(_WEEKDAYS)})(?:NATION|STANDARD)?{order}") for order in (_M + _D + _Y, _D + _M + _Y)]
 _AS_DIGITS = str.maketrans("OIL", "011")
 
 

@@ -51,6 +51,9 @@ def test_parse_day_refuses_text_and_the_future():
     ("DAILYNATIONTHURSDAY,DECEMBER17,2026 23 Stocks", date(2026, 12, 17)),
     ("27 DAILYNATIONFRIDAY,DECEMBER4,2O26", date(2026, 12, 4)),           # a zero read as the letter O
     ("The Standard Friday 4th December 2026", date(2026, 12, 4)),
+    ("26 SATURDAYNATIONNOVEMBER14,2026 BusinessNews", date(2026, 11, 14)),  # the weekend paper's name holds the weekday
+    ("SUNDAY NATION NOVEMBER 15, 2026", date(2026, 11, 15)),
+    ("SUNDAY NATION NOVEMBER 14, 2026", None),
     ("DAILY NATION FRIDAY, DECEMBER 17, 2026", None),                       # the weekday does not fit: a misread digit
     ("Up 8.07pts 01 Sep 2015 25th-26th February 2027", None),               # the page's other dates state no weekday
     ("FRIDAY, DECEMBER 4, 2026 THURSDAY, DECEMBER 17, 2026", None),         # two dates: asked, not guessed
