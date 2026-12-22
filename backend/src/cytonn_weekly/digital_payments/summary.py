@@ -325,6 +325,9 @@ def build_draft_document(review: CoordinatorReview):
     _small(doc, f"Report week {_fmt_date(sec['week_start'])} to {_fmt_date(sec['week_end'])}", bold=True)
     _small(doc, "DRAFT: not yet reviewed or approved by the analyst. Check every figure and link before using it.",
            color=_RED, bold=True)
+    if review.flagged_count:
+        _small(doc, f"{review.flagged_count} flagged {'item needs' if review.flagged_count == 1 else 'items need'} a decision. "
+                    "Open the section in the app to see which.", color=_RED, bold=True)
 
     for it in sec["items"]:
         if it["kind"] == "highlight":

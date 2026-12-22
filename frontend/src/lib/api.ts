@@ -632,7 +632,6 @@ export interface AutoScheduleConfig {
   retry_minutes: number;
   start_fri: string;
   dp_ready_sat: string;
-  cutoff_sat: string;
   end_sat: string;
   next_run_at: string | null;
 }

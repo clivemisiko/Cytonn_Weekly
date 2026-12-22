@@ -52,7 +52,15 @@ def test_not_auto_verified_items_do_not_stop_the_attachment(tmp_path, monkeypatc
     assert _send(review, "digital_payments", tmp_path=tmp_path, monkeypatch=monkeypatch)[0]
 
 
-def test_flagged_items_or_other_sections_send_no_attachment(tmp_path, monkeypatch):
+def test_a_flagged_draft_is_attached_and_says_so(tmp_path, monkeypatch):
     flagged = make_review(tamper=True)
-    assert _send(flagged, "digital_payments", tmp_path=tmp_path, monkeypatch=monkeypatch) == [None]
+    ((path,),) = _send(flagged, "digital_payments", tmp_path=tmp_path, monkeypatch=monkeypatch)
+    lines, _ = read_docx(path)
+    assert any(t.startswith("DRAFT: not yet reviewed or approved") for t in lines)
+    assert any(t.startswith(f"{flagged.flagged_count} flagged item") for t in lines)
+
+
+def test_a_dev_draft_or_another_section_sends_no_attachment(tmp_path, monkeypatch):
+    dev = make_review(provider=LocalFakeProvider())
+    assert _send(dev, "digital_payments", is_dev=True, tmp_path=tmp_path, monkeypatch=monkeypatch) == [None]
     assert _send(_clean(make_review()), "equities", tmp_path=tmp_path, monkeypatch=monkeypatch) == [None]

@@ -13,7 +13,6 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from cytonn_weekly import auto_store
 from cytonn_weekly.common import atomic
-from cytonn_weekly.common import sources as source_store
 from cytonn_weekly.real_estate import snips as snip_store
 from cytonn_weekly.report_sections import SECTIONS, latest_runs
 from cytonn_weekly.report_types import WEEKLY
@@ -40,7 +39,6 @@ MAX_RETRIES_ENV = "CYTONN_AUTO_MAX_RETRIES"
 RETRY_MINUTES_ENV = "CYTONN_AUTO_RETRY_MINUTES"
 START_HOUR_FRI_ENV = "CYTONN_AUTO_START_HOUR_FRI"
 DP_TIME_SAT_ENV = "CYTONN_AUTO_DP_TIME_SAT"
-CUTOFF_HOUR_SAT_ENV = "CYTONN_AUTO_CUTOFF_HOUR_SAT"
 END_TIME_SAT_ENV = "CYTONN_AUTO_END_TIME_SAT"
 GAP_ALERT_TIME_SAT_ENV = "CYTONN_AUTO_GAP_ALERT_SAT"
 DRAFT_READY_TIME_SAT_ENV = "CYTONN_AUTO_DRAFT_READY_SAT"
@@ -52,7 +50,6 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_RETRY_MINUTES = 15
 DEFAULT_START_HOUR_FRI = 20
 DEFAULT_DP_TIME_SAT = (0, 15)
-DEFAULT_CUTOFF_HOUR_SAT = 8
 DEFAULT_END_TIME_SAT = (19, 30)
 DEFAULT_GAP_ALERT_TIME_SAT = (18, 0)
 DEFAULT_DRAFT_READY_TIME_SAT = (12, 0)
@@ -107,7 +104,7 @@ def notice_poll_minutes() -> int:
     return _int_env(NOTICE_POLL_MINUTES_ENV, 15, 1, 180)
 
 
-NEEDS_NO_ANALYST_INPUT = frozenset({"digital_payments"})   # drafted from public sources alone
+NEEDS_NO_ANALYST_INPUT = frozenset({"digital_payments"})   # drafted from public sources alone: the only sections drafted automatically
 
 
 def max_retries() -> int:
@@ -139,7 +136,6 @@ def _parse_hhmm(text: str) -> tuple[int, int]:
 def schedule_settings() -> dict[str, Any]:
     start_hour = _int_env(START_HOUR_FRI_ENV, DEFAULT_START_HOUR_FRI, 0, 23)
     dp_hour, dp_min = _hhmm_env(DP_TIME_SAT_ENV, DEFAULT_DP_TIME_SAT)
-    cutoff_hour = _int_env(CUTOFF_HOUR_SAT_ENV, DEFAULT_CUTOFF_HOUR_SAT, 0, 23)
     end_hour, end_min = _hhmm_env(END_TIME_SAT_ENV, DEFAULT_END_TIME_SAT)
     return {
         "enabled": auto_enabled(),
@@ -149,7 +145,6 @@ def schedule_settings() -> dict[str, Any]:
         "retry_minutes": retry_minutes(),
         "start_fri": f"{start_hour:02d}:00",
         "dp_ready_sat": f"{dp_hour:02d}:{dp_min:02d}",
-        "cutoff_sat": f"{cutoff_hour:02d}:00",
         "end_sat": f"{end_hour:02d}:{end_min:02d}",
         "gap_alert_sat": "%02d:%02d" % _hhmm_env(GAP_ALERT_TIME_SAT_ENV, DEFAULT_GAP_ALERT_TIME_SAT),
         "draft_ready_sat": "%02d:%02d" % _hhmm_env(DRAFT_READY_TIME_SAT_ENV, DEFAULT_DRAFT_READY_TIME_SAT),
@@ -310,40 +305,17 @@ class AutoScheduler:
             return None
         return job.next_run_time.isoformat()
 
-    def _window_bounds(self, friday: date) -> tuple[datetime, datetime, datetime, datetime]:
+    def _window_bounds(self, friday: date) -> tuple[datetime, datetime, datetime]:
         cfg = schedule_settings()
         start_h = int(str(cfg["start_fri"]).split(":")[0])
         dp_h, dp_m = (int(x) for x in str(cfg["dp_ready_sat"]).split(":"))
-        cutoff_h = int(str(cfg["cutoff_sat"]).split(":")[0])
         end_h, end_m = (int(x) for x in str(cfg["end_sat"]).split(":"))
         saturday = friday + timedelta(days=1)
         return (
             datetime(friday.year, friday.month, friday.day, start_h, 0, tzinfo=NAIROBI_TZ),
             datetime(saturday.year, saturday.month, saturday.day, dp_h, dp_m, tzinfo=NAIROBI_TZ),
-            datetime(saturday.year, saturday.month, saturday.day, cutoff_h, 0, tzinfo=NAIROBI_TZ),
             datetime(saturday.year, saturday.month, saturday.day, end_h, end_m, tzinfo=NAIROBI_TZ),
         )
-
-    def _probe_bulletin(self, week: Week) -> bool:
-        """Check whether Friday's CBK Weekly Bulletin is published yet and cache it if fetched."""
-        try:
-            data, url = self._deps.fetch_bulletin(week.ending)
-        except Exception as exc:  # noqa: BLE001 - not yet published or transient fetch error
-            log.debug("CBK bulletin probe for %s not ready: %s", week.ending, type(exc).__name__)
-            return False
-        try:
-            weekly_inputs.store(
-                week,
-                weekly_inputs.CBK_BULLETIN,
-                data,
-                url.rsplit("/", 1)[-1],
-                self._deps.root,
-                fetched_from=url,
-            )
-        except Exception as exc:  # noqa: BLE001 - still proceed even if store check fails
-            log.warning("CBK bulletin probe fetched %s but store failed: %s", week.ending, type(exc).__name__)
-            return False
-        return True
 
     def _redraft_due(self, slug: str, week: Week, period: str) -> bool:
         """The saved draft is automatic, nobody has worked on it, and a file it did not have has arrived since."""
@@ -356,7 +328,7 @@ class AutoScheduler:
         Saturday while there is no draft, and ask the reviewers to assign every section nobody has."""
         req_h, req_m = (int(x) for x in str(schedule_settings()["request_fri"]).split(":"))
         start = datetime(week.ending.year, week.ending.month, week.ending.day, req_h, req_m, tzinfo=NAIROBI_TZ)
-        if local_now < start or local_now > self._window_bounds(week.ending)[3]:
+        if local_now < start or local_now > self._window_bounds(week.ending)[2]:
             return
         root = self._deps.root
         state = load_assign_state(root, week)
@@ -452,33 +424,8 @@ class AutoScheduler:
         else:
             log.warning("late-draft alert for %s could not be sent; will retry", period)
 
-    def _section_ready(
-        self,
-        slug: str,
-        week: Week,
-        local_now: datetime,
-        dp_ready_at: datetime,
-        cutoff_at: datetime,
-        *,
-        force: bool,
-    ) -> bool:
-        if force or local_now >= cutoff_at:
-            return True
-        if slug == "digital_payments":
-            return local_now >= dp_ready_at
-        if slug == "fixed_income":
-            inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
-            return (inputs.bulletin is not None or self._probe_bulletin(week)) and inputs.fi_book is not None
-        if slug == "equities":
-            inputs = weekly_inputs.WeeklyInputs(week, self._deps.root)
-            return inputs.equities_book is not None and week.as_at in inputs.kcb_daily
-        if slug == "real_estate":
-            return bool(snip_store.list_snips(week.ending, self._deps.snips_dir)
-                        or any(source_store.list_for(label, week.ending) for label in snip_store.LIVE.values()))
-        return False
-
     def tick(self, *, now: Optional[datetime] = None, force: bool = False) -> list[dict[str, Any]]:
-        """Poll inbox inputs for the current week, then enqueue any ready weekly sections."""
+        """Poll inbox inputs for the current week, then enqueue the sections that draft themselves."""
         with self._lock:
             local_now = (now or self._now_fn()).astimezone(NAIROBI_TZ)
             friday, period = target_period(local_now.date())
@@ -494,7 +441,7 @@ class AutoScheduler:
                 except Exception as exc:  # noqa: BLE001 - a request-email glitch never stops drafting
                     log.warning("assignment request email error for %s: %s", period, type(exc).__name__)
 
-            window_start, dp_ready_at, cutoff_at, window_end = self._window_bounds(friday)
+            window_start, dp_ready_at, window_end = self._window_bounds(friday)
             if not force and not (window_start <= local_now <= window_end):
                 return list(auto_store.list_auto_runs(WEEKLY, period, self._deps.db_path).values())
 
@@ -518,8 +465,7 @@ class AutoScheduler:
             retries_cap = max_retries()
             utc_now = local_now.astimezone(timezone.utc)
 
-            for spec in SECTIONS:
-                slug = spec.slug
+            for slug in sorted(NEEDS_NO_ANALYST_INPUT):
                 record = records.get(slug)
 
                 if slug in existing_reviews and not self._redraft_due(slug, week, period):
@@ -532,18 +478,6 @@ class AutoScheduler:
                             status="finished",
                             run_id=record["run_id"] if record else None,
                             review_id=review_row["run_id"],
-                            db_path=self._deps.db_path,
-                        )
-                    continue
-
-                if spec.needs_topic:
-                    if record is None or record["status"] != "skipped":
-                        auto_store.upsert_auto_run(
-                            WEEKLY,
-                            period,
-                            slug,
-                            status="skipped",
-                            last_error="Skipped: Focus of the Week requires an analyst-supplied topic.",
                             db_path=self._deps.db_path,
                         )
                     continue
@@ -562,7 +496,7 @@ class AutoScheduler:
                         if next_retry and utc_now < datetime.fromisoformat(next_retry):
                             continue
 
-                if not self._section_ready(slug, week, local_now, dp_ready_at, cutoff_at, force=force):
+                if not force and local_now < dp_ready_at:
                     if record is None:
                         auto_store.upsert_auto_run(
                             WEEKLY,
