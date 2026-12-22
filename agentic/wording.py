@@ -27,8 +27,9 @@ _SWAPS = [(re.compile(p), r) for p, r in (
     (r"\b\w+ is (-?[\d.,]*\d) in (.+?) but (-?[\d.,]*\d) in (.+?); a human call is needed on which to use",
      r"\2 says \1, but \4 says \3. Please decide which is right"),
     (r"a human call is needed on which to use", "please decide which is right"),
-    (r"\((?P<bond>[^()\s]+)\): no redemption on any release and none typed\. (.+?), under \"Other bond redemptions\"",
-     r"(\g<bond>): no redemption on any release and none typed. \2. Send it like this: “redemption \g<bond>: ” and the amount in Kshs mn"),
+    (r"^(?:.*?: )?bond maturity on (\S+) \((?P<bond>[^()\s]+)\): no redemption on any release and none typed\. CBK's table shows (\S+) mn.*$",
+     r"The government was due to repay Treasury bond \g<bond> on \1, but none of CBK's auction results shows the repayment, so the net borrowing "
+     r"figure does not subtract it. That is the team's rule, so say “keep”"),
     (r"analyst input typed on the weekly form", "the figure typed here"),
     (r"analyst input from Fixed income workbook", "the fixed income workbook"),
     (r"analyst input from Equities workbook", "the equities workbook"),

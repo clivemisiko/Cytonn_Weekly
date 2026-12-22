@@ -43,7 +43,7 @@ function reviewNext() {
   }
   const many = r.group.length > 1;
   const words = ["“keep”", "“needs fixing” and a note", item.can.includes("change") ? "“change to” and your wording" : null,
-    item.can.includes("remove") ? "“remove”" : null, item.can.includes("drop") ? "“remove finding”" : null, item.bond ? "the amount redeemed in Kshs mn" : null, "“skip”"].filter(Boolean);
+    item.can.includes("remove") ? "“remove”" : null, item.can.includes("drop") ? "“remove finding”" : null, "“skip”"].filter(Boolean);
   toolSay(el("div", { class: "card" },
     el("h3", {}, many ? `Flagged: ${r.group.length} charts I couldn't draw` : `${item.status === "flagged" ? "Flagged" : "Not auto-verified"}: ${item.ref}`),
     many ? [el("ul", { class: "ticks" }, r.group.map((i) => el("li", {}, el("span", { class: "wait" }, "•"), el("span", {}, i.ref.replace(/: not drawn$/, ""), " ", el("small", {}, i.why[0]))))),
@@ -71,7 +71,6 @@ function reviewHeard(t) {
   if (/^(keep|accept|ok|okay|fine|yes|yep|agreed?|good|correct|right|looks (good|fine|right)|its fine)\b/i.test(t) && item) return did(() => reviewSend("keep", ""));
   if ((m = /^(?:needs? (?:a )?fix(?:ing)?|fix(?: it| needed)?|wrong|incorrect|not right)\b[:,]?\s*(.*)$/is.exec(t)) && item) return did(() => reviewSend("fix", m[1]));
   if ((m = /^change (?:it )?to\b[:,]?\s*(.+)$/is.exec(t)) && item) return did(() => reviewSend("change", m[1]));
-  if (item?.bond && /^[\d,.]+(\s*(mn|m|million))?$/i.test(t)) return did(() => saveRedemption(item.bond, t.replace(/[^\d,.]/g, "")));
   if (/^remove finding\b/i.test(t) && item) return did(() => reviewSend("drop", ""));
   if (/^remove\b/i.test(t) && item) return did(() => reviewSend("remove", ""));
   if (item && !/\b(download|word|draft|redraft|help|how|all|everything|whole|review|https?)\b/i.test(t)) {
@@ -175,8 +174,6 @@ async function saveTopic(text) {
 const NOTES = { fixed_income: [["bidding_range", /bidding range/i, "bidding range"], ["inflation_projection", /inflation projection/i, "inflation projection"]] };
 
 function noteHeard(t) {
-  const paid = S.section === "fixed_income" && /^(?:bond )?redemption\s+(\S+?)\s*[:=\s]\s*([\d,.]+)(?:\s*(?:mn|m|million))?$/i.exec(t);
-  if (paid) { me(t); saveRedemption(paid[1], paid[2]); return true; }
   const hit = (NOTES[S.section] || []).find(([, re]) => re.test(t));
   if (!hit) return false;
   me(t);
@@ -184,18 +181,6 @@ function noteHeard(t) {
   if (m) saveNote(hit[0], hit[2], m[1].trim());
   else say(p(`Send it to me like this: “${hit[2]}: ” followed by your wording, for example “${hit[2]}: ${hit[0] === "bidding_range" ? "12.50% to 12.80% for FXD1/2020/015" : "to remain within 7.2% to 7.5%"}”. Then say “redraft”.`));
   return true;
-}
-
-async function saveRedemption(bond, amount) {
-  const still = current(), item = S.review?.item;
-  try {
-    await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redemption: { bond, amount } }) });
-  } catch (err) { if (still()) fail(err); return; }
-  if (!still()) return;
-  toast("Saved");
-  say(p(`Saved ${bond}: Kshs ${amount} mn redeemed. Say “redraft” to take it off the net borrowing figure. Later weeks will count it too.`));
-  if (reviewing() && item?.bond) { S.review.passed.add(item.ref); return reviewNext(); }
-  suggest("Redraft");
 }
 
 async function saveNote(key, label, text) {

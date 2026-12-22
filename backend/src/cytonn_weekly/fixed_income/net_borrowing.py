@@ -94,6 +94,9 @@ NSE_PRICES_NAME = "NSE daily Bond Prices (OCR)"
 STORED_LABEL = "from the history store"
 STORED_KIND = f"Bond redemption ({STORED_LABEL})"
 MATURITY_KIND = "Bond maturity (no redemption found)"
+# The fixed income team's rule (2026-12-22): the log holds what CBK's auctions show, so a bond that matures with no redemption on an
+# auction result is not subtracted.  It is a note, not a question.  True asks for the amount, or reads it from NSE's price file.
+COUNT_UNAUCTIONED_MATURITIES = False
 
 GET_DELAY = 1.0     # seconds between two downloads from centralbank.go.ke
 PROBE_DELAY = 0.5   # seconds between two size-and-date checks of files already held
@@ -479,6 +482,10 @@ def build_log(releases: list[dict[str, Any]], fy_start: date, limit: date,
     days_redeemed = {r["value_date"] for r in kept if r["kind"] in (PRIMARY, TAP) and (r.get("redemptions_kes_m") or 0) > 0}
     for m in maturities or []:
         if fy_start.isoformat() <= m["date"] <= limit.isoformat() and m["date"] not in days_redeemed | days_typed:
+            if not COUNT_UNAUCTIONED_MATURITIES:
+                log.warnings.append(f"Net domestic borrowing: Treasury bond {m['bond']} matured on {_day(m['date'])}. No CBK auction "
+                                    "result shows its repayment, so it is not subtracted (the fixed income team's rule).")
+                continue
             found = outstanding(m) if outstanding else None
             if found and found.get("kes_m") is not None:
                 extra.append({"value_date": m["date"], "kind": TYPED, "bond": m["bond"], "kes_m": found["kes_m"], "stored": False,
@@ -666,8 +673,9 @@ def log_block(log: Log) -> dict[str, Any]:
         "CBK prints a bond redemption only in the results of a bond auction settling that day. A bond that matures on a day "
         f"with no bond auction is typed under \"Other bond redemptions\" on the weekly form and shown here as \"{TYPED_LABEL}\"; "
         f"in later weeks of the fiscal year it comes from the history store, shown as \"{STORED_LABEL}\". "
-        f"A maturity listed in {bond_issues.SOURCE_NAME} with neither is a flagged row that adds nothing to the net; the face "
-        "value it names is a floor at issue (the table lacks rows), not the amount redeemed.",
+        + (f"A maturity listed in {bond_issues.SOURCE_NAME} with neither is a flagged row that adds nothing to the net; the face "
+           "value it names is a floor at issue (the table lacks rows), not the amount redeemed." if COUNT_UNAUCTIONED_MATURITIES else
+           "A maturity with neither is not subtracted (the fixed income team's rule) and is named in the review's warnings."),
     ]
     if log.switches:
         block["notes"].append(switches_note(log.switches))

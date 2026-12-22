@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from typing import Any, Callable
 
 from fastapi import Request
@@ -15,14 +14,6 @@ from cytonn_weekly.weekly import sentence_edit
 from wording import flag_text, plain
 
 
-_MATURITY = re.compile(r": \d{4}-\d{2}-\d{2} (\S+) maturity$")   # the net borrowing log's row for a bond CBK prints no redemption for
-
-
-def maturities(review: Any) -> dict[str, str]:
-    """The bonds this draft says matured with no redemption on record: the bond and its day."""
-    return {m[1]: i.ref[m.start() + 2:m.start() + 12] for i in review.review_items if i.status == FLAGGED and (m := _MATURITY.search(i.ref))}
-
-
 def view(review: Any) -> dict[str, Any]:
     def shown(n: int, i: Any) -> dict[str, Any]:
         why = [flag_text(f) for f in i.detail] if isinstance(i.detail, list) else [plain(i.detail)] if i.detail else []
@@ -34,8 +25,7 @@ def view(review: Any) -> dict[str, Any]:
         if i.kind in ("claim", "highlight_claim") and sentence_edit.can_remove_finding(review, n):
             can.append("drop")
         text = (i.context or {}).get("text", "")
-        return {"index": n, "undrawn": i.ref.endswith(": not drawn"), "ref": i.ref, "status": i.status, "why": why,
-                "bond": m[1] if i.status == FLAGGED and (m := _MATURITY.search(i.ref)) else "", "resolution": i.resolution, "can": can,
+        return {"index": n, "undrawn": i.ref.endswith(": not drawn"), "ref": i.ref, "status": i.status, "why": why, "resolution": i.resolution, "can": can,
                 "text": plain(text) if i.kind == UNAVAILABLE_PART else text, "quote": (i.context or {}).get("cited_text", ""), "url": (i.context or {}).get("url", "")}
 
     items = [shown(n, i) for n, i in enumerate(review.review_items)]
