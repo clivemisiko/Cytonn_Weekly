@@ -50,6 +50,7 @@ SLOT_MAP: dict[str, tuple[Entry, ...]] = {
         Entry("tbonds", (), False, "CBK's T-bond result files are fetched"),
         Entry("tbond_prospectus", (), False, "CBK's prospectus files are fetched"),
         Entry("mpc", (), False, "CBK's MPC press releases are fetched"),
+        Entry("fuel_prices", (), False, "EPRA's press releases are fetched"),
         Entry("bidding_range", (), False, "it is built from CBK's T-bond results, which are fetched"),
         Entry("inflation_projection", (), False, "it is the analysts' own text, typed on the start screen"),
         Entry("money_market", (wi.FI_WORKBOOK, wi.CBK_BULLETIN), True),
@@ -57,7 +58,7 @@ SLOT_MAP: dict[str, tuple[Entry, ...]] = {
         Entry("eurobonds", _BOTH, True),
         Entry("shilling", (), False, "CBK's daily rates and the previous issue are fetched"),
         Entry("inflation", (), False, "KNBS's CPI releases are fetched"),
-        Entry("inflation_drivers", (), False, "Yahoo Finance's Brent prices are fetched"),
+        Entry("inflation_drivers", (), False, "Yahoo Finance's Brent prices and EPRA's press releases are fetched"),
         Entry("borrowing", (), False, "CBK's auction result files are fetched"),
     ),
     EQUITIES: (

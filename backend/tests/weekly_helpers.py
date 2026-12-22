@@ -499,6 +499,10 @@ def _tidy(value: Any) -> Any:
     return value
 
 
+def no_fuel(start, folder) -> None:
+    """Stands in for EPRA's press releases: nothing read, so no page is fetched."""
+
+
 def no_draft(briefs, target, **kwargs) -> dict[str, Any]:
     """Stands in for narrative drafting: nothing found, so no model is called."""
     return {"week_start": (WEEK.ending - timedelta(days=6)).isoformat(), "week_end": WEEK.ending.isoformat(), "pieces": [],

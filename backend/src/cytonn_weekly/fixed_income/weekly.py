@@ -34,7 +34,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Callable, Optional
@@ -64,7 +64,7 @@ from cytonn_weekly.common.run_events import Observer, report_blocks
 from cytonn_weekly.charts.store import attach as attach_chart_files
 from cytonn_weekly.review.model import CoordinatorReview
 from cytonn_weekly.fixed_income import brent as brent_prices
-from cytonn_weekly.fixed_income import cbk_auctions, mpc, net_borrowing, tbond_prospectus
+from cytonn_weekly.fixed_income import cbk_auctions, epra_prices, mpc, net_borrowing, tbond_prospectus
 from cytonn_weekly.drafting.base import IN_THE_WEEK, NarrativeBrief, NarrativeProvider
 from cytonn_weekly.drafting.drafter import draft_pieces
 from cytonn_weekly.weekly import analyst, cbk_bulletin, cbk_rates, fi_workbook, previous_issue
@@ -77,6 +77,7 @@ from cytonn_weekly.weekly.prose import (
     ordinal_word,
     source_notice,
     published,
+    scanned,
     second_reading,
     try_fetch,
     typed,
@@ -186,6 +187,8 @@ class Fetchers:
     prospectuses: Callable[[date, date], dict[str, Any]] = tbond_prospectus.fetch_prospectuses
     # the Monetary Policy Committee's decision taken in the week (start, end), from CBK's press release
     mpc: Callable[[date, date], dict[str, Any]] = mpc.fetch_decision
+    # EPRA's pump prices for the cycle that starts on a day, and the cycle before, read from the scanned press releases
+    fuel: Callable[[date, Any], dict[str, Any]] = epra_prices.fetch_prices
     # KNBS's Consumer Price Indices and Inflation Rates release of one month (the monthly report's reader)
     cpi: Callable[[date], dict[str, Any]] = lambda month: _fetch_cpi(month)
 
@@ -700,22 +703,117 @@ def _cycle_end(first: date) -> date:
     return date(year, month, min(first.day, 28)) - timedelta(days=1)
 
 
-def _fuel_sentence(form: Any, figs: Figures) -> Optional[str]:
-    """EPRA's Nairobi pump prices, from what the team typed (the press release is a scanned image, so it is not read)."""
+def fuel_cycle(week: Week) -> tuple[date, bool]:
+    """(the first day of the newest EPRA cycle the week's issue can report, whether it was announced in this week).
+
+    EPRA announces on the 14th.  The issue goes out on the Sunday after the week's Friday, so a Saturday's announcement is
+    that issue's (#45.2026, for the week ending 13 November, carries the release of Saturday the 14th)."""
+    until = week.ending + timedelta(days=1)
+    day = until if until.day >= 14 else until.replace(day=1) - timedelta(days=1)
+    return day.replace(day=15), day.replace(day=14) >= week.ending - timedelta(days=5)
+
+
+def _fuel_input(release: dict[str, Any], product: str) -> dict[str, Any]:
+    first, second = release["prices"][product]
+    src = f"EPRA press release for the cycle from {ordinal(release['start'])}"
+    return scanned(first, f"{src}, table of towns (Nairobi)", second=second_reading(second, f"{src}, breakdown of Nairobi's costs"),
+                   decimals=2)
+
+
+def _fuel_moves(rows: list[tuple[str, float, str, str, str]], noun: str, unit: str, since: str) -> str:
+    """"the <noun> for A and B decreased by X and Y <unit> to ..., respectively, from ..., respectively, <since>", the products
+    that moved the same way together, as #41, #45 and #50.2026 word it.  Each row: name, move, by how much, now, before."""
+    parts = []
+    for verb, group in (("decreased", [r for r in rows if r[1] < 0]), ("increased", [r for r in rows if r[1] > 0]),
+                        ("remained unchanged", [r for r in rows if r[1] == 0])):
+        if not group:
+            continue
+        group.sort(key=lambda r: -abs(r[1]))
+        each = ", respectively," if len(group) > 1 else ""
+        by, now, was = (join_names([r[n] for r in group]) for n in (2, 3, 4))
+        lead = f"{'those' if parts else f'the {noun}'} for {join_names([r[0] for r in group])} {verb}"
+        parts.append((max(abs(r[1]) for r in group), lead + (f" at {now} {unit}{each}" if verb == "remained unchanged" else
+                                                             f" by {by} {unit} to {now}{each} from {was}{each} {since}")))
+    return ", while ".join(p[1].rstrip(",") for p in parts)
+
+
+def fuel_block(fetched: Optional[dict[str, Any]], problems: list[str]) -> Optional[dict[str, Any]]:
+    """The month's fuel prices in the week EPRA announced them: the Nairobi prices and the landed costs, each with its change.
+    What the release does not state (why prices moved, where they go next) stays the analysts' to write."""
+    if fetched is None:
+        return None
+    figs, before = Figures(), fetched["previous"]
+    cycle = f"{ordinal(fetched['start'])} to {ordinal(fetched['end'])}"
+    names = {"super_petrol": "Super Petrol", "diesel": "Diesel", "kerosene": "Kerosene"}
+    rows = []
+    for key, name in names.items():
+        inputs = {"price": _fuel_input(fetched, key)}
+        now = "Kshs " + figs.add(f"fuel_{key}", f"Nairobi {name} price (Kshs per litre)", PLAIN, 1, inputs)
+        if before is None:
+            rows.append((name, 0.0, "", now, ""))
+            continue
+        inputs["last"] = _fuel_input(before, key)
+        by = "Kshs " + figs.add(f"fuel_{key}_change", f"Nairobi {name} price, change on the previous cycle (Kshs per litre)", PLAIN, 1,
+                                inputs, ["sub", "price", "last"])
+        was = "Kshs " + figs.add(f"fuel_{key}_last", f"Nairobi {name} price, previous cycle (Kshs per litre)", PLAIN, 1, {"last": inputs["last"]})
+        moved = round_half_up(figs.value(f"fuel_{key}_change"), 1)
+        if not moved:
+            figs.hide(f"fuel_{key}_change")
+            figs.hide(f"fuel_{key}_last")
+        rows.append((name, float(moved), by, now, was))
+    text = ("During the week, the Energy and Petroleum Regulatory Authority (EPRA) released their monthly statement on the maximum "
+            f"retail fuel prices in Kenya, effective from {cycle}. Notably, ")
+    if before is None:
+        problems.append(f"{epra_prices.SOURCE_NAME}: the previous cycle's release could not be read ({fetched['previous_problem']}), "
+                        "so the change in prices is left out.")
+        text += (f"the maximum allowed prices in Nairobi for {join_names([r[0] for r in rows])} are {join_names([r[3] for r in rows])} "
+                 "per litre, respectively.")
+    else:
+        text += _fuel_moves(rows, "maximum allowed prices in Nairobi", "per litre", f"in {before['start']:%B %Y}") + "."
+    if fetched["landed"]:
+        src = f"EPRA press release for the cycle from {ordinal(fetched['start'])}, Table 1"
+        month = fetched["start"].replace(day=1) - timedelta(days=1)   # Table 1 compares the two months before the cycle
+        month_before = month.replace(day=1) - timedelta(days=1)
+        costs = []
+        for key, name in names.items():
+            was_usd, now_usd = fetched["landed"][key]
+            pair = {"now": published(now_usd, src), "last": published(was_usd, src)}
+            by = figs.add(f"landed_{key}_change", f"{name} landed cost, change over the month", PLAIN_PCT, 1, pair, pct_change("now", "last"))
+            now = "USD " + figs.add(f"landed_{key}", f"{name} landed cost (USD per cubic metre)", PLAIN, 1, {"now": pair["now"]})
+            was = "USD " + figs.add(f"landed_{key}_last", f"{name} landed cost, month before (USD per cubic metre)", PLAIN, 1, {"last": pair["last"]})
+            moved = round_half_up(figs.value(f"landed_{key}_change"), 1)
+            if not moved:
+                figs.hide(f"landed_{key}_change")
+                figs.hide(f"landed_{key}_last")
+            costs.append((name, float(moved), by, now, was))
+        moves = _fuel_moves(costs, "average landed costs per cubic metre", "", f"in {month_before:%B %Y}").replace("  ", " ").replace(" ,", ",")
+        text += f"\n\nIn {month:%B %Y}, {moves}."
+    else:
+        problems.append(f"{epra_prices.SOURCE_NAME}: the table of landed costs could not be read with certainty, so it is left out.")
+    return computed_block("fuel_prices", f"Fuel Prices effective {cycle}", text, figs.items,
+                          sources=[{"name": f"EPRA press release, {cycle}", "url": fetched["url"]}])
+
+
+def _fuel_sentence(form: Any, figs: Figures, fetched: Optional[dict[str, Any]] = None) -> Optional[str]:
+    """EPRA's Nairobi pump prices: what the team typed, else what the tool read from EPRA's press releases."""
     start = form.field("fuel_cycle_start")
     products = [(key, name, form.field(f"fuel_{key}"), form.field(f"fuel_{key}_prev")) for key, name in analyst.FUEL_PRODUCTS]
-    products = [p for p in products if p[2] is not None]
-    if start is None or not products:
+    products = [(k, n, typed(now, WB), typed(last, WB) if last is not None else None) for k, n, now, last in products if now is not None]
+    if start is not None and products:
+        first = start.day
+    elif fetched is not None:
+        first, before = fetched["start"], fetched["previous"]
+        products = [(k, n, _fuel_input(fetched, k), _fuel_input(before, k) if before else None) for k, n in analyst.FUEL_PRODUCTS]
+    else:
         return None
-    first = start.day
     cycle = f"the cycle from {ordinal(first)} to {ordinal(_cycle_end(first))}"
     clauses, unchanged = [], 0
     for key, name, now, last in products:
-        price = figs.add(f"fuel_{key}", f"Nairobi {name} price (Kshs per litre)", PLAIN, 2, {"price": typed(now, WB)})
+        price = figs.add(f"fuel_{key}", f"Nairobi {name} price (Kshs per litre)", PLAIN, 2, {"price": now})
         if last is None:
             clauses.append(f"{name} at Kshs {price}")
             continue
-        pair = {"price": typed(now, WB), "last": typed(last, WB)}
+        pair = {"price": now, "last": last}
         was = figs.add(f"fuel_{key}_last", f"Nairobi {name} price, previous cycle (Kshs per litre)", PLAIN, 2, {"last": pair["last"]})
         change = figs.add(f"fuel_{key}_change", f"Nairobi {name} price, change on the previous cycle", PLAIN_PCT, 1, pair,
                           pct_change("price", "last"))
@@ -754,10 +852,11 @@ def _electricity_sentence(form: Any, figs: Figures, week: Week) -> Optional[str]
             f"(from Kshs {was}).")
 
 
-def inflation_drivers_block(brent: Optional[dict[str, Any]], form: Any = None, week: Optional[Week] = None) -> Optional[dict[str, Any]]:
+def inflation_drivers_block(brent: Optional[dict[str, Any]], form: Any = None, week: Optional[Week] = None,
+                            fuel_prices: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
     """The facts under the analysts' inflation projection: what the prices that bear on inflation did.  None when no driver
-    could be read or typed.  Brent crude is fetched; EPRA's Nairobi pump prices and the electricity pass-through charge are
-    typed on the form (the team researches them).  The projection itself (the range, the drivers it names, what may
+    could be read or typed.  Brent crude and EPRA's Nairobi pump prices are fetched (a price typed on the form is used
+    instead); the electricity pass-through charge is typed on the form.  The projection itself (the range, the drivers it names, what may
     moderate them) stays the analysts' own words."""
     figs, sentences, sources, notes = Figures(), [], [], []
     if brent is not None:
@@ -778,7 +877,7 @@ def inflation_drivers_block(brent: Optional[dict[str, Any]], form: Any = None, w
         notes.append("Yahoo Finance's front-month Brent futures; the issue may read another quote service, so a few "
                      "cents' difference is possible.")
     if form is not None:
-        fuel = _fuel_sentence(form, figs)
+        fuel = _fuel_sentence(form, figs, fuel_prices)
         if fuel:
             sentences.append(fuel)
             sources.append({"name": "Energy and Petroleum Regulatory Authority (EPRA), maximum retail pump prices"})
@@ -2173,8 +2272,11 @@ def build_fixed_income_review(
     blocks.append(liquidity_block(inputs, bulletin, week, warnings))
     blocks += eurobond_blocks(inputs, bulletin, week, warnings, history_db)
     blocks += shilling_blocks(inputs, bulletin, rates, week, issue, warnings)
+    cycle_start, announced = fuel_cycle(week)
+    fuel = (try_fetch(on_event, epra_prices.SOURCE_NAME, fetchers.fuel, cycle_start, inputs.results_dir, problems=problems)
+            if announced or inflation_issue else None)
     drivers = inflation_drivers_block(try_fetch(on_event, brent_prices.SOURCE_NAME, fetchers.brent, week.ending, problems=problems),
-                                      inputs.analyst, week) if inflation_issue else None
+                                      inputs.analyst, week, fuel) if inflation_issue else None
     if drivers is not None:
         blocks.append(drivers)
     projection = inflation_projection_block(inputs, bool(inflation_issue))
@@ -2190,7 +2292,16 @@ def build_fixed_income_review(
         seen = earlier or {"headings": [], "urls": set()}
         earlier = {"headings": [decision["title"], *seen["headings"]],
                    "urls": seen["urls"] | {previous_issue.norm_url(decision["sources"][0]["url"])}}
-    drafted = (draft or draft_pieces)(BRIEFS, N_HIGHLIGHTS, provider=provider, today=today,
+    fuel_prices = fuel_block(fuel, problems) if announced else None
+    briefs = BRIEFS
+    if fuel_prices is not None:   # as for the decision: already written, so no drafted highlight repeats it
+        blocks.append(fuel_prices)
+        seen = earlier or {"headings": [], "urls": set()}
+        earlier = {"headings": [fuel_prices["title"], *seen["headings"]],
+                   "urls": seen["urls"] | {previous_issue.norm_url(fuel["url"]), previous_issue.norm_url(fuel["pdf_url"])}}
+        briefs = [replace(b, focus=b.focus.replace(", or a fuel price review by EPRA", ""),
+                          preferred_domains=tuple(d for d in b.preferred_domains if d != "epra.go.ke")) for b in BRIEFS]
+    drafted = (draft or draft_pieces)(briefs, N_HIGHLIGHTS, provider=provider, today=today,
                                       window=(week.ending - timedelta(days=6), week.ending), on_event=on_event,
                                       earlier=earlier)
     blocks += [narrative_block(f"highlight_{p['brief_id']}", p) for p in drafted["pieces"]]

@@ -79,7 +79,7 @@ def fetchers(**over):
     base = dict(usd_rates=lambda: RATES, bulletin=lambda day: (_ for _ in ()).throw(LookupError("no bulletin")),
                 tbonds=lambda start, end: TBONDS, previous_issue=lambda day, ref: ISSUE, releases=no_releases,
                 cpi=lambda month: (_ for _ in ()).throw(LookupError("KNBS's CPI is not fetched in this test")),
-                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None, mpc=lambda start, end: NO_MPC,
+                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None, fuel=wh.no_fuel, mpc=lambda start, end: NO_MPC,
                 tbond_history=lambda start, end, folder: {"auctions": []})
     return fiw.Fetchers(**{**base, **over})
 
@@ -611,7 +611,8 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     kinds = Counter(e.kind for e in log.events)
     sources = [e.label for e in log.events if e.kind == "source_finished"]
     assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
-                       "CBK T-bond auction results, earlier months", "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)",
+                       "CBK T-bond auction results, earlier months", "CBK T-bond prospectuses", "EPRA maximum retail pump prices",
+                       "Yahoo Finance, Brent crude oil futures (BZ=F)",
                        "CBK MPC press releases"]
     # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range and the inflation projection are skipped
     assert [e.label for e in log.events if e.kind == "source_failed"] == [
@@ -637,7 +638,7 @@ def test_with_no_inputs_and_no_sources_every_part_is_a_named_unavailable_block(t
 
     review = build(tmp_path, fetchers=fiw.Fetchers(usd_rates=down, bulletin=down, tbonds=down, previous_issue=down, releases=down,
                                                    cpi=down, prospectuses=lambda start, end: NO_PROSPECTUSES,
-                                                   brent=lambda friday: None, mpc=lambda start, end: NO_MPC))
+                                                   brent=lambda friday: None, fuel=wh.no_fuel, mpc=lambda start, end: NO_MPC))
     by = blocks(review)
     assert {b["kind"] for b in by.values()} == {"unavailable"}
     assert list(by) == ["tbills", "tbonds", "bidding_range", "money_market", "liquidity", "eurobonds", "shilling",

@@ -15,7 +15,7 @@ def fetchers(results):
     down = lambda *a: (_ for _ in ()).throw(LookupError("not in this test"))   # noqa: E731
     return fiw.Fetchers(usd_rates=down, bulletin=down, tbonds=down, previous_issue=down, releases=down, tbill_results=results,
                         cpi=down, prospectuses=lambda start, end: {"listing_url": "", "prospectuses": [], "unread": []},
-                        mpc=lambda start, end: {"release": None, "previous": None, "unread": []},
+                        fuel=wh.no_fuel, mpc=lambda start, end: {"release": None, "previous": None, "unread": []},
                         brent=lambda friday: None)
 
 
