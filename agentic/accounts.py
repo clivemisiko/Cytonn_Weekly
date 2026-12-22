@@ -50,6 +50,10 @@ def user_name(request: Request) -> str:
     return next((u["name"] for u in auto_store.list_users_for_notification(users_db()) if u["email"].lower() == email), email)
 
 
+def user_email(request: Request) -> str:
+    return str(auth.require_auth(request).get("email", "")).lower() if sign_in_on() else ""
+
+
 def assignees(request: Request) -> dict[str, dict[str, Any]]:
     """Who each section is with this week, by first name, and whether that is the person asking. Empty without sign-in."""
     if not sign_in_on():

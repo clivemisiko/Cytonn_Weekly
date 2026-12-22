@@ -20,6 +20,7 @@ from cytonn_weekly.weekly import analyst, chart_uploads
 from cytonn_weekly.weekly import inputs as weekly_inputs
 
 import accounts
+import edited
 import review_chat
 
 log = logging.getLogger("agentic")
@@ -132,6 +133,8 @@ def describe(method: str, path: str, query: Any, body: dict, db: Any) -> Optiona
         return said("Added a link", rest[1], rest[0], f"{body.get('subject', '')}: {body.get('url', '')}")
     if head == "draft" and len(rest) == 2:
         return said("Started a draft", rest[1], rest[0])
+    if head == "final" and len(rest) == 2:
+        return said("Uploaded an edited version", rest[1], rest[0], query.get("filename", ""))
     if head == "review" and rest[-1:] == ["decide"]:
         return said("Approved the section" if body.get("decision") == "approved" else "Rejected the section", rest[1], rest[0])
     if head == "review" and rest[-1:] == ["item"]:
@@ -180,16 +183,23 @@ def register(app: Any, path: Callable[[], Any], db: Callable[[], Any]) -> None:
             weeks = [r[0] for r in con.execute("SELECT DISTINCT week FROM activity WHERE week != '' ORDER BY week DESC")]
         return {"entries": entries(path(), section, week, who), "people": people, "weeks": weeks}
 
-    @app.get("/api/activity.csv", dependencies=admin())
-    def export(section: str = "", week: str = "", who: str = "") -> Response:
+    def sheet_of(columns: list[str], rows: list[dict[str, Any]], name: str) -> Response:
         out = io.StringIO()
         sheet = csv.writer(out)
-        sheet.writerow(COLUMNS)
-        for e in entries(path(), section, week, who, limit=100_000):
+        sheet.writerow(columns)
+        for row in rows:
             # a cell that starts like a formula is kept as text when a spreadsheet opens the file
-            sheet.writerow([f"'{e[c]}" if str(e[c]).startswith(("=", "+", "-", "@")) else e[c] for c in COLUMNS])
-        return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv",
-                        headers={"Content-Disposition": 'attachment; filename="cytonn-weekly-activity.csv"'})
+            sheet.writerow([f"'{row[c]}" if str(row[c]).startswith(("=", "+", "-", "@")) else row[c] for c in columns])
+        return Response(out.getvalue().encode("utf-8-sig"), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/corrections.csv", dependencies=admin())
+    def corrections() -> Response:
+        """What analysts corrected in each section each week."""
+        return sheet_of(edited.CORRECTIONS, edited.corrections(path().parent), "cytonn-weekly-corrections.csv")
+
+    @app.get("/api/activity.csv", dependencies=admin())
+    def export(section: str = "", week: str = "", who: str = "") -> Response:
+        return sheet_of(list(COLUMNS), entries(path(), section, week, who, limit=100_000), "cytonn-weekly-activity.csv")
 
     @app.get("/api/activity/trail/{week_ending}/{section}", dependencies=admin())
     def trail(week_ending: str, section: str) -> dict[str, Any]:

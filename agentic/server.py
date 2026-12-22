@@ -13,6 +13,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from email.utils import parseaddr
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -34,7 +35,7 @@ from fastapi.responses import RedirectResponse, FileResponse, JSONResponse, Resp
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
-from cytonn_weekly import env, paths, report_sections, sections  # noqa: E402
+from cytonn_weekly import auto_store, env, paths, report_sections, sections  # noqa: E402
 from cytonn_weekly.agent import read_tools  # noqa: E402
 from cytonn_weekly.agent.tools import ToolContext  # noqa: E402
 from cytonn_weekly.charts import store as chart_store  # noqa: E402
@@ -53,7 +54,7 @@ from cytonn_weekly.real_estate import snips as snip_store  # noqa: E402
 from cytonn_weekly.report_sections import DraftContext  # noqa: E402
 from cytonn_weekly.report_types import WEEKLY, normalize_period  # noqa: E402
 from cytonn_weekly.review import store as review_store  # noqa: E402
-from cytonn_weekly.review.model import FLAGGED, NOT_AUTO_VERIFIED  # noqa: E402
+from cytonn_weekly.review.model import APPROVED, REJECTED, FLAGGED, NOT_AUTO_VERIFIED  # noqa: E402
 from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items, sentence_edit  # noqa: E402
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
@@ -73,6 +74,7 @@ import review_chat  # noqa: E402
 import accounts  # noqa: E402
 import activity  # noqa: E402
 import auto  # noqa: E402
+import edited  # noqa: E402
 from wording import flag_text, plain  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
@@ -548,6 +550,7 @@ def work(d: Draft) -> None:
         review.report_type, review.period = WEEKLY, ctx.period   # a weekly build knows nothing of report types (api/deps.py stamp)
         review_store.save_review(review, section=d.section, db_path=DB)
         chart_store.persist(review)
+        edited.keep_final(DATA, d.section, d.week.ending.isoformat(), "redrafted", d.by)
         with _HISTORY_LOCK, _history_db() as con:
             con.execute("INSERT OR REPLACE INTO drafters VALUES (?, ?, ?)", (d.section, d.week.ending.isoformat(), d.by))
         d.result, d.state = summarize(review), "done"
@@ -559,6 +562,48 @@ def work(d: Draft) -> None:
         if not d.abandoned:
             BUSY.release()
             start_next()
+
+
+def latest_review(section: str, week: str) -> Any:
+    return review_store.load_latest_review(section, report_type=WEEKLY, period=normalize_period(WEEKLY, week), db_path=DB)
+
+
+def keep_edited(section: str, week: str, how: str, who: str, name: str, data: bytes, draft: bytes, at: Any = None) -> Optional[dict[str, int]]:
+    """Someone's edited file becomes the section's final: the counts of what it changed, or None when it changes nothing or is
+    already kept.  An unchanged file is only the draft going round, so it never settles anything."""
+    found = edited.changes(edited.lines(draft), edited.lines(data))
+    name = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", name)[-150:] or "edited.docx"
+    if not found or not edited.keep_final(DATA, section, week, how, who, name, data, draft, found, at):
+        return None
+    return edited.counts(found)
+
+
+def word_from_mail(data: bytes, filename: str, sender: str, sent: Any) -> Optional[dict[str, Any]]:
+    """A Word file the team emailed each other: kept as its section's final when it is an edited draft of ours.  This is not an
+    approval, only the newest version the team sent; the section says whose it is and when it came."""
+    try:
+        got = edited.recognise(DATA, data, (date.today() - timedelta(weeks=5)).isoformat())
+    except edited.NotWord:
+        return None
+    if got is None:
+        return None
+    section, week, draft = got
+    name, address = parseaddr(sender)
+    known = {u["email"].lower(): u["name"] for u in auto_store.list_users_for_notification(accounts.users_db())} if accounts.sign_in_on() else {}
+    who = known.get(address.lower()) or name or address
+    n = keep_edited(section, week, "emailed", who, filename, data, draft, sent)
+    if n is None:
+        return None
+    activity.record(DATA / "history.db", who, "Emailed an edited version", section, week, filename)
+    return {"slot": "final", "section": section, "title": SECTIONS[section]["title"], "stored_name": filename, "read_date": week}
+
+
+def reads_inbox() -> bool:
+    """Whether edited Word files are picked up from the mailbox: it is set up, with the list of who may send to it."""
+    return inbox_ingest.ingest_configured() and bool((os.environ.get(inbox_ingest.ALLOWED_SENDERS_ENV) or "").strip())
+
+
+_LOOKED: dict[str, float] = {}   # when each week's mailbox was last read because a page was opened
 
 
 def place_notes(week: Week, notes: dict[str, Any]) -> bool:
@@ -679,7 +724,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         weeks = [friday - timedelta(weeks=n) for n in range(8)]
         name = _provider()
         return {"provider": name, "model": model_name() if name == "local" else ("Claude on Bedrock" if name == "bedrock" else ""),
-                "dev": name == "local", "problem": setup_problem(),
+                "dev": name == "local", "problem": setup_problem(), "inbox": reads_inbox(),
                 "weeks": [{"value": w.isoformat(), "label": day_text(w)} for w in weeks]}
 
     @app.get("/api/plan/{week_ending}")
@@ -698,7 +743,8 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                 if not any(s["confirmed"] for s in snips["sectors"]):
                     hint = "The local model can't draft it; you can still send me snips to keep" if bedrock_only(slug) else "REITs ready now; send snips or article links for the sector news"
             out.append({"slug": slug, **meta, "needs": needs, "optional": [a["label"] for a in got["optional"]],
-                        "hint": hint, "blocked": bool(bedrock_only(slug)), "drafted": bool(run), "run_id": run and run["run_id"]})
+                        "hint": hint, "blocked": bool(bedrock_only(slug)), "drafted": bool(run), "run_id": run and run["run_id"],
+                        "file": file_state(slug, week.ending.isoformat(), run) if run else ""})
         if week.ending == assignment_friday():   # assignments are only about this week
             held = accounts.assignees(request)
             for s in out:
@@ -723,7 +769,8 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         _started(week, section, mark=True)
         if inbox_ingest.ingest_configured():
             try:
-                got = inbox_ingest.ingest_week(week, inputs_root=ROOT, db_path=DB, snips_root=SNIPS, people_db=accounts.users_db())
+                got = inbox_ingest.ingest_week(week, inputs_root=ROOT, db_path=DB, snips_root=SNIPS, people_db=accounts.users_db(),
+                                               on_word=word_from_mail)
                 n = len(got.get("stored", []))
                 done.append({"label": f"Mailbox checked: {n} file{'s' if n != 1 else ''} filed for this week" if n else "Mailbox checked: nothing new for this week", "ok": True})
             except Exception as exc:  # noqa: BLE001 - a mailbox that can't be read must not stop the section
@@ -978,7 +1025,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
         if review is None:
             return {"started": _started(week, section)}
-        return {"result": {**summarize(review), "automatic": bool((review.section.get("drafted_from") or {}).get("automatic")),
+        return {"result": {**summarize(review), **edited.state(DATA, section, week.ending.isoformat()), "automatic": bool((review.section.get("drafted_from") or {}).get("automatic")),
                            "late": late_files(review, section, week, ROOT, SNIPS),
                            "without": [] if review.decision else missing_sources(section, week, ROOT, SNIPS, analyst_only=True)}}
 
@@ -994,15 +1041,81 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         return {"state": d.state, "ahead": ahead, "events": events, "result": d.result, "error": d.error}
 
     @app.get("/api/download/{week_ending}/{section}")
-    def download(week_ending: str, section: str) -> FileResponse:
+    def download(week_ending: str, section: str, request: Request, draft: bool = False) -> FileResponse:
+        """The section's final when someone edited it, else the tool's draft; ``draft`` gives the draft that final was made from.
+        The whole report ("all") is always the tool's own text."""
         week, section = week_of(week_ending), None if section == "all" else section_of(section)
+        final = section and edited.state(DATA, section, week.ending.isoformat())["final"]
+        if final:
+            name = f"Draft before {final['name']}" if draft else final["name"]
+            return FileResponse(edited.final_file(DATA, final, "draft" if draft else "final"), filename=name, media_type=DOCX)
         try:
             path = weekly_export.write_weekly_report(DB, period_of(week), EXPORTS, section=section, inputs_root=ROOT)
         except weekly_export.ExportNotAllowed as exc:
             raise refuse(409, card("There's nothing to download yet", str(exc), ["Draft the section first."], tone="warn",
                                    actions=[{"label": "Draft it", "do": f"draft:{section}"}]))
+        if section:
+            edited.hand_out(DATA, section, week.ending.isoformat(), path, email=accounts.user_email(request))
         keep_download(section or "all", week, path)
-        return FileResponse(path, filename=path.name, media_type=DOCX)
+        apart = "" if section else ", ".join(s for s in SECTIONS if edited.state(DATA, s, week.ending.isoformat())["final"])
+        review = section and latest_review(section, week.ending.isoformat())
+        return FileResponse(path, filename=path.name, media_type=DOCX,   # what the page says after it: see checkDownload in app.js
+                            headers={"X-Edited-Sections": apart, **({"X-Not-Approved": "1"} if review and not review.decision else {})})
+
+    @app.get("/api/inbox/{week_ending}")
+    def look_in_inbox(week_ending: str) -> dict[str, Any]:
+        """Look for edited versions now, when a section is opened, instead of at the next automatic look. At most every two minutes."""
+        week = week_of(week_ending)
+        key = week.ending.isoformat()
+        if not reads_inbox() or time.time() - _LOOKED.get(key, 0) < 120:
+            return {"looked": False}
+        _LOOKED[key] = time.time()
+        inbox_ingest.ingest_week(week, inputs_root=ROOT, db_path=DB, snips_root=SNIPS, people_db=accounts.users_db(), on_word=word_from_mail)
+        return {"looked": True}
+
+    @app.post("/api/final/{week_ending}/{section}")
+    async def upload_final(week_ending: str, section: str, request: Request, filename: str = "", sure: bool = False) -> dict[str, Any]:
+        """The analyst's own edited file, for when it was not emailed. Sending it here is the approval of the section."""
+        week, section = week_of(week_ending), section_of(section)
+        data = await request.body()
+        again = {"label": "Choose the file again", "do": "edited"}
+        if len(data) > MAX_UPLOAD:
+            raise refuse(413, card("That file is too big", f"It is {len(data) / 1048576:.1f} MB; I take up to 30 MB.", ["Check it is the right file."], tone="warn"))
+        return await run_in_threadpool(settle, section, week, data, filename, sure, accounts.user_name(request), again)
+
+    def settle(section: str, week: Week, data: bytes, filename: str, sure: bool, who: str, again: dict[str, str]) -> dict[str, Any]:
+        ending = week.ending.isoformat()
+        review = latest_review(section, ending)
+        if review is None:
+            raise refuse(409, card("There's no draft for this week yet", "I compare your version with my draft, and I haven't made one.", ["Draft the section first."], tone="warn"))
+        if review.decision == REJECTED:
+            raise refuse(409, card("This draft was rejected", "An edited version needs a draft that is still open.", ["Redraft the section, then send your version."], tone="warn",
+                                   actions=[{"label": "Redraft", "do": f"draft:{section}"}]))
+        try:
+            after = edited.lines(data)
+            path = weekly_export.write_weekly_report(DB, period_of(week), EXPORTS, section=section, inputs_root=ROOT)
+            draft = edited.started_from(DATA, section, ending, data, path.read_bytes())
+        except edited.NotWord as exc:
+            raise refuse(422, card(f"I couldn't read {filename or 'that file'}", str(exc), ["Save it as a Word document (.docx) and send it again."], tone="warn", actions=[again]))
+        except weekly_export.ExportNotAllowed as exc:
+            raise refuse(409, card("I can't take it yet", str(exc), ["Draft the section first."], tone="warn"))
+        before = edited.lines(draft)
+        if not edited.changes(before, after):
+            raise refuse(409, card("That's my draft, with nothing changed", "I compared it line by line and found no difference.",
+                                   ["If the draft is right, approve it as it is.", "If you did edit it, check you saved it and picked the right file."], tone="info",
+                                   actions=[{"label": "Approve as is", "do": "approve"}, again]))
+        if edited.alike(before, after) < edited.UNLIKE and not sure:
+            raise refuse(409, card(f"Is this {SECTIONS[section]['title']} for {day_text(week.ending)}?", "Very little of my draft is in this file, so it may be another section or week.",
+                                   ["If it is the right file, use it anyway."], tone="warn", actions=[{"label": "Use it anyway", "do": "edited-sure"}, again]))
+        if review.decision is None:
+            try:
+                review.decide(APPROVED, review.flagged_count)
+            except ValueError as exc:
+                raise refuse(409, card("I can't record that yet", str(exc), ["Say “review” and look at the draft."], tone="warn"))
+            review_store.save_review(review, section=section, db_path=DB)
+            _decided_by(review.run_id, who)
+        keep_edited(section, ending, "uploaded", who, filename, data, draft)
+        return {"result": {**summarize(latest_review(section, ending)), **edited.state(DATA, section, ending)}}
 
     @app.get("/api/downloads")
     def downloads() -> dict[str, Any]:
@@ -1037,8 +1150,15 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     def where(week_ending: str, section: str) -> tuple[str, str]:
         return section_of(section), period_of(week_of(week_ending))
 
+    def decided(request: Request, review: Any, decision: str) -> None:
+        who = accounts.user_name(request)
+        _decided_by(review.run_id, who)
+        section, week = review.section.get("section", "digital_payments"), review.period.rsplit(" ", 1)[-1]
+        if decision == APPROVED and not edited.state(DATA, section, week)["final"]:   # an edited version is what gets approved when there is one
+            edited.keep_final(DATA, section, week, "approved", who)
+
     review_chat.register(app, card, refuse, where, lambda: DB,   # no email when a section is approved, only the name of who decided
-                         lambda request, review, decision: _decided_by(review.run_id, accounts.user_name(request)), _decided_by)
+                         decided, _decided_by)
 
     # links in emails and bookmarks made for the old pages
     def to(page: str) -> Any:
@@ -1065,6 +1185,14 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         notices.start_watch(threading.Event())
     app.mount("/", StaticFiles(directory=HERE / "static", html=True), name="static")
     return app
+
+
+def file_state(section: str, week: str, run: dict[str, Any]) -> str:
+    """Where a drafted section stands, in the words of the side list."""
+    now = edited.state(DATA, section, week)
+    if now["final"]:
+        return "edited version, approved" if run.get("decision") == APPROVED else "edited version in"
+    return run.get("decision") or (f"{now['handed']}, not approved" if now["handed"] else "drafted")
 
 
 def _received(week: Week, slug: str) -> bool:

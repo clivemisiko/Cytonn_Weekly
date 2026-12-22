@@ -315,8 +315,11 @@ def notify_section_finished(
     review: CoordinatorReview,
     is_dev: bool,
     send_email: Optional[SendEmailFn] = None,
+    on_attachment: Optional[Callable[[Path, str], None]] = None,
 ) -> bool:
-    """Email the section's assigned analyst that the draft is ready for review and approval."""
+    """Email the section's assigned analyst that the draft is ready for review and approval.
+
+    ``on_attachment(file, recipient)`` is called with the attached Word draft before it is sent."""
     recipients = auto_store.section_recipients(section_slug, db_path)
     if not recipients:
         log.warning("no users configured to notify for %s", section_slug)
@@ -327,6 +330,11 @@ def notify_section_finished(
     prefix = "[DEV MODE] " if is_dev else ""
     subject = f"{prefix}[Cytonn Weekly] Ready for Review: {section_title} ({period_label})"
     draft_file = _draft_attachment(section_slug, review, is_dev)
+    if draft_file is not None and on_attachment is not None:
+        try:
+            on_attachment(draft_file, recipients[0]["email"])
+        except Exception as exc:  # noqa: BLE001 - keeping track of the file never stops the email
+            log.warning("the emailed draft was not recorded: %s", type(exc).__name__)
     review_url = _section_link(section_slug)
     greeting = _greeting(recipients)
 
@@ -376,6 +384,37 @@ def _draft_attachment(section_slug: str, review: CoordinatorReview, is_dev: bool
     except Exception as exc:  # noqa: BLE001 - a missing attachment never stops the email
         log.warning("could not write the Digital Payments draft file: %s", type(exc).__name__)
         return None
+
+
+def notify_draft_unsettled(
+    db_path: Optional[Union[Path, str]],
+    *,
+    section_slug: str,
+    section_title: str,
+    period: str,
+    how: str,
+    reads_inbox: bool,
+    to: str = "",
+    send_email: Optional[SendEmailFn] = None,
+) -> bool:
+    """The one reminder that a draft left the tool (``how``: downloaded or emailed) and nobody said which version is final.
+    It goes to ``to``, who took the draft, or to the section's assigned analyst."""
+    users = {u["email"].lower(): u for u in auto_store.list_users_for_notification(db_path)}
+    recipients = [users[to.lower()]] if to.lower() in users else auto_store.section_recipients(section_slug, db_path)
+    if not recipients:
+        return False
+    left = "downloaded" if how == "downloaded" else "emailed to you"
+    greeting = _greeting(recipients)
+    lead = f"The {section_title} draft ({period}) was {left}, but it is not approved and no edited version has come in."
+    used = "If you used it as it is, open the section and choose Approve as is."
+    edited = ("If you edited it, email your Word file to the team as usual. The tool picks it up from there." if reads_inbox
+              else "If you edited it, open the section and send your version there.")
+    last = "This is the only reminder for this section this week."
+    url = _section_link(section_slug)
+    html = render_email_html(eyebrow="WHICH VERSION IS FINAL?", heading=f"{section_title} is not settled yet", period=period, tone="warn",
+                             paragraphs=(greeting, lead, used, edited, last), buttons=((f"Open {section_title}", url),))
+    body = "\n\n".join([greeting, lead, used, edited, last, f"Open the section:\n{url}", "-- Cytonn Weekly"])
+    return _dispatch_email(send_email, [r["email"] for r in recipients], f"[Cytonn Weekly] Which version is final? {section_title} ({period})", body, html=html)
 
 
 def notify_section_failed(

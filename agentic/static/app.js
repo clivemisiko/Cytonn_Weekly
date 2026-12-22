@@ -51,7 +51,7 @@ function drawMarks() {
 
 // Every call goes through here, so every failure is a card: the server's own, or one for a server that is not there.
 // Someone else's section may be looked at and downloaded freely; the first change to it asks, once per week and section.
-const CHANGES = /^\/api\/(prepare|focus|sources|upload|form|snip|draft|review|charts)\//;
+const CHANGES = /^\/api\/(prepare|focus|sources|upload|form|snip|draft|review|charts|final)\//;
 const agreed = new Set();
 function theirs(slug) {
   const s = S.plan?.sections.find((x) => x.slug === slug);
@@ -241,7 +241,7 @@ function drawMine() {
 }
 
 function need(s) {
-  if (s.drafted) return "Drafted this week · download or redraft";
+  if (s.drafted) return s.file && s.file !== "drafted" ? cap(s.file).slice(0, -1) : "Drafted this week · download or redraft";
   if (s.hint) return s.hint;
   if (!s.needs.length) return "Ready now: I need nothing from you";
   return `I need ${plural(s.needs.length, "thing")} from you`;
@@ -266,7 +266,7 @@ function drawRail() {
   $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
     el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
       railIcon(s.icon, s.drafted ? "done" : s.needs.length || s.blocked ? "needs" : "ready"), s.title,
-      el("small", {}, [s.drafted ? "drafted" : s.blocked ? "needs Bedrock" : s.needs.length ? `needs ${s.needs.length}` : "ready", holder(s)].filter(Boolean).join(" · "))))));
+      el("small", {}, [s.drafted ? s.file || "drafted" : s.blocked ? "needs Bedrock" : s.needs.length ? `needs ${s.needs.length}` : "ready", holder(s)].filter(Boolean).join(" · "))))));
 }
 
 function drawChips(slug) {
@@ -440,8 +440,17 @@ async function comeBack(slug, intro) {
   suggest("");
   if (got.id) watch(got.id, slug, true);
   else if (got.error) problem(got.error);
-  else if (got.result) result(slug, got.result, true);
+  else if (got.result) { result(slug, got.result, true); lookInInbox(slug, got.result, still); }
   else resume(slug);
+}
+
+// An edited version may have been emailed since the last look, so opening the section looks again and says so if one has.
+async function lookInInbox(slug, was, still) {
+  if (!S.hello?.inbox) return;
+  const got = await api(`/api/inbox/${S.week}`).then((r) => r.looked && api(`/api/last/${S.week}/${slug}`)).catch(() => null);
+  if (!still() || !got?.result?.final || got.result.final.id === was.final?.id) return;
+  result(slug, got.result, true);
+  loadPlan();
 }
 
 // Back to the next thing still owed, without starting over. Someone else's section is only read: preparing it would change it.
@@ -856,7 +865,8 @@ const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${M
 function result(slug, r, back = false) {
   const c = r.counts;
   const href = `/api/download/${S.week}/${slug}`;
-  document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
+  document.querySelectorAll("[data-tour=result], [data-tour=version], [data-tour=download]").forEach((n) => n.removeAttribute("data-tour"));
+  document.querySelectorAll(".settle").forEach((n) => { n.disabled = true; });   // an older card's buttons are about an older version
   const box = el("div", { class: "card", "data-tour": "result" },
     r.dev ? el("div", { class: "devband" }, "DEV MODE: drafted with the local model. NOT FOR CIRCULATION.") : null,
     el("h3", {}, `${title(slug)} is ${r.decision ? `${r.decision}${r.by ? ` by ${r.by}` : ""}` : back ? "drafted and waiting for your review" : "drafted"}`), tracker(r.decision === "approved" ? 5 : 4),
@@ -874,9 +884,14 @@ function result(slug, r, back = false) {
     r.to_check.length ? el("details", {}, el("summary", {}, `Check these by eye (${c.not_auto_verified})`),
       p("They rest on one source: a typed figure, the workbook or a web page. I found nothing separate to confirm them against."),
       el("ul", {}, r.to_check.map((t) => el("li", {}, el("b", {}, t.part), t.rows.length ? `: ${t.rows.join("; ")}` : t.count > 1 ? `: ${t.count} figures or rows` : "")))) : null,
+    r.final ? versionIn(r.final) : null,
     el("div", { class: "actions" },
-      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, r.decision === "approved" ? "Download" : "Download unapproved draft")));
+      el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) },
+        r.final ? "Download the edited version" : r.decision === "approved" ? "Download" : "Download unapproved draft"),
+      r.final ? el("a", { class: "ghost", href: `${href}?draft=true`, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, `${href}?draft=true`) }, "Download my draft") : null,
+      r.decision ? null : approveButton(slug, r.final)));
   say(box);
+  if (r.handed && !r.decision) say(...unsettled(slug, r.handed));
   if (r.late?.length) problem({ title: "New files or figures came in after this draft", tone: "warn", why: `This draft was made without the latest ${r.late.join(" and ")}.`,
     fix: ["Redraft to use what came in. Anything you changed or answered in this draft is not carried over."], actions: [{ label: "Redraft", do: `draft:${slug}` }] });
   else if (r.without?.length) problem({ title: "Drafted without a file", tone: "warn", why: `I still don't have: ${r.without.join("; ")}. The parts that need it are missing or rest on fewer checks.`,
@@ -892,17 +907,72 @@ function result(slug, r, back = false) {
   if (back) review(); else chartAsk(slug, new Set(), review);   // one question at a time: the charts, then the review
 }
 
+const CHANGED = { changed: "Changed", added: "Added", removed: "Removed", moved: "Moved" };
+
+// Whose edited file stands for the section, when it came, and what it changed in the tool's draft.
+function versionIn(f) {
+  const when = new Date(f.at).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return el("div", { "data-tour": "version" },
+    el("p", {}, el("b", {}, "Edited version in: "), `${f.name}, ${f.how === "emailed" ? "emailed" : "sent here"}${f.who ? ` by ${f.who}` : ""}, ${when}. The newest one sent is the one kept.`),
+    el("details", {}, el("summary", {}, `What it changed in my draft (${f.changes.length}${f.counts.figures ? `, ${plural(f.counts.figures, "figure")}` : ""})`),
+      el("ul", {}, f.changes.map((c) => el("li", {}, el("b", {}, CHANGED[c.kind]), c.figures ? " (a figure)" : "",
+        c.before ? el("div", {}, el("small", {}, "Before: "), c.before) : null, c.after && c.kind !== "moved" ? el("div", {}, el("small", {}, "After: "), c.after) : null)))));
+}
+
+const approveButton = (slug, final) => el("button", { type: "button", class: "ghost settle", onclick: () => S.section === slug && approveNow() }, final ? "Approve this version" : "Approve as is");
+
+// Approving straight from the card: the same check for unanswered flags as at the end of a review.
+async function approveNow() {
+  const still = current();
+  if (!reviewing()) {
+    let data;
+    try { data = await api(reviewUrl()); } catch (err) { if (still()) fail(err); return; }
+    if (!still()) return;
+    if (data.decision) return say(p(`This draft was already ${data.decision}.`));
+    S.review = { section: S.section, week: S.week, data, passed: new Set(), warned: false, item: null };
+  }
+  return reviewDecide("approved");
+}
+
+// A draft that left the tool is not approved by that: what to do depends on whether it was edited.
+function unsettled(slug, how) {
+  return [p(`${how === "emailed" ? "Emailed" : "Downloaded"}, not approved yet. If you use it as it is, press Approve as is. `
+      + (S.hello?.inbox ? "If you edit it, just email your Word file to the team as usual: I pick it up from there." : "If you edit it, upload your version here.")),
+    el("div", { class: "actions" }, approveButton(slug), el("button", { type: "button", class: "ghost settle", onclick: () => S.section === slug && pickEdited() },
+      S.hello?.inbox ? "Not emailed? Upload my version" : "Upload my edited version"))];
+}
+
+const pickEdited = () => pick({ key: "edited", accept: ".docx", send: (files) => sendEdited(files[0]) });
+
+async function sendEdited(file, sure = false) {
+  const still = current(), slug = S.section;
+  S.editedFile = { file, slug, week: S.week };
+  if (!sure) me(file.name);
+  let got;
+  try { got = await api(`/api/final/${S.week}/${slug}?filename=${encodeURIComponent(file.name)}${sure ? "&sure=true" : ""}`, { method: "POST", body: file }); }
+  catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  toast("Saved as the final version");
+  result(slug, got.result, true);
+  loadPlan();
+}
+
 // A refused download comes back as JSON; check first so the analyst sees a card, not a broken file.
 async function checkDownload(e, href) {
   e.preventDefault();
   try {
     const res = await api(href);
     const blob = await res.blob();
-    const name = /filename="?([^";]+)/.exec(res.headers.get("content-disposition") || "")?.[1] || "cytonn-weekly.docx";
+    const sent = res.headers.get("content-disposition") || "", spaced = /filename\*=utf-8''([^;]+)/i.exec(sent)?.[1];   // how a name with spaces comes
+    const name = spaced ? decodeURIComponent(spaced) : /filename="?([^";]+)/.exec(sent)?.[1] || "cytonn-weekly.docx";
     const a = el("a", { href: URL.createObjectURL(blob), download: name });
     document.body.append(a); a.click(); a.remove();
     toast(`Downloaded ${name}`);
     say(p(`Downloaded ${name}. Review it before it goes anywhere.`));
+    const apart = (res.headers.get("x-edited-sections") || "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (apart.length) problem({ title: "Edited versions are not in this file", tone: "warn", why: `The whole report is made from my own drafts. The team sent an edited version of ${apart.map(title).join(" and ")}.`,
+      fix: ["Download those sections on their own and use them in place of mine."] });
+    if (res.headers.get("x-not-approved")) { const slug = href.split("/").pop(); say(...unsettled(slug, "downloaded")); loadPlan(); }
   } catch (err) { fail(err); }
 }
 
@@ -948,6 +1018,7 @@ async function heard(text) {
   if (inSection && /^https?:\/\/\S+$/i.test(t)) { me(t); return addLink(t); }
   if (inSection && /^add (the )?charts?\b/i.test(t)) { me(t); return chartAsk(S.section, new Set(), (skipped) => { if (!skipped) say(p("No chart is waiting for an image.")); }); }
   if (inSection && /^review\b/i.test(t)) { me(t); return reviewOpen(); }
+  if (inSection && /^approve\b/i.test(t)) { me(t); return approveNow(); }
   if (inSection && /^redraft\b/i.test(t)) { me(t); return draft(); }
   if (inSection && S.section === "focus" && /^topic\b/i.test(t)) { me(t); return saveTopic(t.replace(/^topic\b[\s:]*/i, "")); }
   if (a && a.kind === "topic" && !/^(skip|help|download)\b/i.test(t)) { me(t); return saveTopic(t); }
@@ -998,6 +1069,9 @@ function act(what) {
     const a = [...S.asks, ...S.optional].find((x) => x.key === what.slice(7)) || { key: what.slice(7), label: "the file", accept: ".pdf" };
     return pick(a);
   }
+  if (what === "approve") return S.section && approveNow();
+  if (what === "edited") return S.section && pickEdited();
+  if (what === "edited-sure") return S.editedFile?.slug === S.section && S.editedFile.week === S.week && sendEdited(S.editedFile.file, true);
   if (what.startsWith("draft:")) return draft(what.slice(6));
   if (what.startsWith("watch:")) {
     const [, id, section, week] = what.split(":");
