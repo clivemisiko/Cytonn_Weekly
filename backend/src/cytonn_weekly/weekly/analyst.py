@@ -332,7 +332,7 @@ TABLE_LIST = (
            Column("source", "Source", TEXT, required=False, max_chars=200),
            Column("confirmed_by", "Confirmed by", TEXT, required=False),
            Column("confirmed_on", "Confirmed on", DATE, required=False)),
-          "A bond that matures on a day with no bond auction is on no CBK result file. One a line: value date, bond, the amount "
+          "Optional. A bond that matures on a day with no bond auction is on no CBK result file. One a line: value date, bond, the amount "
           "redeemed in Kshs mn (the amount outstanding at maturity, as shown on the NSE Implied Yields sheet, which may "
           "differ from the face value at issue), the source, who confirmed it (one word, or separate the columns with tabs) and "
           "the day they confirmed it. Type 0 for a maturity the team confirms redeemed nothing (it answers the question and subtracts nothing). Each row is subtracted on its value date in the log built from CBK's results, as analyst "
@@ -340,7 +340,7 @@ TABLE_LIST = (
           "fiscal year, labelled \"from the history store\", until it is retired here. It is not added to an auction log typed "
           "above: put the redemption in that log.",
           example="2026-10-12  XYZ1/2099/001  5000.00  NSE Implied Yields sheet  Analyst  2026-10-12",
-          free_text="source"),
+          required=False, free_text="source"),
     Table("foreign_history", EQ, "market", "Foreign net position, previous weeks", "The equities team's weekly sums",
           "Foreign investors (previous week and streak)",
           (Column("week_ending", "Week ending", DATE), Column("net", "Net position", unit="USD mn", lo=-2000, hi=2000)),

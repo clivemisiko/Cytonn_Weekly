@@ -44,6 +44,8 @@ from cytonn_weekly.common.run_events import (SOURCE_FAILED, SOURCE_FINISHED, SOU
                                               emit, review_counts, user_message)
 from cytonn_weekly.digital_payments.delivery import is_dev_mode_review  # noqa: E402
 from cytonn_weekly.drafting import bedrock, factory, local  # noqa: E402
+from cytonn_weekly.fixed_income import epra_prices, tbond_prospectus  # noqa: E402
+from cytonn_weekly.fixed_income import weekly as fixed_income  # noqa: E402
 from cytonn_weekly.fixed_income.net_borrowing import ResultsCache  # noqa: E402
 from cytonn_weekly.history import importer, reserves, tbills  # noqa: E402
 from cytonn_weekly.history import weekly as history_weekly  # noqa: E402
@@ -55,6 +57,7 @@ from cytonn_weekly.review.model import FLAGGED, NOT_AUTO_VERIFIED  # noqa: E402
 from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items, sentence_edit  # noqa: E402
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
+from cytonn_weekly.weekly.prose import join_names  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
 from cytonn_weekly.weekly.workbook import Workbook  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
@@ -303,6 +306,44 @@ NOTE_ASKS = {"fixed_income": [
 _PERCENT = re.compile(r"\d\s*%")
 
 
+def _found_file(week: Week, what: str) -> Path:
+    return DATA / "lookups" / f"{week.ending.isoformat()}-{what}.json"
+
+
+def _found(week: Week, what: str) -> Any:
+    """What the look ahead found; None when it has not been looked for, or the look failed before it could tell."""
+    try:
+        return json.loads(_found_file(week, what).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def look_ahead(week: Week) -> None:
+    """What decides whether Fixed Income's bidding range and pump prices are asked: the bonds the Central Bank put on sale, and
+    whether EPRA's release can be read.  Each takes about half a minute, so they run on their own while the analyst answers the
+    first cards.  EPRA's reading is kept, and the draft uses it."""
+    def keep(what: str, value: Any) -> None:
+        _found_file(week, what).parent.mkdir(parents=True, exist_ok=True)
+        _found_file(week, what).write_text(json.dumps(value), encoding="utf-8")
+
+    def pump_prices() -> None:
+        try:
+            epra_prices.fetch_prices(fixed_income.fuel_cycle(week)[0], weekly_inputs.WeeklyInputs(week, ROOT).results_dir)
+            keep("pump-prices-failed", False)
+        except Exception as exc:  # noqa: BLE001 - they are asked for instead, and the draft says why
+            log.warning("pump prices not read: %s", type(exc).__name__)
+            keep("pump-prices-failed", True)
+
+    def bonds() -> None:
+        try:
+            keep("bonds", [b["issue"] for b in fixed_income.bonds_on_sale(tbond_prospectus.fetch_prospectuses(week.monday, week.ending))])
+        except Exception as exc:  # noqa: BLE001 - the bidding range is then asked for without naming the bonds
+            log.warning("bond prospectuses not read: %s", type(exc).__name__)
+
+    for look in (bonds, *([pump_prices] if fixed_income.fuel_wanted(week) else [])):
+        threading.Thread(target=look, daemon=True).start()
+
+
 def asks_for(section: str, week: Week) -> dict[str, Any]:
     """What I still need from the analyst for this section and week, in the order I ask it: uploads, then values carried from
     last week to confirm, then what is typed, then the optional extras."""
@@ -324,6 +365,8 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
     confirm = [{"key": e["key"], "label": e["label"], "why": e["why"], "value": _shown(items[e["key"]])}
                for e in groups["carried_or_suggested"] if e["key"] in items]
     for entry in groups["optional"]:
+        if entry["key"].startswith("fuel_") and not _found(week, "pump-prices-failed"):
+            continue   # read from EPRA by the tool: asked only when that failed
         if entry["kind"] == "upload":
             optional.append(_upload_ask(entry, False))
         elif entry["key"] in items:
@@ -343,7 +386,15 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
         out.insert(0, {"kind": "snips", "required": False, "label": "Real Estate snips", "sectors": [{"id": sid, **row} for (sid, _), row in zip(snip_store.SECTORS, status.get("snips", []))],
                        "can_read": _provider() == "bedrock"})
     typed = {k for k, v in weekly_inputs.read_notes(week, ROOT).items() if _PERCENT.search(v)}   # one saved before the check is asked again
-    optional += [{**n, "kind": "field", "input": "text", "required": False, "note": True} for n in NOTE_ASKS.get(section, []) if n["key"] not in typed]
+    notes = [{**n, "kind": "field", "input": "text", "required": False, "note": True} for n in NOTE_ASKS.get(section, []) if n["key"] not in typed]
+    for n in notes:
+        bonds = _found(week, "bonds") if n["key"] == "bidding_range" else []
+        if bonds == []:
+            optional.append(n)
+            continue
+        # a bond is on sale, or that is not known yet: the range has its own card, so it is not missed among the extras
+        out.append({**n, "lead": True, **({"why": f"The Central Bank put {join_names(bonds)} on sale this week. What yields does your team "
+                    "recommend bidding at? It is printed exactly as typed. Skip it if there is no recommendation."} if bonds else {})})
     return {"asks": out, "optional": optional, "fetched": [e["label"] for e in groups["fetched"]],
             "in_place": [e["label"] for e in groups["in_place"]]}
 
@@ -701,6 +752,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                                      tone="warn", actions=[{"label": "Try again", "do": "prepare"},
                                                            {"label": "Upload it", "do": f"upload:{bulletin.slug}"}]))
         if section == "fixed_income":
+            look_ahead(week)
             for got in fetch_cbk_tables(week):
                 if got["ok"]:
                     done.append({"label": f"{got['label']} fetched from CBK", "ok": True})
