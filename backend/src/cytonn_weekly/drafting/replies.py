@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any, Callable, Optional, Sequence
 
 from cytonn_weekly.common.plain_style import house_style
@@ -12,6 +13,8 @@ if TYPE_CHECKING:
     from cytonn_weekly.drafting.base import NarrativeBrief
 
 TAKEOUT_NUMERALS = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii")
+# A web page's footer, copied into a paragraph with the page's text: its copyright line, postal address or a file's size.
+_FOOTER = re.compile(r"©|\ball rights reserved\b|\bP\.?\s?O\.?\s?Box\b|\(\d+(?:\.\d+)?\s?[KM]B\)", re.I)
 WHERE_SEARCHED = "search results"   # how a warning names the material the model was shown; Bedrock says "supplied sources"
 
 # Turns one claim from the model's reply into the claim dict kept in the draft (url, title, cited_text and any extra
@@ -44,6 +47,16 @@ def _claims(claim_list: list[Any], by_url: dict[str, dict[str, Any]], hl: list[s
     return claims, citations
 
 
+def _without_footer(text: str, hl: list[str]) -> str:
+    """The paragraph without any sentence that is a web page's footer (seen on EPRA's press release page, December 2026)."""
+    lines = [" ".join(s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z©])", ln) if not _FOOTER.search(s)) if _FOOTER.search(ln) else ln
+             for ln in text.split("\n")]
+    kept = "\n".join(lines).strip()
+    if kept != text:
+        hl.append("removed the web page's footer (address, copyright) from the paragraph")
+    return kept
+
+
 def highlight_from_reply(
     raw: str, company: str, ir_domain: str, scope: str, aliases: Sequence[str],
     results: list[dict[str, Any]], warnings: list[str], *, who: str, label: str, drafted_by: str,
@@ -68,14 +81,14 @@ def highlight_from_reply(
         reason = " ".join((out.reasoning or "").split())
         warnings.append(f"{company}: {who} judged the {scope} results not a genuine announcement ({reason})")
         return None
-    paragraph_md = house_style((out.paragraph or "").strip())   # no em/en dash; mn, bn, USD, one decimal place
+    hl_warnings: list[str] = []
+    paragraph_md = _without_footer(house_style((out.paragraph or "").strip()), hl_warnings)   # no em/en dash; mn, bn, USD, one decimal place
     headline = house_style((out.headline or "").strip().strip("*").strip())
     if not paragraph_md or not headline:
         warnings.append(f"{company}: {who} said genuine but returned no headline/paragraph; discarded")
         return None
 
     by_url = {r.get("url"): r for r in results if r.get("url")}
-    hl_warnings: list[str] = []
 
     # Keep only links whose URL was among the results.
     links: list[dict[str, str]] = []
@@ -155,7 +168,8 @@ def piece_from_reply(
             headline=brief.label, paragraph="", paragraph_md="", word_count=0, links=[], claims=claims,
             citations=citations, warnings=hl)
     headline = house_style((out.headline or "").strip().strip("*").strip()) if brief.headed else brief.label
-    paragraph_md = house_style((out.paragraph or "").strip())   # as in highlight_from_reply
+    hl: list[str] = []
+    paragraph_md = _without_footer(house_style((out.paragraph or "").strip()), hl)   # as in highlight_from_reply
     if not brief.headed:   # a heading line never cuts a Focus section; it is dropped
         lines = paragraph_md.splitlines()
         paragraph_md = "\n".join(ln for ln in lines if not ln.lstrip().startswith("#")).strip()
@@ -165,7 +179,6 @@ def piece_from_reply(
         warnings.append(f"{brief.label}: {who} returned no headline/paragraph; discarded")
         return None
     by_url = {r.get("url"): r for r in results if r.get("url")}
-    hl: list[str] = []
     links: list[dict[str, str]] = []
 
     def keep(m) -> str:

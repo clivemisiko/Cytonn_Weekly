@@ -79,7 +79,7 @@ def fetchers(**over):
     base = dict(usd_rates=lambda: RATES, bulletin=lambda day: (_ for _ in ()).throw(LookupError("no bulletin")),
                 tbonds=lambda start, end: TBONDS, previous_issue=lambda day, ref: ISSUE, releases=no_releases,
                 cpi=lambda month: (_ for _ in ()).throw(LookupError("KNBS's CPI is not fetched in this test")),
-                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None, mpc=lambda start, end: NO_MPC,
+                prospectuses=lambda start, end: NO_PROSPECTUSES, brent=lambda friday: None, fuel=wh.no_fuel, mpc=lambda start, end: NO_MPC,
                 tbond_history=lambda start, end, folder: {"auctions": []})
     return fiw.Fetchers(**{**base, **over})
 
@@ -398,7 +398,7 @@ LAST_DAYS = ("2026-09-18", "2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24
 
 @pytest.mark.parametrize("now, last, printed, sentence", [
     ("8.80", "8.70", "10.0 bps", "tightened with the average interbank rate increasing by 10.0 bps to 8.8% from 8.7% recorded the previous week."),
-    ("8.7504", "8.7500", "0.04 bps", "tightened with the average interbank rate increasing by 0.04 bps to 8.8% from 8.8% recorded the previous week."),
+    ("8.7504", "8.7500", "0.04 bps", "tightened with the average interbank rate increasing by 0.04 bps to remain relatively unchanged at 8.8%."),
     ("8.7500", "8.7500", "0.00 bps", "was unchanged with the average interbank rate unchanged at 8.8%."),
 ])
 def test_the_checker_matches_the_interbank_change_at_each_precision(tmp_path, now, last, printed, sentence):
@@ -568,6 +568,10 @@ def test_the_bidding_range_is_the_analysts_text_or_an_empty_part_never_a_made_up
     assert "FXD3/2019/015 (7.8 years): 9.78%" in with_curve["reason"] and "FXD1/2019/020 (12.5 years): 10.25%" in with_curve["reason"]
     inputs.write_notes(WEEK, {"bidding_range": "Our recommended bidding range for FXD1/2019/020 is 12.8% - 13.3%."}, root)
     supplied = blocks(build(root))["bidding_range"]
+    inputs.write_notes(WEEK, {"bidding_range": "560000"}, root)   # a slip with no percentage is never printed
+    slip = blocks(build(root))["bidding_range"]
+    assert slip["kind"] == "unavailable" and "560000" in slip["reason"] and "no percentage" in slip["reason"]
+    inputs.write_notes(WEEK, {"bidding_range": "Our recommended bidding range for FXD1/2019/020 is 12.8% - 13.3%."}, root)
     assert supplied["kind"] == "supplied" and supplied["body_md"] == "Our recommended bidding range for FXD1/2019/020 is 12.8% - 13.3%."
     assert supplied["context"].startswith("Context only")
     assert items(build(root), "T-Bonds: recommended bidding range")[0].status == "not_auto_verified"   # carried, never verified
@@ -607,7 +611,8 @@ def test_run_events_report_each_fetch_and_part_and_add_up_to_the_review(root):
     kinds = Counter(e.kind for e in log.events)
     sources = [e.label for e in log.events if e.kind == "source_finished"]
     assert sources == ["Central Bank of Kenya, Daily KES Exchange Rates", "CBK T-bond results", "Previous issue on cytonnreport.com",
-                       "CBK T-bond auction results, earlier months", "CBK T-bond prospectuses", "Yahoo Finance, Brent crude oil futures (BZ=F)",
+                       "CBK T-bond auction results, earlier months", "CBK T-bond prospectuses", "EPRA maximum retail pump prices",
+                       "Yahoo Finance, Brent crude oil futures (BZ=F)",
                        "CBK MPC press releases"]
     # CBK's result files are not fetched here (the workbook's log is the fallback); the bidding range and the inflation projection are skipped
     assert [e.label for e in log.events if e.kind == "source_failed"] == [
@@ -633,7 +638,7 @@ def test_with_no_inputs_and_no_sources_every_part_is_a_named_unavailable_block(t
 
     review = build(tmp_path, fetchers=fiw.Fetchers(usd_rates=down, bulletin=down, tbonds=down, previous_issue=down, releases=down,
                                                    cpi=down, prospectuses=lambda start, end: NO_PROSPECTUSES,
-                                                   brent=lambda friday: None, mpc=lambda start, end: NO_MPC))
+                                                   brent=lambda friday: None, fuel=wh.no_fuel, mpc=lambda start, end: NO_MPC))
     by = blocks(review)
     assert {b["kind"] for b in by.values()} == {"unavailable"}
     assert list(by) == ["tbills", "tbonds", "bidding_range", "money_market", "liquidity", "eurobonds", "shilling",
@@ -1247,12 +1252,31 @@ def test_a_one_bond_prospectus_is_read_from_the_real_cbk_file():
 
 def test_a_file_that_is_not_a_one_bond_prospectus_is_refused_not_guessed():
     text = tbp._pdf_text(PROSPECTUS_PDF)
-    with pytest.raises(ValueError, match="lists 2 bonds"):
-        tbp.parse_prospectus(text.replace("FXD1/2020/015", "FXD1/2020/015 and FXD1/2023/005", 1))
+    with pytest.raises(ValueError, match="years_to_maturity, coupon_pct"):   # two bonds, one value each: never shared out
+        tbp.parse_prospectus(text.replace("ISSUE NUMBER (S) FXD1/2020/015", "ISSUE NUMBER (S) FXD1/2020/015 FXD1/2023/005", 1))
+    with pytest.raises(ValueError, match="switch auction"):
+        tbp.parse_prospectus("PROSPECTUS FOR SWITCH AUCTION FROM TREASURY BOND ISSUE NO. FXD1/2012/015\n" + text)
     with pytest.raises(ValueError, match="does not open as a prospectus"):
         tbp.parse_prospectus("TREASURY BOND AUCTION RESULTS\nISSUE NUMBER (S) FXD1/2020/015")
     with pytest.raises(ValueError, match="a term could not be read: coupon_pct"):
         tbp.parse_prospectus(text.replace("COUPON RATES 12.7560\n", ""))
+
+
+def test_a_prospectus_for_three_bonds_is_read_from_the_real_cbk_file_and_worded_as_issue_50_prints_it():
+    name = "cbk_tbond_prospectus_2027-01-11_fxd1-2019-015_fxd1-2019-020_fxd1-2026-030.pdf"
+    text = tbp._pdf_text((Path(__file__).parent / "fixtures" / "sources" / name).read_bytes())
+    terms = tbp.parse_prospectus(text)
+    assert tbp.parse_prospectus("5\n" + text) == terms   # two of CBK's files print a stray "5" above the title
+    [block] = fiw.prospectus_blocks({**NO_PROSPECTUSES, "prospectuses": [{**terms, "url": "https://cbk.example/p.pdf"}]}, [])
+    assert block["body_md"] == (
+        "During the week, the Central Bank of Kenya announced the reopening of the 15-year, 20-year and 30-year fixed coupon "
+        "Treasury bonds, FXD1/2019/015, FXD1/2019/020 and FXD1/2026/030, seeking to raise Kshs 70.0 bn for budgetary support. "
+        "FXD1/2019/015 has a fixed coupon rate of 12.9% and a remaining tenor of 7.0 years to maturity, FXD1/2019/020 has a fixed "
+        "coupon rate of 12.9% and a remaining tenor of 12.2 years to maturity and FXD1/2026/030 has a fixed coupon rate of 12.5% "
+        "and a remaining tenor of 29.3 years to maturity. The period of sale opened on 15th December 2026 and closes on 6th "
+        "January 2027, with the auction and settlement dates set for 6th January 2027 and 11th January 2027, respectively.")
+    for fig in block["figures"]:
+        assert computed.check_figure_record(block, fig)[0] == []
 
 
 def _prospectus_getter(files):

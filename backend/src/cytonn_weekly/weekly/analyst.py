@@ -226,8 +226,9 @@ FIELD_LIST = (
           "Net domestic borrowing against the pro-rated target", "Optional: 1 July is used when this is empty. The net borrowing "
           "log starts on this day and the target is pro-rated from it. Typed once, it is carried forward.", kind=DATE, required=False),
     Field("fuel_cycle_start", FI, "inflation_drivers", "Pump prices apply from", "EPRA's monthly maximum retail pump prices",
-          "Inflation drivers", "Optional. The first day of the pricing cycle (the 15th), for example 15 Nov 2026. Without it the "
-          "pump prices are left out. The cycle runs to the 14th of the next month. Not carried to the next week.",
+          "Inflation drivers", "Optional. The tool reads EPRA's press release itself; type the prices only to replace what it "
+          "read. This is the first day of the pricing cycle (the 15th), for example 15 Nov 2026, and is needed for typed prices "
+          "to be used. Not carried to the next week.",
           kind=DATE, required=False),
     Field("fuel_super_petrol", FI, "inflation_drivers", "Nairobi super petrol price, this cycle", "EPRA's monthly maximum retail pump prices",
           "Inflation drivers", "Optional. Kshs per litre in Nairobi, VAT included, as EPRA's press release states it.",
