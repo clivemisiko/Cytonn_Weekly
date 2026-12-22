@@ -348,7 +348,7 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
     several issues: 17-08-2026 prints 312,027 for 312,027.34), and ``redemptions_kes_m``, the
     "Redemptions" row under "Purpose/ Application of funds" (0.0 for a printed "-"; None when the
     results state none, as a switch auction's do not).  "New Borrowing/Net Repayment" is printed
-    unsigned and is never read.
+    unsigned and is read only to settle an empty "Redemptions" cell: equal to the accepted amount, nothing was redeemed.
     """
     rows = _labelled_rows(tables)
     issues =[c for c in _find(rows, "issuenumber") if c and str(c).strip()]
@@ -390,14 +390,19 @@ def parse_tbond_results(tables: list, text: str = "") -> dict[str, Any]:
             row["error"] = f"{row['issue']} average rate not found in the results PDF"
         out.append(row)
     redeemed = [c for c in _find(rows, "redemptions") if c and str(c).strip()]
+    accepted_total, redemptions = _total([_mn(accepted, i) for i in range(len(issues))]), _mn(redeemed, len(redeemed) - 1)
+    borrowed = [c for c in _find(rows, "newborrowing") if c and str(c).strip()]
+    # 14-12-2026 left the Redemptions cell empty where CBK prints "-" and printed all it accepted as new borrowing: nothing was redeemed
+    if not redeemed and "redemptions" in rows and accepted_total and _mn(borrowed, len(borrowed) - 1) == accepted_total:
+        redemptions = 0.0
     return {
         "auction_date": _dated(text) or _dated(text.replace("\n", " ")),
         "total_offered_kes_bn": _bn(total_offered), "total_offered_kes_m": total_offered,
         "source_securities": _source_securities(text),
         "total_subscription_pct": _subscription(_num(bids, len(issues)), total_offered),
         "rows": out,
-        "accepted_kes_m": _total([_mn(accepted, i) for i in range(len(issues))]),
-        "redemptions_kes_m": _mn(redeemed, len(redeemed) - 1),
+        "accepted_kes_m": accepted_total,
+        "redemptions_kes_m": redemptions,
     }
 
 
