@@ -470,6 +470,16 @@ def test_the_chat_starts_on_the_week_assignments_are_for(client):
     assert c.get(f"/api/plan/{server.assignment_friday() + timedelta(weeks=1)}").status_code == 422
 
 
+def test_the_snip_s_date_is_offered_and_never_taken_as_today(client, monkeypatch):
+    import mmf
+
+    _, c = client
+    monkeypatch.setattr(mmf.mmf_daily, "printed_day", lambda data: date(2026, 12, 17))
+    assert c.post("/api/mmf-date", content=b"x").json() == {"day": "2026-12-17", "label": "Thursday 17 December 2026"}
+    monkeypatch.setattr(mmf.mmf_daily, "printed_day", lambda data: None)
+    assert c.post("/api/mmf-date", content=b"x").json() == {"day": None, "label": None}
+
+
 def test_a_rate_already_given_can_be_changed(client):
     import json
 

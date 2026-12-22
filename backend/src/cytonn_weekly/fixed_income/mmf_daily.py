@@ -36,6 +36,14 @@ _USD_WORD = re.compile(r"(?i)\b(usd|us\s*dollars?|dollars?)\b")
 _CURRENCY_TAIL = re.compile(r"(?i)\s*\b(usd|kenya\s*shillings?|kes)\s*$")
 
 
+_WEEKDAYS = ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+_MONTHS = ("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER")
+_D, _Y = r"(?P<d>[0-9OIL]{1,2})(?:ST|ND|RD|TH)?", r"(?P<y>2[0O][0-9OIL]{2})"
+_M = "(?P<m>" + "|".join(_MONTHS) + ")"
+_PRINTED = [re.compile(f"(?P<w>{'|'.join(_WEEKDAYS)}){order}") for order in (_M + _D + _Y, _D + _M + _Y)]
+_AS_DIGITS = str.maketrans("OIL", "011")
+
+
 def parse_day(text: str) -> date:
     """The day a ranking is for.  InputError, in words, when it is not a date or has not come."""
     try:
@@ -97,6 +105,37 @@ def read_page(data: bytes, engine: Optional[ocr.Engine] = None) -> list[dict[str
         image = fund_snip._decode(data)
         readings = [[(x0 / s, y0 / s, x1 / s, y1 / s, t) for x0, y0, x1, y1, t in engine(ocr._enlarge(image, s))] for s in fund_snip.SCALES]
         return fund_snip.rows_from_readings(readings, image.shape[1], _rows_of)
+
+
+def date_in(text: str) -> Optional[date]:
+    """The paper's date in text read off it ("DAILYNATIONTHURSDAY,DECEMBER17,2026").  Only a date that states its weekday, and states it
+    rightly, counts: the page prints other dates, and a misread digit almost always breaks the match.  None when there is not exactly one."""
+    text, found = re.sub(r"[^A-Z0-9]", "", text.upper()), set()
+    for pattern in _PRINTED:
+        for m in pattern.finditer(text):
+            try:
+                day = date(int(m["y"].translate(_AS_DIGITS)), _MONTHS.index(m["m"]) + 1, int(m["d"].translate(_AS_DIGITS)))
+            except ValueError:
+                continue
+            if _WEEKDAYS[day.weekday()] == m["w"] and day <= date.today():
+                found.add(day)
+    return found.pop() if len(found) == 1 else None
+
+
+def printed_day(data: bytes, engine: Optional[ocr.Engine] = None) -> Optional[date]:
+    """The date printed on a snip, or None when it shows none that can be trusted.  The top strip first (a second or two), then all of it."""
+    try:
+        page = fund_snip._decode(data)
+    except ValueError:
+        return None
+    engine = engine or ocr.rapidocr_engine()
+    top = page[:max(1, int(page.shape[0] * 0.12))]
+    for part, scale in ((top, 1.0), (top, 2.0), (page, 1.0)):
+        words = sorted(engine(ocr._enlarge(part, scale)), key=lambda w: (w[1] + w[3], w[0]))
+        day = date_in(" ".join(w[4] for w in words))
+        if day:
+            return day
+    return None
 
 
 # ---------------------------------------------------------------------------
