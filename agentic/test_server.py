@@ -790,3 +790,156 @@ def test_a_review_change_is_logged_with_the_old_and_new_wording(tmp_path):
     review_store.save_review(review, section="digital_payments", db_path=tmp_path / "a.db")
     said = activity.describe("POST", "/api/review/2026-12-18/digital_payments/item", {}, {"index": index, "action": "change", "text": "New wording."}, tmp_path / "a.db")
     assert (said["action"], said["before"], said["after"]) == ("Rewrote text", item.context["text"], "New wording.")
+
+
+def _late_week(client, monkeypatch):
+    """A Saturday past the cutoff with a faked engine: (server, web client, scheduler, drafted sections in order, emails)."""
+    import accounts
+    import auto
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    from review_helpers import make_review
+
+    server, c = client
+    monkeypatch.delenv("CYTONN_INGEST_EMAIL", raising=False)
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")
+    monkeypatch.setenv("EXA_API_KEY", "test-key")
+    monkeypatch.setattr(server, "fetch_cbk_tables", lambda *a, **k: [])
+    monkeypatch.setattr(accounts, "users_db", lambda: server.DB)
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("a@example.com", "A")
+    drafted, out = [], []
+
+    def build(ctx):
+        drafted.append(ctx.section)
+        return make_review(tamper=False)
+
+    class Spec:
+        def __init__(self, slug):
+            self.slug = slug
+
+        def build(self, ctx):
+            object.__setattr__(ctx, "section", self.slug)
+            return build(ctx)
+
+    monkeypatch.setattr(server.report_sections, "spec_for", lambda report_type, slug, *a: Spec(slug))
+    scheduler = auto.build(server, lambda to, subject, body, attachments=(), **_: out.append(subject) or True)
+    monkeypatch.setattr(scheduler, "_probe_bulletin", lambda week: False)
+    return server, c, scheduler, drafted, out
+
+
+def _file_in(server, monkeypatch, slug, sha="a" * 64):
+    """A file the analysts sent for a section, as the store records it (its contents are never opened here)."""
+    import json
+
+    from cytonn_weekly.common import atomic
+
+    week = server.week_of("2026-12-11")
+    if slug == "real_estate":
+        snip = {"hash": sha, "sector": "land", "confirmed": True, "filename": "a.png"}
+        monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [snip])
+        return "Real Estate snips"
+    slot = {"fixed_income": "fi_workbook", "equities": "equities_workbook", "digital_payments": "dp_workbook"}[slug]
+    folder = server.weekly_inputs.week_dir(week, server.ROOT)
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = server.weekly_inputs.read_manifest(week, server.ROOT)
+    manifest[f"{slot}.xlsx"] = {"slot": slot, "stored_name": f"{slot}.xlsx", "sha256": sha, "matches": True, "fetched_from": None}
+    atomic.write_atomic(folder / "manifest.json", json.dumps(manifest))
+    return server.weekly_inputs.BY_SLUG[slot].title
+
+
+@pytest.mark.parametrize("slug", ["fixed_income", "equities", "real_estate", "digital_payments"])
+def test_a_file_after_the_cutoff_redrafts_an_untouched_automatic_draft_once(client, monkeypatch, slug):
+    from datetime import datetime
+
+    from api.scheduler import NAIROBI_TZ
+
+    server, c, scheduler, drafted, out = _late_week(client, monkeypatch)
+    monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [])
+    at = lambda hour: datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ)
+    scheduler.tick(now=at(8))
+    scheduler.tick(now=at(9))
+    assert sorted(drafted) == ["digital_payments", "equities", "fixed_income", "real_estate"]   # once each; Focus needs its topic
+    last = c.get(f"/api/last/2026-12-11/{slug}").json()["result"]
+    assert last["late"] == [] and bool(last["without"]) == (slug != "digital_payments")   # it needs no file from anyone
+
+    name = _file_in(server, monkeypatch, slug)
+    assert c.get(f"/api/last/2026-12-11/{slug}").json()["result"]["late"] == [name]
+    drafted.clear()
+    for hour in (10, 11):
+        scheduler.tick(now=at(hour))
+    assert drafted == [slug]   # that section alone, and once
+    assert c.get(f"/api/last/2026-12-11/{slug}").json()["result"]["late"] == []
+    assert len([s for s in out if "Ready for Review" in s]) == 5   # the four at the cutoff, then this one again
+
+
+@pytest.mark.parametrize("touch", ["answered", "edited", "approved", "by an analyst"])
+def test_a_draft_someone_worked_on_is_never_redrafted_by_itself(client, monkeypatch, touch):
+    from datetime import datetime
+
+    from api.scheduler import NAIROBI_TZ
+
+    server, c, scheduler, drafted, _ = _late_week(client, monkeypatch)
+    monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [])
+    scheduler.tick(now=datetime(2026, 12, 12, 8, 0, tzinfo=NAIROBI_TZ))
+    period = "Week ending 2026-12-11"
+    review = server.review_store.load_latest_review("fixed_income", period=period, db_path=server.DB)
+    if touch == "answered":
+        review.review_items[0].resolve("accept")
+    elif touch == "edited":
+        review.section["blocks"] = [{"id": "x", "edits": [{"kind": "edited"}]}]
+    elif touch == "approved":
+        review.decide("approved", review.flagged_count)
+    else:
+        review.section["drafted_from"]["automatic"] = False
+    if touch in ("edited", "by an analyst"):
+        review.run_id = None   # both save a new draft, as the app does
+    server.review_store.save_review(review, section="fixed_income", db_path=server.DB)
+    drafted.clear()
+    name = _file_in(server, monkeypatch, "fixed_income")
+    scheduler.tick(now=datetime(2026, 12, 12, 9, 0, tzinfo=NAIROBI_TZ))
+    assert drafted == []
+    assert c.get("/api/last/2026-12-11/fixed_income").json()["result"]["late"] == [name]   # told, not overruled
+
+
+def test_a_redraft_that_keeps_failing_stops_at_the_retry_cap(client, monkeypatch):
+    from datetime import datetime
+
+    from api.scheduler import NAIROBI_TZ
+
+    server, c, scheduler, drafted, _ = _late_week(client, monkeypatch)
+    monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [])
+    monkeypatch.setenv("CYTONN_AUTO_MAX_RETRIES", "2")
+    scheduler.tick(now=datetime(2026, 12, 12, 8, 0, tzinfo=NAIROBI_TZ))
+    _file_in(server, monkeypatch, "fixed_income")
+    tried = []
+
+    def broken(d):
+        tried.append(d.section)
+        d.state, d.error = "failed", {"title": "no"}
+        server.BUSY.release()
+
+    monkeypatch.setattr(server, "work", broken)
+    for hour in (9, 10, 11, 12):
+        scheduler.tick(now=datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ))
+    assert tried == ["fixed_income"] * 2
+
+
+def test_a_figure_typed_after_the_cutoff_redrafts_an_untouched_draft_and_the_draft_itself_does_not_retrigger(client, monkeypatch):
+    from datetime import datetime
+
+    from api.scheduler import NAIROBI_TZ
+    from cytonn_weekly.weekly import analyst
+
+    server, c, scheduler, drafted, _ = _late_week(client, monkeypatch)
+    monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [])
+    at = lambda hour: datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ)
+    scheduler.tick(now=at(8))
+    scheduler.tick(now=at(9))
+    assert drafted.count("fixed_income") == 1
+    analyst.save_form(server.week_of("2026-12-11"), {"fields": {"borrowing_target": "919.36"}}, server.ROOT)
+    assert c.get("/api/last/2026-12-11/fixed_income").json()["result"]["late"] == ["typed figures"]
+    assert c.get("/api/last/2026-12-11/equities").json()["result"]["late"] == []   # the other section's figures are its own
+    for hour in (10, 11):
+        scheduler.tick(now=at(hour))
+    assert drafted.count("fixed_income") == 2 and drafted.count("equities") == 1

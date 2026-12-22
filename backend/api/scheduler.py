@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -16,6 +17,8 @@ from cytonn_weekly.common import sources as source_store
 from cytonn_weekly.real_estate import snips as snip_store
 from cytonn_weekly.report_sections import SECTIONS, latest_runs
 from cytonn_weekly.report_types import WEEKLY
+from cytonn_weekly.review import store as review_store
+from cytonn_weekly.weekly import analyst
 from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week, latest_friday
 
@@ -195,6 +198,57 @@ def mark_requested(root, week: Week, slug: str, when: datetime) -> None:
     save_assign_state(root, week, state)
 
 
+def sent_files(slug: str, week: Week, root, snips_dir) -> dict[str, str]:
+    """{sha256: name} of the week's files people sent that a draft of this section reads; what the tool fetches is left out."""
+    files = {}
+    for entry in weekly_inputs.read_manifest(week, root).values():
+        slot = weekly_inputs.BY_SLUG.get(entry.get("slot"))
+        if slot and slug in slot.sections and entry.get("matches") and not entry.get("fetched_from"):
+            files[entry["sha256"]] = slot.title
+    if slug in analyst.WORKBOOKS:   # what the analysts typed (or the tool fetched into the form) is an input too
+        form = analyst.usable_form(analyst.read_form(week, root))
+        mine = {k: v for k, v in {**form["fields"], **form["tables"]}.items() if (analyst.FIELDS.get(k) or analyst.TABLES[k]).section == slug}
+        if mine:
+            files[hashlib.sha256(json.dumps(mine, sort_keys=True, default=str).encode()).hexdigest()] = "typed figures"
+    if slug == "real_estate":
+        files |= {s["hash"]: "Real Estate snips" for s in snip_store.list_snips(week.ending, snips_dir) if s["confirmed"]}
+    return files
+
+
+def late_files(review: Any, slug: str, week: Week, root, snips_dir) -> list[str]:
+    """Names of the files that arrived, or were replaced, after this draft began; [] for a draft that kept no list."""
+    used = review.section.get("drafted_from")
+    if used is None:
+        return []
+    return sorted({name for sha, name in sent_files(slug, week, root, snips_dir).items() if sha not in used["files"]})
+
+
+def untouched(review: Any) -> bool:
+    """An automatic draft nobody has worked on: no decision, no item answered, no wording changed."""
+    return bool((review.section.get("drafted_from") or {}).get("automatic")) and not review.decision and not any(
+        i.resolution for i in review.review_items) and not any(b.get("edits") for b in review.section.get("blocks", []))
+
+
+def missing_sources(slug: str, week: Week, root, snips_dir, *, analyst_only: bool = False) -> list[str]:
+    """Plain names of the required sources a section still lacks for ``week`` (files are checked by name, never parsed).
+    ``analyst_only`` leaves out what the tool fetches itself (the CBK Weekly Bulletin), which nobody is asked to send."""
+    folder = weekly_inputs.week_dir(week, root)
+    missing: list[str] = []
+    if not analyst_only and slug in ("fixed_income", "equities") and not (folder / "cbk_bulletin.pdf").is_file():
+        missing.append(weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN].title)
+    if slug == "fixed_income" and not (folder / "fi_workbook.xlsx").is_file():
+        missing.append(weekly_inputs.BY_SLUG[weekly_inputs.FI_WORKBOOK].title)
+    if slug == "equities":
+        if not (folder / "equities_workbook.xlsx").is_file():
+            missing.append(weekly_inputs.BY_SLUG[weekly_inputs.EQUITIES_WORKBOOK].title)
+        days = [d for d in week.trading_days if not (folder / f"kcb_daily_{d.isoformat()}.pdf").is_file()]
+        if days:
+            missing.append("KCB IB daily trading report for " + ", ".join(f"{d:%a %d %b}" for d in days))
+    if slug == "real_estate" and not snip_store.list_snips(week.ending, snips_dir):
+        missing.append("Real Estate snips")
+    return missing
+
+
 class AutoScheduler:
     """Periodic weekly auto-draft orchestrator running inside the single FastAPI process."""
 
@@ -291,24 +345,11 @@ class AutoScheduler:
             return False
         return True
 
-    def _missing_sources(self, slug: str, week: Week, *, analyst_only: bool = False) -> list[str]:
-        """Plain names of the required sources a section still lacks for ``week`` (files are checked by name, never parsed).
-        ``analyst_only`` leaves out what the tool fetches itself (the CBK Weekly Bulletin), which nobody is asked to send."""
-        folder = weekly_inputs.week_dir(week, self._deps.root)
-        missing: list[str] = []
-        if not analyst_only and slug in ("fixed_income", "equities") and not (folder / "cbk_bulletin.pdf").is_file():
-            missing.append(weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN].title)
-        if slug == "fixed_income" and not (folder / "fi_workbook.xlsx").is_file():
-            missing.append(weekly_inputs.BY_SLUG[weekly_inputs.FI_WORKBOOK].title)
-        if slug == "equities":
-            if not (folder / "equities_workbook.xlsx").is_file():
-                missing.append(weekly_inputs.BY_SLUG[weekly_inputs.EQUITIES_WORKBOOK].title)
-            days = [d for d in week.trading_days if not (folder / f"kcb_daily_{d.isoformat()}.pdf").is_file()]
-            if days:
-                missing.append("KCB IB daily trading report for " + ", ".join(f"{d:%a %d %b}" for d in days))
-        if slug == "real_estate" and not snip_store.list_snips(week.ending, self._deps.snips_dir):
-            missing.append("Real Estate snips")
-        return missing
+    def _redraft_due(self, slug: str, week: Week, period: str) -> bool:
+        """The saved draft is automatic, nobody has worked on it, and a file it did not have has arrived since."""
+        review = review_store.load_latest_review(slug, report_type=WEEKLY, period=period, db_path=self._deps.db_path)
+        return review is not None and untouched(review) and bool(
+            late_files(review, slug, week, self._deps.root, self._deps.snips_dir))
 
     def _request_emails(self, week: Week, period: str, local_now: datetime) -> None:
         """From the Friday request time to the end of the window: remind each assigned analyst to draft, and again on
@@ -371,7 +412,7 @@ class AutoScheduler:
         for spec in SECTIONS:
             if spec.needs_topic or spec.slug in reviews:
                 continue
-            missing = self._missing_sources(spec.slug, week)
+            missing = missing_sources(spec.slug, week, self._deps.root, self._deps.snips_dir)
             if missing:
                 gaps[spec.slug] = {"title": spec.title, "missing": missing}
         if not gaps:
@@ -481,7 +522,7 @@ class AutoScheduler:
                 slug = spec.slug
                 record = records.get(slug)
 
-                if slug in existing_reviews:
+                if slug in existing_reviews and not self._redraft_due(slug, week, period):
                     review_row = existing_reviews[slug]
                     if record is None or record["status"] != "finished":
                         auto_store.upsert_auto_run(
@@ -532,7 +573,7 @@ class AutoScheduler:
                         )
                     continue
 
-                attempts = (record["attempts"] if record else 0) + 1
+                attempts = (record["attempts"] if record and record["status"] != "finished" else 0) + 1   # a redraft has its own tries
                 def _record_started(run, *, _slug=slug, _attempts=attempts):
                     auto_store.upsert_auto_run(
                         WEEKLY,
