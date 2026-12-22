@@ -703,6 +703,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             held = accounts.assignees(request)
             for s in out:
                 s.update(held.get(s["slug"], {}))
+                s["auto"] = accounts.automatic_note(s["slug"], week.ending, request)
         order = sorted(out, key=lambda s: (s["blocked"], s["drafted"], len(s["needs"])))
         return {"week_ending": week.ending.isoformat(), "week_label": day_text(week.ending), "sections": out,
                 "suggested": order[0]["slug"]}
@@ -977,7 +978,8 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
         if review is None:
             return {"started": _started(week, section)}
-        return {"result": {**summarize(review), "late": late_files(review, section, week, ROOT, SNIPS),
+        return {"result": {**summarize(review), "automatic": bool((review.section.get("drafted_from") or {}).get("automatic")),
+                           "late": late_files(review, section, week, ROOT, SNIPS),
                            "without": [] if review.decision else missing_sources(section, week, ROOT, SNIPS, analyst_only=True)}}
 
     @app.get("/api/draft/{draft_id}")

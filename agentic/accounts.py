@@ -6,7 +6,7 @@ import logging
 import os
 import sys
 import threading
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 
 from api import auth  # noqa: E402
 from api.notify import app_base_url, render_email_html, send_plain_email  # noqa: E402
-from api.scheduler import NAIROBI_TZ, NEEDS_NO_ANALYST_INPUT, assignment_friday, auto_enabled  # noqa: E402
+from api.scheduler import NAIROBI_TZ, NEEDS_NO_ANALYST_INPUT, assignment_friday, auto_enabled, schedule_settings  # noqa: E402
 from cytonn_weekly import auto_store, db as database, sections  # noqa: E402
 
 import mmf  # noqa: E402
@@ -66,12 +66,25 @@ def assignees(request: Request) -> dict[str, dict[str, Any]]:
 
 def drafts_itself(slug: str) -> bool:
     """True when the draft appears with nothing from the analyst: automatic work is on and the section needs no input.
-    The others are drafted on their own only once their files are in, so their email asks the analyst to open them."""
-    return auto_enabled() and slug in NEEDS_NO_ANALYST_INPUT
+    The others need the analyst's inputs, so they are never drafted automatically and their email asks the analyst to open them."""
+    return auto_enabled() and sign_in_on() and slug in NEEDS_NO_ANALYST_INPUT
+
+
+def automatic_note(slug: str, friday: date, request: Request) -> dict[str, Any] | None:
+    """When a section drafts itself and who is emailed, by first name ("you" for the person asking); None once the week's window is over."""
+    if not drafts_itself(slug):
+        return None
+    saturday, times = friday + timedelta(days=1), schedule_settings()
+    if datetime.now(NAIROBI_TZ) > datetime.combine(saturday, time.fromisoformat(times["end_sat"]), NAIROBI_TZ):
+        return None
+    me = str(auth.require_auth(request).get("email", "")).lower()
+    people = auto_store.section_recipients(slug, users_db())
+    return {"when": f"Saturday {saturday.day} {saturday:%b} from {times['dp_ready_sat']}",
+            "to": ["you" if u["email"].lower() == me else (u["name"].split() or [u["email"]])[0] for u in people]}
 
 
 def assigned_mail(name: str, title: str, friday: str, link: str, automatic: bool = False) -> tuple[str, str]:
-    ask = ("The draft is generated automatically, and you will be emailed for review. "
+    ask = ("The draft is generated automatically, and you will be emailed the Word file to review. "
            "You can also open the section in the assistant now:" if automatic
            else "Please open the section in the assistant to draft it when ready:")
     return (f"[Cytonn Weekly] Section Assigned: {title} (Week ending {friday})",
@@ -80,7 +93,7 @@ def assigned_mail(name: str, title: str, friday: str, link: str, automatic: bool
 
 def assigned_mail_html(name: str, title: str, friday: str, link: str, automatic: bool = False) -> str:
     tail = (
-        "The draft is generated automatically, and you will be emailed for review. "
+        "The draft is generated automatically, and you will be emailed the Word file to review. "
         "You can also open the section in the assistant now."
         if automatic
         else "Please open the section in the assistant to draft it when ready."
