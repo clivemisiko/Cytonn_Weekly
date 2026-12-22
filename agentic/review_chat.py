@@ -7,13 +7,16 @@ from fastapi import Request
 from cytonn_weekly.charts import store as chart_store
 from cytonn_weekly.report_types import WEEKLY
 from cytonn_weekly.review import store as review_store
+from cytonn_weekly.review.blocks import UNAVAILABLE_PART
 from cytonn_weekly.review.model import ACCEPT, APPROVED, FIX_NEEDED, FLAGGED, NOT_AUTO_VERIFIED, REJECTED
 from cytonn_weekly.weekly import sentence_edit
+
+from wording import plain
 
 
 def view(review: Any) -> dict[str, Any]:
     def shown(n: int, i: Any) -> dict[str, Any]:
-        why = [f.message for f in i.detail] if isinstance(i.detail, list) else [i.detail] if i.detail else []
+        why = [plain(f.message) for f in i.detail] if isinstance(i.detail, list) else [plain(i.detail)] if i.detail else []
         can = []
         if i.status == FLAGGED and sentence_edit.can_edit(review, n):
             can += ["change", "remove"]
@@ -21,8 +24,9 @@ def view(review: Any) -> dict[str, Any]:
             can.append("change")
         if i.kind in ("claim", "highlight_claim") and sentence_edit.can_remove_finding(review, n):
             can.append("drop")
-        return {"index": n, "ref": i.ref, "status": i.status, "why": why, "resolution": i.resolution, "can": can,
-                "text": (i.context or {}).get("text", ""), "quote": (i.context or {}).get("cited_text", ""), "url": (i.context or {}).get("url", "")}
+        text = (i.context or {}).get("text", "")
+        return {"index": n, "undrawn": i.ref.endswith(": not drawn"), "ref": i.ref, "status": i.status, "why": why, "resolution": i.resolution, "can": can,
+                "text": plain(text) if i.kind == UNAVAILABLE_PART else text, "quote": (i.context or {}).get("cited_text", ""), "url": (i.context or {}).get("url", "")}
 
     items = [shown(n, i) for n, i in enumerate(review.review_items)]
     return {"run_id": review.run_id, "decision": review.decision, "flagged": [i for i in items if i["status"] == FLAGGED],

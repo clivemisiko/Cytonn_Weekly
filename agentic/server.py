@@ -66,6 +66,7 @@ import review_chat  # noqa: E402
 import accounts  # noqa: E402
 import activity  # noqa: E402
 import auto  # noqa: E402
+from wording import plain  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
 from api.scheduler import late_files, missing_sources, sent_files  # noqa: E402
@@ -156,6 +157,16 @@ def setup_problem() -> Optional[dict[str, Any]]:
                 "Restart this app."], command="CYTONN_LLM_PROVIDER=local")
 
 
+def bedrock_only(section: str) -> Optional[dict[str, Any]]:
+    """Real Estate is read and written by the production model alone, so say so before a draft instead of failing in it."""
+    if section != "real_estate" or _provider() != "local":
+        return None
+    return card("Real Estate needs the production model", "It is written from your snips and links, and only Claude on Amazon Bedrock can "
+                "read those. This assistant is running on the local model, so nothing was drafted.",
+                ["Your snips are kept, so carry on adding them.", "Draft it once the assistant is running on Bedrock."], tone="info",
+                actions=[{"label": "Go to all sections", "do": "home"}])
+
+
 def failure_card(exc: BaseException, section: str) -> dict[str, Any]:
     """A draft that stopped, in plain words, with what to do next."""
     retry = [{"label": "Try again", "do": f"draft:{section}"}, {"label": "Go to all sections", "do": "home"}]
@@ -170,7 +181,7 @@ def failure_card(exc: BaseException, section: str) -> dict[str, Any]:
     if isinstance(exc, httpx.TimeoutException):
         return card("A source took too long", user_message(exc), ["Check your internet connection.", "Try again in a minute."],
                     actions=retry)
-    return card("The draft stopped part-way", user_message(exc),
+    return card("The draft stopped part-way", plain(user_message(exc)),
                 ["Try again: a second run often gets past a site that was slow.",
                  "If it stops at the same place twice, copy this message for whoever maintains the tool."], actions=retry)
 
@@ -266,6 +277,8 @@ def _shown(item: dict[str, Any]) -> str:
 
 def _form_ask(item: dict[str, Any], why: str, required: bool) -> dict[str, Any]:
     keep = ("key", "label", "help", "source", "used_in", "unit", "min", "max", "mode", "example", "columns", "fixed_rows")
+    if why in ("nothing typed and no workbook value", "not filled"):
+        why = ""   # being asked already says so
     return {"kind": item["type"], "input": item.get("kind", ""), "required": required, "why": why,
             **{k: item[k] for k in keep if k in item}}
 
@@ -277,10 +290,11 @@ def _upload_ask(entry: dict[str, Any], required: bool) -> dict[str, Any]:
 
 
 NOTE_ASKS = {"fixed_income": [
-    {"key": "bidding_range", "label": "Recommended T-bond bidding range",
+    {"key": "bidding_range", "label": "Recommended T-bond bidding range", "noun": "a bidding range",
      "why": "The analysts' own call; the tool never works it out. Without it the part is left empty.", "example": "12.50% to 12.80% for FXD1/2020/015"},
-    {"key": "inflation_projection", "label": "Inflation projection for the month ahead",
+    {"key": "inflation_projection", "label": "Inflation projection for the month ahead", "noun": "an inflation projection",
      "why": "The analysts' own call, printed as typed. Only used in a week the report carries an inflation sentence.", "example": "to remain within 7.2% to 7.5%"}]}
+_PERCENT = re.compile(r"\d\s*%")
 
 
 def asks_for(section: str, week: Week) -> dict[str, Any]:
@@ -434,15 +448,16 @@ def keep_download(section: str, week: Week, path: Path) -> None:
 def summarize(review: Any) -> dict[str, Any]:
     def why(item: Any) -> str:
         if isinstance(item.detail, list) and item.detail:
-            return getattr(item.detail[0], "message", "")
-        return item.detail if isinstance(item.detail, str) else ""
+            return plain(getattr(item.detail[0], "message", ""))
+        return plain(item.detail) if isinstance(item.detail, str) else ""
 
     blocks = review.section.get("blocks", [])
     return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
             "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
             "to_check": [i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED][:15],
-            "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"],
-            "notes": [w for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
+            "missing": [{"title": b.get("title", ""), "reason": plain(b.get("reason", ""))} for b in blocks if b.get("kind") == "unavailable"],
+            "by": _decided_by(review.run_id) if review.decision else "",
+            "notes": [plain(w) for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
 
 
 def work(d: Draft) -> None:
@@ -556,14 +571,14 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             if slug == "real_estate":
                 snips = next((a for a in got["asks"] if a["kind"] == "snips"), {"sectors": []})
                 if not any(s["confirmed"] for s in snips["sectors"]):
-                    hint = "REITs ready now; send snips or article links for the sector news"
+                    hint = "The local model can't draft it; you can still send me snips to keep" if bedrock_only(slug) else "REITs ready now; send snips or article links for the sector news"
             out.append({"slug": slug, **meta, "needs": needs, "optional": [a["label"] for a in got["optional"]],
-                        "hint": hint, "drafted": bool(run), "run_id": run and run["run_id"]})
+                        "hint": hint, "blocked": bool(bedrock_only(slug)), "drafted": bool(run), "run_id": run and run["run_id"]})
         if week.ending == assignment_friday():   # assignments are only about this week
             held = accounts.assignees(request)
             for s in out:
                 s.update(held.get(s["slug"], {}))
-        order = sorted(out, key=lambda s: (s["drafted"], len(s["needs"])))
+        order = sorted(out, key=lambda s: (s["blocked"], s["drafted"], len(s["needs"])))
         return {"week_ending": week.ending.isoformat(), "week_label": day_text(week.ending), "sections": out,
                 "suggested": order[0]["slug"]}
 
@@ -710,6 +725,11 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         week = week_of(week_ending)
         body = await request.json()
         changes = {k: body.get(k) for k in ("fields", "tables", "confirm") if body.get(k)}
+        for n in NOTE_ASKS["fixed_income"]:   # printed as typed, so a slip such as "560000" would reach the report
+            typed = str((body.get("notes") or {}).get(n["key"]) or "").strip()
+            if typed and not _PERCENT.search(typed):
+                raise refuse(422, card(f"That doesn't read as {n['noun']}", f"I got “{typed[:80]}”, which has no percentage in it.",
+                                       [f"Type it as it should print, for example “{n['example']}”."], tone="warn"))
         try:
             if body.get("notes"):
                 weekly_inputs.write_notes(week, body["notes"], ROOT)
@@ -765,7 +785,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     @app.post("/api/draft/{week_ending}/{section}")
     def draft(week_ending: str, section: str, request: Request) -> dict[str, Any]:
         week, section = week_of(week_ending), section_of(section)
-        problem = setup_problem()
+        problem = setup_problem() or bedrock_only(section)
         if problem:
             raise refuse(409, problem)
         same = next((d for d in DRAFTS.values() if d.state in ("drafting", "queued") and d.section == section and d.week.ending == week.ending), None)
@@ -840,7 +860,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             raise refuse(404, card("I lost track of that draft", "This app was restarted while it was running, and I only "
                                    "follow drafts in memory.", ["Ask me to draft the section again."],
                                    actions=[{"label": "Start over", "do": "home"}]))
-        events = [e.to_dict() for e in d.log.events if e.seq > after]
+        events = [{**e.to_dict(), "label": plain(e.label), "detail": plain(e.detail or "")} for e in d.log.events if e.seq > after]
         ahead = list(QUEUE).index(d) if d in QUEUE else 0
         return {"state": d.state, "ahead": ahead, "events": events, "result": d.result, "error": d.error}
 
