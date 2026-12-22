@@ -6,7 +6,7 @@ import re
 PHRASES: dict[str, tuple[str, ...]] = {
     "skip": ("skip", "ignore", "leave out", "leave it out", "drop", "remove", "exclude", "not needed", "no need", "forget it", "no", "nope"),
     "add": ("add", "include", "put on the list", "put it on the list", "add it", "keep it", "keep", "yes", "yeah", "ok", "okay", "sure"),
-    "absent": ("not in", "not there", "isnt in", "absent", "missing", "not printed", "no rate", "skip"),
+    "absent": ("not in", "not there", "isnt in", "absent", "missing", "not printed", "no rate", "skip", "remove", "leave out", "leave it out"),
     "all": ("none", "none of them", "all", "all of them", "skip all", "none are in", "none are there", "none of these"),
     "same": ("same as", "same fund as", "same as the", "it is", "its", "it s", "that is", "this is", "thats", "is the same as", "matches", "means", "equals"),
 }

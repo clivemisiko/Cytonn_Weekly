@@ -222,6 +222,7 @@ def test_answers_are_understood_in_plain_sentences():
 
     assert a.says("Please leave it out", "skip") and a.says("yeah, add it", "add") and not a.says("add it", "skip")
     assert a.says("ndovu is not in today's paper", "absent") and a.says("none are in today's paper", "all")
+    assert a.says("remove from this ranking", "absent") and not a.says("remove from this ranking", "all") and a.says("remove all", "all")
     assert a.number("ndovu's rate is 10.47%") == "10.47" and a.number("none") is None
     assert a.after_same("same as AA Kenya Shillings Fund") == "aa kenya shillings fund"
     assert a.after_same("it's absa money market fund usd") == "absa money market fund usd" and a.after_same("add") is None
@@ -279,7 +280,7 @@ def test_mmf_agent_asks_one_gap_at_a_time_until_ready(client):
     assert unknown.status_code == 422
     ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": f"{first.split()[0].lower()}'s rate is 10.47"}).json()["next"]
     assert ask["kind"] == "missing_rate" and ask["left"] > 1 and first not in ask["funds"][0]
-    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "none are in today's paper"}).json()["next"]
+    ask = c.post(f"/api/mmf/{day}/answer", json={"kind": "missing_rate", "value": "remove all"}).json()["next"]
     assert ask["kind"] == "ready"
     assert c.get(f"/api/mmf/{day}/pdf").status_code == 404
     assert c.get(f"/api/mmf/{day}/preview.png").status_code == 404

@@ -101,7 +101,7 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
 
     HINT = {"cell": "Type it again, or say “ignore” to leave that row out.", "duplicate": "Type the number of the row to ignore.",
             "new_fund": "Say “add”, “leave out”, or “same as” and a listed fund.",
-            "missing_rate": "Type the percentage, or say “not in today's paper”.", "add": "Check the name, the currency and the rate, then add it again."}
+            "missing_rate": "Type the percentage, or say “remove” to rank without it.", "add": "Check the name, the currency and the rate, then add it again."}
 
     def refused(exc: InputError, kind: str) -> Exception:
         return refuse(422, card("That didn't pass my checks", str(exc), [HINT.get(kind, "Try again.")], tone="warn"))
@@ -213,7 +213,7 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
                 elif number(value):
                     keep(when, typed=[{"fund": fund["fund"], "rate": number(value), "currency": fund["currency"]}])
                 else:
-                    raise InputError("Type the percentage, like “Ndovu 10.47”, or say “not in today's paper”.")
+                    raise InputError("Type the percentage, like “Ndovu 10.47”, or say “remove” to rank without it.")
         else:
             raise InputError("There is nothing waiting for an answer.")
 

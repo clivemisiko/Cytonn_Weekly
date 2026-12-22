@@ -48,7 +48,8 @@ DEFAULT_EXCLUDE = ("African Alliance Kenya Enhanced Fund", "Arvocap Almasi Fund"
 # different fund and is left out, so the two must not share a match key.
 DEFAULT_ALIASES = {"Britam Money Market Fund": "British-American Money Market Fund",
                    "African Alliance Kenya Money Market Fund": "AA Kenya Shillings Fund"}
-DEFAULT_ALIASES_USD = {"Britam Money Market Fund USD": "British-American Money Market Fund USD"}
+DEFAULT_ALIASES_USD = {"Britam Money Market Fund USD": "British-American Money Market Fund USD",
+                       "Absa Dollar MMF": "Absa Money Market Fund USD"}
 DEFAULT_EXCLUDE_USD: tuple[str, ...] = ()
 DEFAULT_INCLUDE_USD = (
     "Rejesha Money Market Fund", "Etica Money Market Fund USD", "Cytonn Money Market Fund USD", "Nabo Africa Money Market Fund USD",
@@ -112,7 +113,10 @@ def read_settings(root: Optional[Path] = None) -> dict[str, Any]:
                                              ("aliases_usd", DEFAULT_ALIASES_USD, "include_usd", "exclude_usd")):
         answered = {match_key(name) for name in out[left_out]}
         known = {page: name for page, name in default.items() if name in out[listed] and match_key(page) not in answered}
-        out[field] = {**known, **out[field]}
+        # A list that also holds the page's own spelling would rank the one fund twice, or report it missing beside itself.
+        twice = {match_key(page): name for page, name in known.items()}
+        out[listed] = [n for n in out[listed] if match_key(n) not in twice]
+        out[field] = {**known, **{page: twice.get(match_key(name), name) for page, name in out[field].items()}}
     return out
 
 

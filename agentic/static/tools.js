@@ -79,10 +79,10 @@ function mmfNext(v) {
   }
   if (a.kind === "missing_rate") {
     if (a.left > 1) {
-      toolSay(p(`${a.left} funds on your list aren't in today's paper: ${a.funds.join(", ")}. If none of them are there, say “none are in today's paper”. Or give one fund's rate, like “${a.fund.split(" ")[0]} 10.47”, or say “${a.fund.split(" ")[0]} is not in today's paper”.`));
-      return suggest("none are in today's paper");
+      toolSay(p(`${a.left} funds on your list aren't in today's paper: ${a.funds.join(", ")}. To rank without them, say “remove all”. Or give one fund's rate, like “${a.fund.split(" ")[0]} 10.47”, or say “remove ${a.fund.split(" ")[0]}”.`));
+      return suggest("remove all");
     }
-    return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “not in today's paper”.`));
+    return toolSay(p(`${a.fund} (${a.currency}) is on your list but I can't find it in today's paper. What is its rate? Type the percentage, or say “remove” to rank without it.`));
   }
   if (a.kind === "ready") {
     toolSay(p(`Everything is in: ${plural(v.kes, "shilling fund")} and ${plural(v.usd, "USD fund")}. Shall I make the ranking?`),
@@ -129,13 +129,14 @@ function mmfBoard(v) {
         return row(i, `${i.name} · ${i.currency === "USD" ? "USD" : "KES"} ${i.rate}% · not on your list`, btn("Add to list", i, "add"), btn("Leave out", i, "leave out"),
           ...(i.maybe ? [btn(`Same as ${i.maybe}`, i, `same as ${i.maybe}`)] : []));
       }
-      return row(i, `${i.fund} · ${i.currency} · on your list, not in the paper`, rate(i, i.fund), btn("Not in today's paper", i, "not in today's paper"));
+      return row(i, `${i.fund} · ${i.currency} · on your list, not in the paper`, rate(i, i.fund), btn("Remove from this ranking", i, "remove from this ranking"));
     });
     const missing = todo.filter((i) => i.kind === "missing_rate");
-    card.replaceChildren(el("h3", {}, "To settle"), ...rows,
+    card.replaceChildren(el("h3", {}, "To settle"),
+      ...(missing.length ? [p("“Remove from this ranking” leaves a fund out of this day's ranking only. It stays on your list.")] : []), ...rows,
       el("div", { class: "actions" },
         el("button", { type: "button", class: "primary", onclick: () => { const items = typed.map((f) => f()).filter(Boolean); if (items.length) send(items); } }, "Save the rates I typed"),
-        missing.length > 1 ? btn(`None of the ${missing.length} missing funds are in the paper`, missing[0], "none") : null,
+        missing.length > 1 ? btn(`Remove all ${missing.length} from this ranking`, missing[0], "remove all") : null,
         el("button", { type: "button", class: "ghost", onclick: mmfAddCard }, "Add a fund not on the snip")));
   };
   draw(v.todo);
@@ -214,7 +215,7 @@ async function mmfEdit(query, value) {
   const f = got.funds[0];
   if (!got.view) {
     S.editing = query;
-    return toolSay(p(`${f.fund} (${f.currency}) is ${f.rate ? `${f.rate}%` : "marked as not in today's paper"}. What should it be? Type the percentage.`));
+    return toolSay(p(`${f.fund} (${f.currency}) is ${f.rate ? `${f.rate}%` : "removed from this ranking"}. What should it be? Type the percentage.`));
   }
   S.mmf = got.view;
   say(p(`Changed ${f.fund} (${f.currency}) to ${f.rate}%.`));
