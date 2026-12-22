@@ -47,6 +47,23 @@ def test_parse_day_refuses_text_and_the_future():
             mmf_daily.parse_day(bad)
 
 
+@pytest.mark.parametrize("text,want", [
+    ("DAILYNATIONTHURSDAY,DECEMBER17,2026 23 Stocks", date(2026, 12, 17)),
+    ("27 DAILYNATIONFRIDAY,DECEMBER4,2O26", date(2026, 12, 4)),           # a zero read as the letter O
+    ("The Standard Friday 4th December 2026", date(2026, 12, 4)),
+    ("DAILY NATION FRIDAY, DECEMBER 17, 2026", None),                       # the weekday does not fit: a misread digit
+    ("Up 8.07pts 01 Sep 2015 25th-26th February 2027", None),               # the page's other dates state no weekday
+    ("FRIDAY, DECEMBER 4, 2026 THURSDAY, DECEMBER 17, 2026", None),         # two dates: asked, not guessed
+    ("THURSDAY, JANUARY 1, 2099", None),
+])
+def test_the_paper_s_own_date_is_used_only_when_it_is_certain(text, want):
+    assert mmf_daily.date_in(text) == want
+
+
+def test_a_file_that_is_not_an_image_has_no_date():
+    assert mmf_daily.printed_day(PNG, lambda image: []) is None
+
+
 def test_store_refuses_empty_non_image_big_and_long_source(root):
     for data, why in ((b"", "empty"), (b"%PDF-1.4", "PNG or JPEG"), (PNG + b"0" * mmf_daily.MAX_BYTES, "limit")):
         with pytest.raises(InputError, match=why):

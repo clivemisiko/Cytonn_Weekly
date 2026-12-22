@@ -54,7 +54,7 @@ async function mmfOpen(quiet = false) {
     say(p(`The ranking for ${v.day_label} is already made. Download it below, or say “make the ranking again” to redo it.`));
     return mmfResult(v);
   }
-  say(p(`MMF ranking for ${v.day_label}. I read the paper's fund table, ask only about what I can't settle myself, and make the one-page ranking.`));
+  say(p(`MMF ranking${v.next.kind === "snip" ? "" : ` for ${v.day_label}`}. I read the paper's fund table, ask only about what I can't settle myself, and make the one-page ranking.`));
   mmfNext(v);
 }
 
@@ -137,7 +137,8 @@ function mmfBoard(v) {
       el("div", { class: "actions" },
         el("button", { type: "button", class: "primary", onclick: () => { const items = typed.map((f) => f()).filter(Boolean); if (items.length) send(items); } }, "Save the rates I typed"),
         missing.length > 1 ? btn(`Remove all ${missing.length} from this ranking`, missing[0], "remove all") : null,
-        el("button", { type: "button", class: "ghost", onclick: mmfAddCard }, "Add a fund not on the snip")));
+        el("button", { type: "button", class: "ghost", onclick: mmfAddCard }, "Add a fund not on the snip"),
+        el("button", { type: "button", class: "ghost", onclick: mmfSnipCard }, "Use another day's paper")));
   };
   draw(v.todo);
 }
@@ -164,26 +165,77 @@ function mmfAddCard() {
 }
 
 function mmfSnipCard() {
-  // the paper can be an earlier day's: the ranking is filed and dated under the day chosen here
-  const when = el("input", { type: "date", value: S.day, max: todayIso() });
+  // left empty, the date printed on the snip decides the day; it is never quietly taken as today's
+  const when = el("input", { type: "date", max: todayIso() });
   const source = el("input", { type: "text", value: "Daily Nation", "aria-label": "The newspaper's name", maxlength: "80" });
-  const a = { kind: "upload", key: "mmf", label: "Today's fund table snip", accept: ".png,.jpg,.jpeg", limit: "up to 10 MB",
+  const a = { kind: "upload", key: "mmf", label: "The paper's fund table snip", accept: ".png,.jpg,.jpeg", limit: "up to 10 MB",
     send: async (files) => {
-      const f = files[0], still = current();
+      const f = files[0], still = current(), chosen = when.value && when.value <= todayIso() ? when.value : "";
       if (!/\.(png|jpe?g)$/i.test(f.name)) return problem({ title: `${f.name} isn't an image I can read`, tone: "warn", why: "The fund table must come as a PNG or JPEG snip.",
         fix: ["Take a snip of the table and save it as PNG or JPEG.", "Send it again."] });
       me(f.name);
-      S.day = when.value && when.value <= todayIso() ? when.value : todayIso();
-      try {
-        const v = await api(`/api/mmf/${S.day}/snip?source=${encodeURIComponent(source.value.trim())}`, { method: "PUT", body: f });
-        if (still()) mmfNext(v);
-      } catch (err) { if (still()) fail(err); }
+      const file = (day) => mmfFile(f, source.value.trim(), day);
+      const b = toolSay(p("Looking for the paper's date on the snip."));
+      let got;
+      try { got = await api("/api/mmf-date", { method: "POST", body: f }); } catch (err) { if (still()) fail(err); return; }
+      if (!still()) return;
+      if (got.day && chosen && got.day !== chosen) {
+        return mmfChoose(`The paper is dated ${got.label}, but you chose ${dayWords(chosen)}. Which day should I file it under?`,
+          [got.label, () => file(got.day)], [dayWords(chosen), () => file(chosen)]);
+      }
+      if (!got.day && !chosen) return mmfAskDay(file);
+      b.append(p(got.day ? `The paper is dated ${got.label}, so I'm filing it under that day.` : `I can't see a date on the snip, so I'm using the day you chose, ${dayWords(chosen)}.`));
+      return file(got.day || chosen);
     } };
   S.active = a;
   toolSay(el("div", { class: "card" }, el("h3", {}, a.label),
-    p("Send me the part of today's paper with the money market fund table: drop it here, or press + below. A PNG or JPEG is fine."),
-    uploadZone(a), el("label", { class: "fine" }, "Which day's paper is it? ", when), " ",
+    p("Send me the page of the paper with the money market fund table: drop it here, or press + below. A PNG or JPEG is fine. Keep the date at the top of the page in the snip and I'll file it under that day."),
+    uploadZone(a), el("label", { class: "fine" }, "Which day's paper is it? (only if the snip shows no date) ", when), " ",
     el("label", { class: "fine" }, "Which newspaper? ", source)));
+}
+
+const dayWords = (iso) => {
+  const d = new Date(`${iso}T12:00:00`), part = (o) => d.toLocaleDateString("en-GB", o);
+  return `${part({ weekday: "long" })} ${d.getDate()} ${part({ month: "long" })} ${d.getFullYear()}`;
+};
+
+// A question with a button for each answer; the buttons go once one is pressed.
+function mmfChoose(question, ...choices) {
+  const row = el("div", { class: "actions" }, ...choices.map(([text, then], i) =>
+    el("button", { type: "button", class: i ? "ghost" : "primary", onclick: () => { row.remove(); me(text); then(); } }, text)));
+  return toolSay(p(question), row);
+}
+
+function mmfAskDay(file) {
+  const when = el("input", { type: "date", max: todayIso(), required: "", "aria-label": "The paper's date" });
+  const form = el("form", { class: "board-row" }, when, el("button", { type: "submit", class: "primary" }, "Use this day"));
+  form.addEventListener("submit", (e) => { e.preventDefault(); const day = when.value; form.remove(); me(dayWords(day)); file(day); });
+  toolSay(p("I can't see a date on the snip. Which day's paper is it?"), form);
+  when.focus();
+}
+
+// A day holds one snip, and a new one takes its rates and ranking with it: so a day already read is asked about first.
+async function mmfFile(f, source, day) {
+  const still = current();
+  const put = async () => {
+    S.day = day;
+    try {
+      const v = await api(`/api/mmf/${day}/snip?source=${encodeURIComponent(source)}`, { method: "PUT", body: f });
+      if (still()) mmfNext(v);
+    } catch (err) { if (still()) fail(err); }
+  };
+  let old;
+  try { old = await api(`/api/mmf/${day}`); } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  if (!old.read) return put();
+  const keep = () => {
+    S.day = day;
+    if (!old.ranking) return mmfNext(old);
+    S.mmf = { ...old, next: { kind: "done" } };
+    mmfResult(old);
+  };
+  mmfChoose(`I already have a snip for ${old.day_label}${old.ranking ? ", and its ranking is made" : ""}. Replacing it clears that day's rates and answers${old.ranking ? ", and its ranking" : ""}.`,
+    ["Keep the one I have", keep], ["Replace it", put]);
 }
 
 async function mmfRead() {

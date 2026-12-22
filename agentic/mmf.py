@@ -84,10 +84,14 @@ def find_funds(day: date, query: str) -> list[dict[str, Any]]:
     return [f for f in every if words and (not want or f["currency"] == want) and all(w in f["fund"].lower() for w in words)]
 
 
+def label(day: date) -> str:
+    return f"{day.strftime('%A')} {day.day} {day.strftime('%B %Y')}"
+
+
 def view(day: date) -> dict[str, Any]:
     s = mmf_daily.state(day, ROOT)
     reading = READS.get(day.isoformat())
-    return {"day": day.isoformat(), "day_label": f"{day.strftime('%A')} {day.day} {day.strftime('%B %Y')}",
+    return {"day": day.isoformat(), "day_label": label(day),
             "source": (s["image"] or {}).get("source", ""), "read": s["read"], "kes": s["kes"], "usd": s["usd"], "ranking": s["ranking"],
             "next": next_ask(s), "todo": items(s) if s["read"] else [], "reading": reading and {"state": reading["state"], "seconds": int(time.time() - reading["t0"]), "error": reading.get("error")}}
 
@@ -122,13 +126,28 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
     def get_day(day: str) -> dict[str, Any]:
         return view(day_of(day))
 
-    @app.put("/api/mmf/{day}/snip")
-    async def put_snip(day: str, request: Request, source: str = "") -> dict[str, Any]:
-        when = day_of(day)
+    async def snip_of(request: Request) -> bytes:
         data = await request.body()
         if len(data) > mmf_daily.MAX_BYTES:
             raise refuse(413, card("That image is too big", f"The limit is {mmf_daily.MAX_BYTES // 1_048_576} MB.",
                                    ["Save a smaller copy of the snip and send that."], tone="warn"))
+        return data
+
+    @app.post("/api/mmf-date")
+    async def printed_date(request: Request) -> dict[str, Any]:
+        """The date printed on a snip, before it is filed.  Null when it shows none, so the page asks instead of using today."""
+        data = await snip_of(request)
+        try:
+            day = await run_in_threadpool(mmf_daily.printed_day, data)
+        except Exception as exc:  # noqa: BLE001 - not finding a date must never stop the upload: the analyst is asked for it
+            print(f"mmf: could not look for the snip's date: {exc}", flush=True)
+            day = None
+        return {"day": day and day.isoformat(), "label": day and label(day)}
+
+    @app.put("/api/mmf/{day}/snip")
+    async def put_snip(day: str, request: Request, source: str = "") -> dict[str, Any]:
+        when = day_of(day)
+        data = await snip_of(request)
         try:
             await run_in_threadpool(mmf_daily.store, when, data, source, ROOT)
         except InputError as exc:
