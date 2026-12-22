@@ -317,6 +317,15 @@ def test_britam_is_the_list_s_british_american_without_being_asked(bare_root):
         assert (cur, name) not in missing(bare_root)            # and it is not also reported as one the page lacks
 
 
+def test_absa_s_dollar_fund_is_one_fund_even_on_a_list_that_holds_it_twice(bare_root):
+    fund_snip.write_settings({"include_usd": [*fund_snip.DEFAULT_INCLUDE_USD, "AbsaDollarMMF"]}, bare_root)
+    ready(bare_root, rows() + [{"id": 6, "name": "AbsaDollarMMF", "currency": "USD", "rate": "5.17", "once": False, "unresolved": []}])
+    assert "AbsaDollarMMF" not in fund_snip.read_settings(bare_root)["include_usd"]
+    _, usd = mmf_daily.funds_to_rank(DAY, bare_root)
+    assert [f for f in usd if "absa" in f["fund"].lower()] == [{"fund": "Absa Money Market Fund USD", "rate": "5.17"}]
+    assert ("USD", "Absa Money Market Fund USD") not in missing(bare_root)
+
+
 def test_a_page_name_the_list_does_not_know_can_be_matched_to_one_it_does(bare_root):
     extra = rows() + [{"id": 6, "name": "Zeta Capital Money Market Fund", "currency": "KES", "rate": "6.11", "once": False, "unresolved": []}]
     ready(bare_root, extra)
