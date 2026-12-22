@@ -22,6 +22,8 @@ import activity
 
 log = logging.getLogger("agentic")
 
+AUTOMATIC = "Automatic"   # who an automatic draft is recorded as drafted by
+
 # The main tool's automatic work (mailbox pickup, drafting when files are in, the request, reminder and alert emails,
 # the draft-ready and approval emails), run here on this app's drafts and the shared accounts.
 
@@ -33,11 +35,11 @@ def build(server: Any, send: Any = None) -> AutoScheduler:
     def enqueue(request: Any, *, is_auto: bool, on_registered: Callable[[Any], None]) -> None:
         week = week_for(date.fromisoformat(request.period.rsplit(" ", 1)[-1]))
         server.BUSY.acquire()   # one draft at a time; this is the scheduler's own thread, so it can wait
-        d = server.Draft(id=uuid.uuid4().hex, section=request.section, week=week, by="Automatic")
+        d = server.Draft(id=uuid.uuid4().hex, section=request.section, week=week, by=AUTOMATIC)
         server.DRAFTS[d.id] = d
         on_registered(SimpleNamespace(run_id=d.id, status="running"))
         server.work(d)   # releases BUSY
-        activity.record(server.DATA / "history.db", "Automatic", "Drafted the section" if d.state == "done" else "Automatic draft failed",
+        activity.record(server.DATA / "history.db", AUTOMATIC, "Drafted the section" if d.state == "done" else "Automatic draft failed",
                         d.section, week.ending.isoformat())
         title = BY_SLUG[d.section].title
         record = auto_store.list_auto_runs("weekly", request.period, server.DB)[d.section]

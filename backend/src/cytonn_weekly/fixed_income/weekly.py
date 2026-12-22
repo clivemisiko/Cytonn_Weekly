@@ -219,8 +219,9 @@ def _typed_sources(inputs: WeeklyInputs, *cells: Any, workbook: bool = True) -> 
     """The analysts' sources a part rests on: the workbook when one is uploaded, the form when a value was typed.
     ``workbook=False``: the part never reads the workbook (net borrowing, unless WORKBOOK_BORROWING), so it is not named."""
     names = [WB] if workbook and inputs.fi_book is not None else []
-    if any(analyst.is_typed(c) for c in cells):
+    if any(analyst.is_typed(c) and not getattr(c, "fetched", "") for c in cells):
         names.append(analyst.FORM)
+    names += dict.fromkeys(c.fetched for c in cells if getattr(c, "fetched", ""))   # a table the tool fetched names its publisher
     return [{"name": n} for n in names]
 
 
@@ -1108,8 +1109,15 @@ def _yield_on(series: Optional[fi_workbook.EurobondSeries], bulletin: Optional[c
     return None, None, None, None
 
 
+def _not_verified(where: Optional[str]) -> bool:
+    """A yield from the form (typed, or fetched into it) or the workbook: never auto-verified, whoever filled it in."""
+    return bool(where) and where.startswith(("analyst input", analyst.FETCHED_SOURCE))
+
+
 def _typed_yields(wheres: list[Optional[str]]) -> str:
-    """How a row's note names the analysts' yields it rests on."""
+    """How a row's note names the yields it rests on."""
+    if wheres and all(w and w.startswith(analyst.FETCHED_SOURCE) for w in wheres):
+        return "read by the tool from CBK's earlier bulletins"
     if any(w and "typed on the weekly form" in w for w in wheres):
         return "analyst input typed on the weekly form"
     return f"analyst input from the {WB} 'Eurobond' sheet"
@@ -1192,7 +1200,7 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         for it in issues:
             value, where, second, second_where = _yield_on(it["series"], bulletin, day, it["maturity"], history_yields=history_yields, issue_key=it["key"])
             row[it["key"]] = value
-            if where and where.startswith("analyst input"):
+            if _not_verified(where):
                 wheres.append(where)
             if where and "history store" in where:
                 from_history = True
@@ -1227,11 +1235,11 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
             how = {"expr": ["sub", "last", "base"], "inputs": {"last": a, "base": b}}
             row[it["key"]] = float(evaluate(how["expr"], how["inputs"]))   # exact, as the checker works it out
             row["_derived"][it["key"]] = how
-            wheres += [w for w in (where_a, where_b) if w and w.startswith("analyst input")]
+            wheres += [w for w in (where_a, where_b) if _not_verified(w)]
         if wheres:
             row["_origin"] = ANALYST
             row["_note"] = (f"Not auto-verified: worked out from yields that are {_typed_yields(wheres)}. "
-                            "The subtraction is checked; the typed yields are not.")
+                            "The subtraction is checked; those yields are not.")
         return row
 
     for label, base in (("Weekly Change", first), ("MTD Change", month_base), ("YTD Change", year_base)):
@@ -1259,7 +1267,7 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         figs = Figures()
 
         def reading(value, where, second):
-            if where.startswith("analyst input"):
+            if _not_verified(where):
                 return {"value": value, "origin": ANALYST, "source": where}
             if second[0] is None:
                 return published(value, where, decimals=3)
@@ -2111,8 +2119,9 @@ def build_fixed_income_review(
                                  inputs.results_dir, problems=problems)
     bond_blocks, bonds = tbonds_blocks(results, bulletin, week, problems, latest_cpi, bond_history)
     if results is not None and not bond_blocks:
-        warnings.append(f"No Treasury bond auction settled between {week.value_date_window[0].isoformat()} and "
-                        f"{week.value_date_window[1].isoformat()}, so there are no results to report.")
+        warnings.append("No Treasury bond auction belongs to this week, so there are no results to report. A week's auction settles "
+                        f"in the seven days after its Friday, here {ordinal(week.value_date_window[0])} to "
+                        f"{ordinal(week.value_date_window[1])}, and CBK lists none. One that settled earlier belongs to an earlier issue.")
     blocks += bond_blocks
     prospectuses = try_fetch(on_event, "CBK T-bond prospectuses", fetchers.prospectuses, week.monday, week.ending, problems=problems)
     blocks += prospectus_blocks(prospectuses, problems)

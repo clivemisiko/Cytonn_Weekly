@@ -43,6 +43,7 @@ const AIDS = {
       { what: "Skip and come back", how: "Say “skip” or press Skip for now. A skipped part is marked missing in the draft, and you can go back to it before drafting." },
       { what: "Draft it", how: "Send “Draft it”. Each real step shows as it happens, with a timer. You can leave the page open and come back." },
       { what: "Add charts", how: "After a draft I ask for each chart I couldn't draw. Send the team's image or skip it; a skipped one shows as “Chart to add” in the Word file." },
+      { what: "Send a file that was late", how: "Open the section. If it was drafted without a file, a card says which one: press Send it now, send the final workbook, then “Draft it”." },
       { what: "Read the result and download", how: "The result card counts what matched, what is flagged and what to check by eye, then gives you the Word file." },
     ],
     watch: [
@@ -52,7 +53,8 @@ const AIDS = {
       "Nothing in a draft is recalled from memory. Every figure traces to a document I fetched or you gave me.",
       "Every section keeps its conversations. Scroll up in a section to read earlier weeks' drafting, read only. A chat started from New chat is filed under the section it ends up on.",
       "A section's chat is only about that section. To work on another, pick it in the rail or go back to the home screen; only “Draft them all” walks through every section.",
-      "Redraft writes a new draft from the same inputs. The download always gives the newest one.",
+      "Redraft writes a new draft from the inputs held now. The download always gives the newest one.",
+      "On Saturday morning a section is drafted even if a file is missing. If a file comes in, or figures are typed, later that day and nobody has worked on the draft, I redraft it by myself and email you again. If you have answered or changed anything in it, I leave it alone and show “New files or figures came in after this draft” with a Redraft button.",
       "A draft made on the local model is marked DEV MODE in the app and in the Word file, and is never for circulation.",
       "The Word file links the words a fact came from, as the published issues do. It has no [1] markers, Sources list or dashes, and drafted figures read 1.2 mn, USD 200.0, Kshs 2.5 bn, 2.0%.",
     ],

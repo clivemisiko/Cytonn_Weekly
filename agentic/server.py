@@ -68,6 +68,7 @@ import activity  # noqa: E402
 import auto  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
+from api.scheduler import late_files, missing_sources, sent_files  # noqa: E402
 from accounts import assignment_friday  # noqa: E402
 
 log = logging.getLogger("agentic")
@@ -456,9 +457,11 @@ def work(d: Draft) -> None:
         ctx = DraftContext(report_type=WEEKLY, period=period_of(d.week), db_path=DB, week_ending=d.week.ending,
                            inputs_root=ROOT, on_event=d.log, topic=saved.get("topic"),
                            sections=tuple(clean_sections(saved["sections"])) if saved.get("sections") else ())
+        files = list(sent_files(d.section, d.week, ROOT, SNIPS))   # before the build: a file that lands while it drafts is late
         review = spec.build(ctx)
         if d.abandoned:
             return   # its seat went to another draft while it hung
+        review.section["drafted_from"] = {"files": files, "automatic": d.by == auto.AUTOMATIC}
         review.report_type, review.period = WEEKLY, ctx.period   # a weekly build knows nothing of report types (api/deps.py stamp)
         review_store.save_review(review, section=d.section, db_path=DB)
         chart_store.persist(review)
@@ -825,7 +828,10 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         if d and d.state == "failed":
             return {"error": d.error}
         review = review_store.load_latest_review(section, report_type=WEEKLY, period=period_of(week), db_path=DB)
-        return {"result": summarize(review)} if review else {"started": _started(week, section)}
+        if review is None:
+            return {"started": _started(week, section)}
+        return {"result": {**summarize(review), "late": late_files(review, section, week, ROOT, SNIPS),
+                           "without": [] if review.decision else missing_sources(section, week, ROOT, SNIPS, analyst_only=True)}}
 
     @app.get("/api/draft/{draft_id}")
     def draft_state(draft_id: str, after: int = 0) -> dict[str, Any]:

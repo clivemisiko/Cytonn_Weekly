@@ -111,6 +111,7 @@ UNIVERSE_CARRIED = ("company", "year_open", "target", "dps", "shares_bn", "tbv_b
 SUGGESTED_FIELDS = ("turnover_ytd", "foreign_ytd")
 SUGGESTED = "suggested"
 FETCHED = "fetched"
+FETCHED_SOURCE = "automatic reading"   # how the source of a figure from a fetched table starts; nobody typed it
 SNIP = "snip"   # a fund table read from a Daily Nation snip and confirmed by the analyst (weekly/fund_snip.py)
 
 # The money market fund table only: when the uploaded fixed income workbook holds an accepted table for the week (its
@@ -403,6 +404,7 @@ class Typed:
     other: Optional[Cell] = None    # the uploaded workbook's cell, when it holds a different value
     sheet: str = FORM
     row: Optional[int] = None
+    fetched: str = ""               # who published it, when the tool fetched the table and nobody has edited it
 
     @property
     def number(self) -> Optional[float]:
@@ -423,6 +425,8 @@ class Typed:
 
     @property
     def source(self) -> str:
+        if self.fetched:
+            return f"{FETCHED_SOURCE} from {self.fetched} ({self.what})"
         return f"analyst input typed on the weekly form ({self.what}; source: {self.label})"
 
 
@@ -1343,6 +1347,13 @@ class Analyst:
             f"{what}: typed as {typed_text}, but the uploaded {WORKBOOKS[which].lower()} has {wb_text} "
             f"({getattr(wb, 'ref', 'the workbook')}). The typed value is used.")})
 
+    def _fetched_from(self, item: str) -> str:
+        """Who published a table the tool fetched, while its rows are still as fetched; "" for anything typed."""
+        mark = self.stored["carried"].get(item) or {}
+        if mark.get("from") != FETCHED or mark.get("value") != self.form["tables"].get(item):
+            return ""
+        return mark.get("note", "").split(", http", 1)[0] or "its publisher"
+
     def _typed(self, item: str, which: str, text: str, kind: str, scale: int, unit: str, what: str, label: str, wb: Any) -> Typed:
         """A stored value as a ``Typed`` cell; the workbook's cell rides along when it holds something else."""
         cell = wb if isinstance(wb, (Cell, Typed)) else None
@@ -1351,7 +1362,7 @@ class Analyst:
             other = cell if cell is not None and cell.day is not None and cell.day != day else None
             if other is not None:
                 self._differs(item, what, text, other, other.day.isoformat(), which)
-            return Typed(day, what, label, other)
+            return Typed(day, what, label, other, fetched=self._fetched_from(item))
         if kind in (TEXT, MONTH):
             return Typed(text, what, label)
         typed = Decimal(text)
@@ -1360,7 +1371,7 @@ class Analyst:
             other = cell
             suffix = unit if unit in ("%", "x") else ""
             self._differs(item, what, f"{text}{suffix}", cell, f"{shown(cell, scale)}{suffix}", which)
-        return Typed(float(typed / scale) if scale != 1 else float(typed), what, label, other)
+        return Typed(float(typed / scale) if scale != 1 else float(typed), what, label, other, fetched=self._fetched_from(item))
 
     def field(self, key: str) -> Any:
         """A field's value: typed on the form, else the workbook's cell, else None."""
