@@ -680,6 +680,9 @@ def _clean_rows(table: Table, raw_rows: list[dict[str, Any]], errors: list[str])
     return out
 
 
+EXAMPLE_BOND = "XYZ1/2099/001"   # the made-up bond in the redemptions table's example line
+
+
 def _check_table(table: Table, rows: list[dict[str, str]], week: Week, errors: list[str]) -> None:
     """What a table must satisfy as a whole (rank order, dates in the week, no month skipped)."""
     name = table.label
@@ -692,6 +695,8 @@ def _check_table(table: Table, rows: list[dict[str, str]], week: Week, errors: l
                 errors.append(f"{name}: {r[key]} appears twice; each {what} is listed once")
             seen.add(k)
 
+    if table.key == "borrowing_redemptions" and any(_key(r["bond"]) == _key(EXAMPLE_BOND) for r in rows):
+        errors.append(f"{name}: {EXAMPLE_BOND} is the example, not a real bond")
     if table.key == "mmf":
         for n, r in enumerate(rows, 1):
             tied = n > 1 and r.get("rate") == rows[n - 2].get("rate") and int(r["rank"]) == int(rows[n - 2]["rank"])   # equal rates may share a rank (mmf.rank_mmf_yields)

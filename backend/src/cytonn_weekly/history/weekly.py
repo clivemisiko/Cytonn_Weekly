@@ -147,8 +147,8 @@ def stored_redemptions(start: date, end: date, db_path: Optional[Union[Path, str
 
     Read whatever CYTONN_HISTORY_READS says: a redemption typed once must count in every later week, and nothing else keeps it.
     """
-    # Known limit: the draft and the form status read the default database (as history/reads.py does), while a save writes to the
-    # API's db_path; they are the same unless create_app is given another db_path.  Thread db_path through if that ever differs.
+    # Known limit: the form status reads the default database (as history/reads.py does), while a save writes to the API's db_path;
+    # they are the same unless create_app is given another db_path.  The draft passes its own.
     try:
         points = store.current(db_path, REDEMPTION, None, since=start.isoformat(), through=end.isoformat())
     except Exception as exc:  # noqa: BLE001 - the draft goes on; the borrowing figure is flagged with the reason
@@ -156,7 +156,7 @@ def stored_redemptions(start: date, end: date, db_path: Optional[Union[Path, str
         return [], f"the history store could not be read ({type(exc).__name__}), so no bond redemption kept there is counted"
     return [{"point_id": p["point_id"], "date": p["as_of"], "bond": p["subject"], "kes_m": float(Decimal(p["value"])),
              "source": p["source_ref"], "confirmed_by": p["confirmed_by"], "confirmed_on": str(p["confirmed_at"])[:10],
-             "week_ending": p["week_ending"]} for p in points], None
+             "week_ending": p["week_ending"]} for p in points if p["subject"] != analyst.EXAMPLE_BOND], None   # saved before it was refused
 
 
 def retire_redemption(week: Week, point_id: Any, reason: Any, root: Optional[Path] = None,

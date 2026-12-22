@@ -127,7 +127,7 @@ def _digital_payments(ctx: DraftContext) -> CoordinatorReview:
 def _fixed_income(ctx: DraftContext) -> CoordinatorReview:
     from cytonn_weekly.fixed_income import weekly
 
-    return weekly.build_fixed_income_review(**_inputs(ctx), **_observer(ctx), tbill_chart=True)
+    return weekly.build_fixed_income_review(**_inputs(ctx), **_observer(ctx), tbill_chart=True, history_db=ctx.db_path)
 
 
 def _equities(ctx: DraftContext) -> CoordinatorReview:
