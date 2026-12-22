@@ -158,6 +158,17 @@ def test_a_findings_reply_keeps_the_claims_and_drops_any_paragraph():
     assert any("returned no findings" in w for w in warnings)
 
 
+def test_a_web_pages_footer_copied_into_a_paragraph_is_dropped_with_a_warning():
+    brief = replace(section_brief("T", ["A", "B"], 0), findings=False, words=(1, 100))
+    reply = json.dumps({"is_genuine_announcement": True, "headline": "ignored", "claims": [], "paragraph": (
+        "The Authority set the prices under Legal Notice No. 192 of 2022. Document Press Release (2.22 MB) Eagle Africa Centre, "
+        "Longonot Rd, Nairobi, P.O Box 42681-00100, 0709336000 © Copyright 2026 Energy and Petroleum Regulatory Authority. "
+        "All Rights Reserved. [1][2]\n\nA second paragraph stays.")})
+    piece = piece_from_reply(reply, brief, "web", [], [], who="model", label="L", drafted_by="test")
+    assert piece.paragraph == "The Authority set the prices under Legal Notice No. 192 of 2022.\n\nA second paragraph stays."
+    assert any("footer" in w for w in piece.warnings)
+
+
 def test_a_heading_the_model_adds_to_a_prose_section_is_dropped_with_a_warning_and_never_cuts_the_piece():
     brief = replace(section_brief("T", ["A", "B"], 0), findings=False, words=(1, 100))
     reply = json.dumps({"is_genuine_announcement": True, "headline": "ignored", "claims": [],
