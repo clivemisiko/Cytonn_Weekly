@@ -758,6 +758,7 @@ async function draft(slug = S.section) {
   } catch (err) { return fail(err); }
   if (got.queued) say(p(`Every drafting seat is busy, so ${title(slug)} is waiting its turn (${got.position} in the queue). It starts by itself.`));
   if (got.already && S.poll && S.watching === got.id) return say(p(`${title(slug)} is still drafting. Its steps are above, and the result will appear here.`));
+  if (got.files?.length) say(p(`I'm using the files already here: ${got.files.join(", ")}.`));
   watch(got.id, slug, got.already);
 }
 

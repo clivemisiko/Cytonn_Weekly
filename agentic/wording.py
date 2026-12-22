@@ -17,6 +17,7 @@ _SWAPS = [(re.compile(p), r) for p, r in (
     (r"[Uu]nder \"(?:This week's inputs|Weekly analyst inputs)\"", "here in the chat"),
     (r"^Weekly analyst inputs: ", "Your inputs: "),
     (r"\bon the start screen\b", "here in the chat"),
+    (r"(\d+) points are too few for a chart \(at least (\d+)\)", r"I have \1 of the \2 or more earlier figures this chart needs"),
     (r"\band draft again\b", "and say “redraft”"),
     (r"\bthen draft again\b", "then say “redraft”"),
     (r"\bThen draft again\b", "Then say “redraft”"),

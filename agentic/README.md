@@ -43,6 +43,8 @@ cd agentic
 python -m pytest -q -p no:cacheprovider test_server.py
 ```
 
+The first Fixed Income draft on a new data folder also reads the earlier weeks its charts need: CBK's T-bill results since 2023 and two years of weekly bulletins (kept in `data/chart_history`), and the interbank rates in the week's fixed income workbook. That takes about 20 minutes once; later drafts skip the CBK files.
+
 ## Tools (replacing the old pages)
 
 The side panel has a **Tools** group. **MMF ranking** asks for today's newspaper snip, reads it (about a minute), then asks one question at a time about what it cannot settle (an unreadable cell, a fund on the page twice, a fund not on the list, a listed fund missing from today's paper), and makes the one-page PDF. Tools use the **main tool's data folder** (`backend/data`, or the folder in `CYTONN_MAIN_DATA`), so the fund list and every earlier ranking carry over. Everything else the assistant writes stays in `agentic/data`.

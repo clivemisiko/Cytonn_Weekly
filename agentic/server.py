@@ -38,11 +38,14 @@ from cytonn_weekly import env, paths, report_sections, sections  # noqa: E402
 from cytonn_weekly.agent import read_tools  # noqa: E402
 from cytonn_weekly.agent.tools import ToolContext  # noqa: E402
 from cytonn_weekly.charts import store as chart_store  # noqa: E402
+from cytonn_weekly.charts import store_series  # noqa: E402
 from cytonn_weekly.weekly import chart_uploads  # noqa: E402
 from cytonn_weekly.common.run_events import (SOURCE_FAILED, SOURCE_FINISHED, SOURCE_STARTED, EventLog, current_observer,  # noqa: E402
                                               emit, review_counts, user_message)
 from cytonn_weekly.digital_payments.delivery import is_dev_mode_review  # noqa: E402
 from cytonn_weekly.drafting import bedrock, factory, local  # noqa: E402
+from cytonn_weekly.fixed_income.net_borrowing import ResultsCache  # noqa: E402
+from cytonn_weekly.history import importer, reserves, tbills  # noqa: E402
 from cytonn_weekly.history import weekly as history_weekly  # noqa: E402
 from cytonn_weekly.real_estate import snips as snip_store  # noqa: E402
 from cytonn_weekly.report_sections import DraftContext  # noqa: E402
@@ -53,6 +56,7 @@ from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
+from cytonn_weekly.weekly.workbook import Workbook  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
 from cytonn_weekly.common import gather as source_gather  # noqa: E402
 from cytonn_weekly.common import sources as source_store  # noqa: E402
@@ -336,7 +340,7 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
     if section == "real_estate":
         out.insert(0, {"kind": "snips", "required": False, "label": "Real Estate snips", "sectors": [{"id": sid, **row} for (sid, _), row in zip(snip_store.SECTORS, status.get("snips", []))],
                        "can_read": _provider() == "bedrock"})
-    typed = weekly_inputs.read_notes(week, ROOT)
+    typed = {k for k, v in weekly_inputs.read_notes(week, ROOT).items() if _PERCENT.search(v)}   # one saved before the check is asked again
     optional += [{**n, "kind": "field", "input": "text", "required": False, "note": True} for n in NOTE_ASKS.get(section, []) if n["key"] not in typed]
     return {"asks": out, "optional": optional, "fetched": [e["label"] for e in groups["fetched"]],
             "in_place": [e["label"] for e in groups["in_place"]]}
@@ -468,6 +472,7 @@ def work(d: Draft) -> None:
             gather_sources(d.week, d.section, d.log)
         if d.section == "fixed_income":
             fetch_cbk_tables(d.week, d.log)
+            fill_chart_history(d.week, d.log)
         saved = focus_of(d.week) if d.section == "focus" else {}
         ctx = DraftContext(report_type=WEEKLY, period=period_of(d.week), db_path=DB, week_ending=d.week.ending,
                            inputs_root=ROOT, on_event=d.log, topic=saved.get("topic"),
@@ -530,6 +535,45 @@ def fetch_cbk_tables(week: Week, on_event: Any = None) -> list[dict[str, Any]]:
             done.append({"label": label, "ok": False, "detail": user_message(exc)})
             emit(on_event, SOURCE_FAILED, label, detail=f"not fetched: {user_message(exc)}")
     return done
+
+
+def files_in_use(week: Week, section: str) -> list[str]:
+    """The names of the week's files a draft reads, so a redraft that asks for nothing still says what it is made from."""
+    return [entry["original_name"] + (" (from the mailbox)" if entry.get("from_mailbox") else "")
+            for entry in weekly_inputs.read_manifest(week, ROOT).values()
+            if entry.get("matches") and section in getattr(weekly_inputs.BY_SLUG.get(entry.get("slot")), "sections", ())]
+
+
+def fill_chart_history(week: Week, on_event: Any = None) -> None:
+    """The earlier weeks behind the Fixed Income charts.  A new copy of this app starts with none, and one week's draft adds one
+    week.  CBK's own files come first and the analysts' workbook fills the days they don't give; a point already kept is never
+    replaced.  Anything that can't be read is said in the steps and the draft goes on without it."""
+    def step(label: str, read: Any) -> None:
+        emit(on_event, SOURCE_STARTED, label)
+        try:
+            read()
+            emit(on_event, SOURCE_FINISHED, label)
+        except Exception as exc:  # noqa: BLE001 - a chart without its history is marked missing in the draft
+            log.warning("chart history not read (%s): %s", label, type(exc).__name__)
+            emit(on_event, SOURCE_FAILED, label, detail=f"not read: {user_message(exc)}")
+
+    for spec, source, label in ((store_series.TBILL_SUBSCRIPTION, tbills, "CBK's T-bill results"),
+                                (store_series.IMPORT_COVER, reserves, "CBK's weekly bulletins")):
+        start = store_series.window_start(spec, week.ending)
+        weeks = (week.ending - start).days // 7
+        if all(len(line.points) >= weeks * 0.9 for line in store_series.read_store_series(DB, spec, week.ending).lines):
+            continue
+        cache = ResultsCache(DATA / "chart_history", probe=None)   # old files don't change, so a kept one isn't checked again
+        step(f"{label} since {start:%B %Y}, for the charts (several minutes, first time only)",
+             lambda: source.backfill(DB, start, week.ending + timedelta(days=7), get=cache.get, apply=True))
+
+    book = weekly_inputs.week_dir(week, ROOT) / "fi_workbook.xlsx"
+    if book.is_file():
+        def from_workbook() -> None:
+            plan = importer.read_workbook(Workbook(book.read_bytes(), book.name))
+            plan.points = [p for p in plan.points if p["key"] == "fi.interbank.rate" or p["key"].startswith("fi.reserves.")]
+            importer.apply(DB, plan)
+        step("Fixed income workbook, earlier interbank rates and reserves", from_workbook)
 
 
 # --- the app ----------------------------------------------------------------------------------------------------------
@@ -792,22 +836,23 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         if same:
             return {"id": same.id, "already": True}   # a second click on the same draft: follow the one running or waiting
         d = Draft(id=uuid.uuid4().hex, section=section, week=week, by=accounts.user_name(request))
+        files = files_in_use(week, section)
         with QLOCK:
             if BUSY.acquire(blocking=False):
                 DRAFTS[d.id] = d
                 begin(d)
-                return {"id": d.id}
+                return {"id": d.id, "files": files}
             if take_over_stale():
                 DRAFTS[d.id] = d
                 begin(d)
-                return {"id": d.id}
+                return {"id": d.id, "files": files}
             if len(QUEUE) >= draft_queue_max():
                 raise refuse(429, card("The drafting queue is full", f"{len(QUEUE)} drafts are already waiting for a seat.",
                                        ["Try again in a few minutes."], tone="info", actions=[{"label": "Try again", "do": f"draft:{section}"}]))
             d.state = "queued"
             DRAFTS[d.id] = d
             QUEUE.append(d)
-            return {"id": d.id, "queued": True, "position": len(QUEUE)}
+            return {"id": d.id, "queued": True, "position": len(QUEUE), "files": files}
 
     @app.post("/api/history/{section}/{cid}")
     async def save_history(section: str, cid: str, request: Request) -> dict[str, Any]:

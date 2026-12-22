@@ -650,6 +650,7 @@ def test_a_bedrock_draft_looks_for_sources_first_in_every_section(client, monkey
     monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=lambda ctx: make_review()))
     monkeypatch.setattr(server, "setup_problem", lambda: None)
     monkeypatch.setattr(server, "fetch_cbk_tables", lambda *a, **k: [])
+    monkeypatch.setattr(server, "fill_chart_history", lambda *a, **k: None)
     for slug in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"):
         looked.clear()
         if (provider, slug) == ("local", "real_estate"):
@@ -826,6 +827,7 @@ def _late_week(client, monkeypatch):
     monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")
     monkeypatch.setenv("EXA_API_KEY", "test-key")
     monkeypatch.setattr(server, "fetch_cbk_tables", lambda *a, **k: [])
+    monkeypatch.setattr(server, "fill_chart_history", lambda *a, **k: None)
     monkeypatch.setattr(accounts, "users_db", lambda: server.DB)
     monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
     accounts.make_admin("a@example.com", "A")
@@ -986,6 +988,9 @@ def test_a_bidding_range_without_a_percentage_is_sent_back(client):
     res = c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": "560000"}})
     assert res.status_code == 422 and "560000" in res.json()["detail"]["card"]["why"]
     assert c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": ""}}).status_code == 200   # clearing it is allowed
+    server = client[0]
+    server.weekly_inputs.write_notes(server.week_of(friday()), {"bidding_range": "560000"}, server.ROOT)   # saved before the check existed
+    assert "bidding_range" in [o["key"] for o in server.asks_for("fixed_income", server.week_of(friday()))["optional"]]
 
 
 def test_real_estate_on_the_local_model_is_refused_before_a_draft_starts(client, monkeypatch):
@@ -1013,3 +1018,43 @@ def test_a_draft_shows_one_line_for_each_part():
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == [["Yield chart", "skipped", "too few points"], ["Liquidity", "ok", ""], ["Policy", "ok", "Rates held"],
                                ["CBK", "bad", "no answer"], ["NSE", "open", ""]]
+
+
+def test_the_charts_earlier_weeks_are_loaded_once_and_a_failure_never_stops_the_draft(client, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    import weekly_helpers
+    from cytonn_weekly.history import store
+
+    server, _ = client
+    week = server.week_of(friday())
+    asked, steps = [], []
+
+    def cbk_down(*a, **k):
+        asked.append(a[1])
+        raise OSError("no connection")
+
+    def cbk(db, start, end, get=None, apply=False):
+        asked.append(start)
+        store.record_many(db, [{"key": "fi.tbill.subscription", "subject": t, "unit": "pct", "section": "fixed_income", "cadence": "week",
+                                "label": "x", "as_of": (week.ending - timedelta(days=4 + 7 * n)).isoformat(), "week_ending": week.ending.isoformat(),
+                                "value": "100", "origin": "fetched", "source_kind": "source", "source_ref": "cbk", "confirmed_by": store.FETCHED}
+                               for t in ("91-day", "182-day", "364-day") for n in range((week.ending - start).days // 7)])
+
+    monkeypatch.setattr(server.tbills, "backfill", cbk)
+    monkeypatch.setattr(server.reserves, "backfill", cbk_down)
+    folder = server.weekly_inputs.week_dir(week, server.ROOT)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "fi_workbook.xlsx").write_bytes(weekly_helpers.fi_workbook_bytes())
+
+    server.fill_chart_history(week, lambda kind, label, *a, **k: steps.append((kind, label)))
+    assert len(asked) == 2 and [k for k, _ in steps].count(server.SOURCE_FAILED) == 1
+    assert len(store.current(server.DB, "fi.interbank.rate", "")) > 0
+    assert not store.current(server.DB, "fi.eurobond.yield", "2018_10y")   # only what the charts read
+
+    server.weekly_inputs._write_manifest(week, server.ROOT, {"fi_workbook.xlsx": {"slot": "fi_workbook", "original_name": "FI.xlsx",
+                                                                                "matches": True, "from_mailbox": True}})
+    assert server.files_in_use(week, "fixed_income") == ["FI.xlsx (from the mailbox)"] and server.files_in_use(week, "focus") == []
+
+    asked.clear()
+    server.fill_chart_history(week)
+    assert len(asked) == 1   # the T-bill results are in; only the reserves are tried again
