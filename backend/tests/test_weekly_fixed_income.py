@@ -577,6 +577,17 @@ def test_the_bidding_range_is_the_analysts_text_or_an_empty_part_never_a_made_up
     assert items(build(root), "T-Bonds: recommended bidding range")[0].status == "not_auto_verified"   # carried, never verified
 
 
+def test_the_bidding_range_shows_the_curve_for_the_bonds_on_sale(root, text_pdfs):
+    from cytonn_weekly.fixed_income import tbond_prospectus
+
+    inputs.store(WEEK, "nse_yield_curve", wh.fake_pdf(wh.yield_curve_text(WEEK.ending)), "curve.pdf", root)
+    pdf = Path(__file__).parent / "fixtures" / "sources" / "cbk_tbond_prospectus_2027-01-11_fxd1-2019-015_fxd1-2019-020_fxd1-2026-030.pdf"
+    on_sale = {**NO_PROSPECTUSES, "prospectuses": [{**tbond_prospectus.parse_prospectus(tbond_prospectus._pdf_text(pdf.read_bytes())), "url": "https://x"}]}
+    part = blocks(build(root, fetchers=fetchers(prospectuses=lambda start, end: on_sale)))["bidding_range"]
+    assert part["kind"] == "unavailable"
+    assert "FXD1/2019/015 (7.0 years): 9.70%" in part["reason"] and "FXD1/2019/020 (12.2 years): 10.22%" in part["reason"]
+
+
 def test_a_typed_figure_that_disagrees_with_the_published_one_is_a_sources_disagree_flag(tmp_path):
     inputs.store(WEEK, "cbk_bulletin", BULLETIN, "b.pdf", tmp_path)
     book = wh.fi_workbook_bytes()

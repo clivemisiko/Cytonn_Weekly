@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from cytonn_weekly.review.blocks import CARRIED_TEXT, CLAIM, ROMAN, build_review, carried_ref, check_section, numbered
+from cytonn_weekly.review.blocks import CARRIED_TEXT, CLAIM, ROMAN, build_review, carried_ref, check_section, numbered, supplied_block
 from cytonn_weekly.review.model import FLAGGED, HIGHLIGHT_CLAIM, CoordinatorReview, ReviewItem
 from cytonn_weekly.weekly.recheck import EQUITIES, FIXED_INCOME, _module, carry_marks, copy_chart_files
 
@@ -15,7 +15,7 @@ MAX_CHARS = 600
 # The longest carried block in the test fixtures is a few hundred characters; a real closing outlook runs to about a thousand.
 MAX_PARAGRAPH_CHARS = 1200
 MAX_STANDING_CHARS = 4000   # Real Estate's standing REITs text: a paragraph and its list, a line each
-EDIT, REMOVE, PARAGRAPH, FINDING = "edit", "remove", "paragraph", "finding"
+EDIT, REMOVE, PARAGRAPH, FINDING, TYPED = "edit", "remove", "paragraph", "finding", "typed"
 
 
 class SentenceError(ValueError):
@@ -197,6 +197,22 @@ def _rebuilt(old: CoordinatorReview, content: dict[str, Any], action: str, chart
     new.report_type, new.period = old.report_type, old.period
     copy_chart_files(old, new, charts_root)
     return Edited(new, action, carry_marks(old, new))
+
+
+def put_typed_text(old: CoordinatorReview, block_id: str, text: str, charts_root: Optional[Path] = None) -> Edited:
+    """A new, undecided review with the analysts' own text in the part that waits for it; ``old`` is never touched.
+
+    Only a part that prints typed text as it is (empty, or typed before) can take it, so no other figure depends on it.
+    Every other block stays as drafted; the summary, which repeats these parts, is composed again.
+    """
+    content = copy.deepcopy(old.section)
+    blocks = content.get("blocks", [])
+    at = next((n for n, b in enumerate(blocks) if b["id"] == block_id and b["kind"] in ("supplied", "unavailable")), None)
+    if at is None:
+        raise NotFound("This draft has no part for that text.")
+    was = blocks[at]
+    blocks[at] = {**supplied_block(block_id, was["title"], text), **{k: was[k] for k in ("numeral", "context") if k in was}}
+    return _rebuilt(old, content, TYPED, charts_root)
 
 
 def _carried_at(review: CoordinatorReview, index: int) -> int:

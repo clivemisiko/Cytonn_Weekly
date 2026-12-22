@@ -44,6 +44,8 @@ from cytonn_weekly.common.run_events import (SOURCE_FAILED, SOURCE_FINISHED, SOU
                                               emit, review_counts, user_message)
 from cytonn_weekly.digital_payments.delivery import is_dev_mode_review  # noqa: E402
 from cytonn_weekly.drafting import bedrock, factory, local  # noqa: E402
+from cytonn_weekly.fixed_income import epra_prices, tbond_prospectus  # noqa: E402
+from cytonn_weekly.fixed_income import weekly as fixed_income  # noqa: E402
 from cytonn_weekly.fixed_income.net_borrowing import ResultsCache  # noqa: E402
 from cytonn_weekly.history import importer, reserves, tbills  # noqa: E402
 from cytonn_weekly.history import weekly as history_weekly  # noqa: E402
@@ -52,9 +54,10 @@ from cytonn_weekly.report_sections import DraftContext  # noqa: E402
 from cytonn_weekly.report_types import WEEKLY, normalize_period  # noqa: E402
 from cytonn_weekly.review import store as review_store  # noqa: E402
 from cytonn_weekly.review.model import FLAGGED, NOT_AUTO_VERIFIED  # noqa: E402
-from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E402
+from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items, sentence_edit  # noqa: E402
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
+from cytonn_weekly.weekly.prose import join_names  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
 from cytonn_weekly.weekly.workbook import Workbook  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
@@ -295,10 +298,50 @@ def _upload_ask(entry: dict[str, Any], required: bool) -> dict[str, Any]:
 
 NOTE_ASKS = {"fixed_income": [
     {"key": "bidding_range", "label": "Recommended T-bond bidding range", "noun": "a bidding range",
-     "why": "The analysts' own call; the tool never works it out. Without it the part is left empty.", "example": "12.50% to 12.80% for FXD1/2020/015"},
+     "why": "The yields your team recommends bidding at, for each bond the Central Bank put on sale this week. It is the analysts' own "
+            "call, usually guided by the NSE yield curve, and is printed exactly as typed. In a week with no bond on sale, skip it.",
+     "example": "Our recommended bidding range for FXD1/2019/015 is 12.6%-12.8%"},
     {"key": "inflation_projection", "label": "Inflation projection for the month ahead", "noun": "an inflation projection",
      "why": "The analysts' own call, printed as typed. Only used in a week the report carries an inflation sentence.", "example": "to remain within 7.2% to 7.5%"}]}
 _PERCENT = re.compile(r"\d\s*%")
+
+
+def _found_file(week: Week, what: str) -> Path:
+    return DATA / "lookups" / f"{week.ending.isoformat()}-{what}.json"
+
+
+def _found(week: Week, what: str) -> Any:
+    """What the look ahead found; None when it has not been looked for, or the look failed before it could tell."""
+    try:
+        return json.loads(_found_file(week, what).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def look_ahead(week: Week) -> None:
+    """What decides whether Fixed Income's bidding range and pump prices are asked: the bonds the Central Bank put on sale, and
+    whether EPRA's release can be read.  Each takes about half a minute, so they run on their own while the analyst answers the
+    first cards.  EPRA's reading is kept, and the draft uses it."""
+    def keep(what: str, value: Any) -> None:
+        _found_file(week, what).parent.mkdir(parents=True, exist_ok=True)
+        _found_file(week, what).write_text(json.dumps(value), encoding="utf-8")
+
+    def pump_prices() -> None:
+        try:
+            epra_prices.fetch_prices(fixed_income.fuel_cycle(week)[0], weekly_inputs.WeeklyInputs(week, ROOT).results_dir)
+            keep("pump-prices-failed", False)
+        except Exception as exc:  # noqa: BLE001 - they are asked for instead, and the draft says why
+            log.warning("pump prices not read: %s", type(exc).__name__)
+            keep("pump-prices-failed", True)
+
+    def bonds() -> None:
+        try:
+            keep("bonds", [b["issue"] for b in fixed_income.bonds_on_sale(tbond_prospectus.fetch_prospectuses(week.monday, week.ending))])
+        except Exception as exc:  # noqa: BLE001 - the bidding range is then asked for without naming the bonds
+            log.warning("bond prospectuses not read: %s", type(exc).__name__)
+
+    for look in (bonds, *([pump_prices] if fixed_income.fuel_wanted(week) else [])):
+        threading.Thread(target=look, daemon=True).start()
 
 
 def asks_for(section: str, week: Week) -> dict[str, Any]:
@@ -322,6 +365,8 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
     confirm = [{"key": e["key"], "label": e["label"], "why": e["why"], "value": _shown(items[e["key"]])}
                for e in groups["carried_or_suggested"] if e["key"] in items]
     for entry in groups["optional"]:
+        if entry["key"].startswith("fuel_") and not _found(week, "pump-prices-failed"):
+            continue   # read from EPRA by the tool: asked only when that failed
         if entry["kind"] == "upload":
             optional.append(_upload_ask(entry, False))
         elif entry["key"] in items:
@@ -341,7 +386,15 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
         out.insert(0, {"kind": "snips", "required": False, "label": "Real Estate snips", "sectors": [{"id": sid, **row} for (sid, _), row in zip(snip_store.SECTORS, status.get("snips", []))],
                        "can_read": _provider() == "bedrock"})
     typed = {k for k, v in weekly_inputs.read_notes(week, ROOT).items() if _PERCENT.search(v)}   # one saved before the check is asked again
-    optional += [{**n, "kind": "field", "input": "text", "required": False, "note": True} for n in NOTE_ASKS.get(section, []) if n["key"] not in typed]
+    notes = [{**n, "kind": "field", "input": "text", "required": False, "note": True} for n in NOTE_ASKS.get(section, []) if n["key"] not in typed]
+    for n in notes:
+        bonds = _found(week, "bonds") if n["key"] == "bidding_range" else []
+        if bonds == []:
+            optional.append(n)
+            continue
+        # a bond is on sale, or that is not known yet: the range has its own card, so it is not missed among the extras
+        out.append({**n, "lead": True, **({"why": f"The Central Bank put {join_names(bonds)} on sale this week. What yields does your team "
+                    "recommend bidding at? It is printed exactly as typed. Skip it if there is no recommendation."} if bonds else {})})
     return {"asks": out, "optional": optional, "fetched": [e["label"] for e in groups["fetched"]],
             "in_place": [e["label"] for e in groups["in_place"]]}
 
@@ -506,6 +559,24 @@ def work(d: Draft) -> None:
         if not d.abandoned:
             BUSY.release()
             start_next()
+
+
+def place_notes(week: Week, notes: dict[str, Any]) -> bool:
+    """Put the analysts' typed text straight into the open Fixed Income draft: nothing is fetched and no model runs.
+    False when there is no draft it can go into (none yet, one running, already decided, or no part for it): a draft reads it."""
+    typed = {n["key"]: text for n in NOTE_ASKS["fixed_income"] if (text := weekly_inputs.read_notes(week, ROOT).get(n["key"])) and n["key"] in notes}
+    review = review_store.load_latest_review("fixed_income", report_type=WEEKLY, period=period_of(week), db_path=DB)
+    running = any(d.section == "fixed_income" and d.week.ending == week.ending and d.state in ("drafting", "queued") for d in DRAFTS.values())
+    if not typed or review is None or review.decision or running:
+        return False
+    try:
+        for key, text in typed.items():
+            review = sentence_edit.put_typed_text(review, key, text).review
+    except sentence_edit.SentenceError:
+        return False
+    review_store.save_review(review, section="fixed_income", db_path=DB)
+    chart_store.persist(review)
+    return True
 
 
 def pieces(week: Week, section: str) -> list[Any]:
@@ -681,6 +752,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
                                      tone="warn", actions=[{"label": "Try again", "do": "prepare"},
                                                            {"label": "Upload it", "do": f"upload:{bulletin.slug}"}]))
         if section == "fixed_income":
+            look_ahead(week)
             for got in fetch_cbk_tables(week):
                 if got["ok"]:
                     done.append({"label": f"{got['label']} fetched from CBK", "ok": True})
@@ -793,7 +865,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             lines = str(exc).splitlines()
             raise refuse(422, card("That value didn't pass my checks", lines[0], lines[1:] + ["Correct it and send it again."],
                                    tone="warn"))
-        return {"ok": True}
+        return {"ok": True, "placed": place_notes(week, body.get("notes") or {})}
 
     @app.post("/api/snip/{week_ending}/{sector}")
     async def snip(week_ending: str, sector: str, request: Request, filename: str = "") -> dict[str, Any]:

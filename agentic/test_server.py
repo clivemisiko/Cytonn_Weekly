@@ -669,7 +669,7 @@ def test_a_bedrock_draft_looks_for_sources_first_in_every_section(client, monkey
 def test_the_analysts_own_calls_are_asked_for_in_fixed_income_only_and_saved_as_notes(client):
     server, c = client
     day = friday()
-    keys = lambda s: {a["key"] for a in c.get(f"/api/asks/{day}/{s}").json()["optional"] if a.get("note")}
+    keys = lambda s: {a["key"] for got in [c.get(f"/api/asks/{day}/{s}").json()] for a in got["asks"] + got["optional"] if a.get("note")}
     assert keys("fixed_income") == {"bidding_range", "inflation_projection"}
     assert all(not keys(s) for s in ("equities", "real_estate", "digital_payments", "focus"))
     assert c.post(f"/api/form/{day}", json={"notes": {"bidding_range": "12.50% to 12.80%"}}).status_code == 200
@@ -682,6 +682,7 @@ def test_a_section_started_is_carried_on_when_come_back_to_and_the_mailbox_is_lo
     server, c = client
     day = friday()
     monkeypatch.setattr(server, "fetch_cbk_tables", lambda week: [])
+    monkeypatch.setattr(server, "look_ahead", lambda week: None)
     monkeypatch.setattr(server.cbk_bulletin, "fetch_bulletin", lambda ending: (_ for _ in ()).throw(LookupError()))
     monkeypatch.setattr(server.inbox_ingest, "ingest_configured", lambda: True)
     monkeypatch.setattr(server.inbox_ingest, "ingest_week", lambda week, **kw: {"stored": [{}, {}]})
@@ -991,7 +992,78 @@ def test_a_bidding_range_without_a_percentage_is_sent_back(client):
     assert c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": ""}}).status_code == 200   # clearing it is allowed
     server = client[0]
     server.weekly_inputs.write_notes(server.week_of(friday()), {"bidding_range": "560000"}, server.ROOT)   # saved before the check existed
-    assert "bidding_range" in [o["key"] for o in server.asks_for("fixed_income", server.week_of(friday()))["optional"]]
+    assert "bidding_range" in [a.get("key") for a in server.asks_for("fixed_income", server.week_of(friday()))["asks"]]
+
+
+def test_fixed_income_asks_only_what_the_week_needs(client, monkeypatch):
+    server, c = client
+    week = server.week_of("2026-12-18")
+    monkeypatch.setattr(server, "fetch_cbk_tables", lambda week: [])
+    monkeypatch.setattr(server.cbk_bulletin, "fetch_bulletin", lambda ending: (_ for _ in ()).throw(LookupError()))
+    monkeypatch.setattr(server.threading, "Thread", lambda target, daemon: SimpleNamespace(start=target))   # the reading runs at once
+
+    def prepared(bonds, prices):
+        monkeypatch.setattr(server.tbond_prospectus, "fetch_prospectuses", bonds)
+        monkeypatch.setattr(server.epra_prices, "fetch_prices", prices)
+        got = c.post("/api/prepare/2026-12-18/fixed_income").json()
+        return {a.get("key"): a for a in got["asks"]}, {a["key"] for a in got["optional"]}
+
+    def broken(*a):
+        raise LookupError("not there")
+
+    asks, optional = prepared(broken, lambda *a: {})   # which bonds are on sale is not known: still asked, naming none
+    assert asks["bidding_range"]["lead"] and "skip it" in asks["bidding_range"]["why"] and "FXD" not in asks["bidding_range"]["why"]
+    assert "borrowing_redemptions" in optional and "borrowing_redemptions" not in asks   # rarely needed: skipping it is no gap
+    assert not [k for k in optional if k.startswith("fuel_")] and "electricity_charge" in optional
+
+    sale = {"prospectuses": [{"bonds": [{"issue": "FXD1/2019/015"}, {"issue": "FXD1/2019/020"}]}, {"issue": "FXD1/2026/030"}]}
+    asks, optional = prepared(lambda *a: sale, broken)
+    card = asks["bidding_range"]
+    assert card["lead"] and not card["required"] and "FXD1/2019/015, FXD1/2019/020 and FXD1/2026/030" in card["why"].replace(", and", " and")
+    assert "bidding_range" not in optional and "fuel_super_petrol" in optional   # EPRA could not be read, so they are offered
+    asks, optional = prepared(lambda *a: {"prospectuses": []}, broken)   # no bond on sale: only an extra
+    assert "bidding_range" in optional and "bidding_range" not in asks
+
+    assert c.post("/api/form/2026-12-18", json={"notes": {"bidding_range": "12.6%-12.8%"}}).status_code == 200
+    got = server.asks_for("fixed_income", week)
+    assert "bidding_range" not in [a.get("key") for a in got["asks"] + got["optional"]]
+    asks, optional = prepared(lambda *a: {"prospectuses": []}, lambda *a: {})   # EPRA read on a later try
+    assert not [k for k in optional if k.startswith("fuel_")]
+
+
+def test_a_bidding_range_goes_into_the_open_draft_and_changes_nothing_else(client, monkeypatch):
+    from cytonn_weekly.common.computed import carried_block
+    from cytonn_weekly.review.blocks import build_review, check_section, supplied_block, unavailable_block
+
+    server, c = client
+    monkeypatch.setattr(server, "begin", lambda d: pytest.fail("a redraft was started"))
+    week = server.week_of(friday())
+    send = lambda text: c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": text}}).json()
+    assert send("12.1% to 12.2%")["placed"] is False   # no draft yet: the next one reads it
+    title = "T-Bonds: recommended bidding range"
+    blocks = [supplied_block("tbills", "T-Bills", "T-bills were oversubscribed."),
+              {**unavailable_block("bidding_range", title, "None has been entered.", "Type it."), "numeral": "II"},
+              carried_block("outlook", "Rates and outlook", "Rates have eased.", {"issue_id": 903, "published": "2026-12-13", "url": "https://x"})]
+    content = {"section": "fixed_income", "title": "Fixed Income", "blocks": blocks, "summary": "T-bills were oversubscribed."}
+    review = build_review(content, check_section(content))
+    review.report_type, review.period = "weekly", server.period_of(week)
+    review.review_items[-1].resolve("accept", "read it")
+    first = server.review_store.save_review(review, section="fixed_income", db_path=server.DB)
+    latest = lambda: server.review_store.load_latest_review("fixed_income", period=server.period_of(week), db_path=server.DB)
+
+    assert send("Our range is 12.6%-12.8%.")["placed"] is True
+    new = latest()
+    was, now = {b["id"]: b for b in blocks}, {b["id"]: b for b in new.section["blocks"]}
+    assert new.run_id != first and now["bidding_range"]["body_md"] == "Our range is 12.6%-12.8%." and now["bidding_range"]["numeral"] == "II"
+    assert (now["tbills"], now["outlook"]) == (was["tbills"], was["outlook"])
+    assert new.section["summary"] == "T-bills were oversubscribed.\n\nOur range is 12.6%-12.8%."   # the other place that repeats it
+    assert new.review_items[-1].resolution_note == "read it" and not [i for i in new.review_items if title in i.ref and i.status == "flagged"]
+    assert send("Our range is 13%-14%.")["placed"] is True and "13%-14%" in latest().section["summary"]   # typed again: replaced
+
+    decided = latest()
+    decided.decide("approved", decided.flagged_count)
+    server.review_store.save_review(decided, section="fixed_income", db_path=server.DB)
+    assert send("Our range is 15%-16%.")["placed"] is False and latest().run_id == decided.run_id   # an approved draft is never changed
 
 
 def test_real_estate_on_the_local_model_is_refused_before_a_draft_starts(client, monkeypatch):

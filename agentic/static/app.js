@@ -636,11 +636,12 @@ async function sendFiles(a, files) {
 
 async function saveForm(changes, done) {
   const still = current();
+  let saved;
   try {
-    await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
+    saved = await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
   } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
-  say(p(done));
+  say(p(`${done}${saved.placed ? " It is in the draft now." : ""}`));
   if (await refreshAsks(still)) nextAsk();
 }
 
@@ -657,7 +658,7 @@ const typedValue = (a, v) => (a.note ? { notes: { [a.key]: v } } : { fields: { [
 function fieldBody(a) {
   const type = a.input === "date" ? "date" : "text";
   const input = el("input", { type, id: `f-${a.key}`, inputmode: a.input === "number" ? "decimal" : false,
-    placeholder: a.min != null ? `${a.min} to ${a.max}` : "" });
+    placeholder: a.min != null ? `${a.min} to ${a.max}` : a.note ? a.example : "" });
   const save = () => /^skip$/i.test(input.value.trim()) ? skipActive() : input.value.trim() ? saveForm(typedValue(a, input.value.trim()), `Saved ${a.label}: ${input.value.trim()}${a.unit || ""}.`)
     : problem({ title: "That's empty", tone: "warn", why: `I need a value for ${a.label}.`, fix: ["Type it, or say “skip”."] });
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });

@@ -713,6 +713,16 @@ def fuel_cycle(week: Week) -> tuple[date, bool]:
     return day.replace(day=15), day.replace(day=14) >= week.ending - timedelta(days=5)
 
 
+def fuel_wanted(week: Week) -> bool:
+    """Whether the week's issue reports pump prices: EPRA announced them, or it is the week of the inflation part."""
+    return fuel_cycle(week)[1] or inflation_week(week)
+
+
+def bonds_on_sale(fetched: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every bond of the prospectuses whose period of sale opened in the week."""
+    return [b for p in (fetched or {}).get("prospectuses", []) for b in p.get("bonds") or [p]]
+
+
 def _fuel_input(release: dict[str, Any], product: str) -> dict[str, Any]:
     first, second = release["prices"][product]
     src = f"EPRA press release for the cycle from {ordinal(release['start'])}"
@@ -969,7 +979,7 @@ def _bulletin_bond_rate(bulletin: Optional[cbk_bulletin.Bulletin], code: str) ->
 def bidding_range_block(inputs: WeeklyInputs, bonds: list[dict[str, Any]]) -> dict[str, Any]:
     """The analysts' recommended bidding range: their text if they supplied it, else an empty part to fill.
 
-    The NSE curve's yield at each auctioned bond's remaining tenor is shown as context only;
+    The NSE curve's yield at the remaining tenor of each bond on sale or auctioned is shown as context only;
     it is never turned into a range.
     """
     title = "T-Bonds: recommended bidding range (the analysts' recommendation)"
@@ -985,7 +995,7 @@ def bidding_range_block(inputs: WeeklyInputs, bonds: list[dict[str, Any]]) -> di
     if curve is not None:
         note = (f" Context only, from the NSE yield curve of {ordinal(curve.curve_date)}"
                 + (f", interpolated at each bond's remaining tenor: {'; '.join(context)}." if context
-                   else ": no bond with a known remaining tenor was auctioned this week."))
+                   else ": no bond with a known remaining tenor went on sale or was auctioned this week."))
     text = inputs.notes.get("bidding_range")
     if text and not re.search(r"\d\s*%", text):   # a slip saved before the form refused it ("560000") must not be printed
         return unavailable_block(
@@ -2267,14 +2277,14 @@ def build_fixed_income_review(
     blocks += bond_blocks
     prospectuses = try_fetch(on_event, "CBK T-bond prospectuses", fetchers.prospectuses, week.monday, week.ending, problems=problems)
     blocks += prospectus_blocks(prospectuses, problems)
-    blocks.append(bidding_range_block(inputs, bonds))
+    blocks.append(bidding_range_block(inputs, bonds_on_sale(prospectuses) + bonds))
     blocks += money_market_blocks(inputs, tbill_inputs, week, previous_inputs, warnings, chart_files if tbill_chart else None)
     blocks.append(liquidity_block(inputs, bulletin, week, warnings))
     blocks += eurobond_blocks(inputs, bulletin, week, warnings, history_db)
     blocks += shilling_blocks(inputs, bulletin, rates, week, issue, warnings)
     cycle_start, announced = fuel_cycle(week)
     fuel = (try_fetch(on_event, epra_prices.SOURCE_NAME, fetchers.fuel, cycle_start, inputs.results_dir, problems=problems)
-            if announced or inflation_issue else None)
+            if fuel_wanted(week) else None)
     drivers = inflation_drivers_block(try_fetch(on_event, brent_prices.SOURCE_NAME, fetchers.brent, week.ending, problems=problems),
                                       inputs.analyst, week, fuel) if inflation_issue else None
     if drivers is not None:
