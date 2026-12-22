@@ -796,6 +796,10 @@ function result(slug, r) {
     el("div", { class: "actions" },
       el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, r.decision === "approved" ? "Download" : "Download unapproved draft")));
   say(box);
+  if (r.late?.length) problem({ title: "New files or figures came in after this draft", tone: "warn", why: `This draft was made without the latest ${r.late.join(" and ")}.`,
+    fix: ["Redraft to use what came in. Anything you changed or answered in this draft is not carried over."], actions: [{ label: "Redraft", do: `draft:${slug}` }] });
+  else if (r.without?.length) problem({ title: "Drafted without a file", tone: "warn", why: `I still don't have: ${r.without.join("; ")}. The parts that need it are missing or rest on fewer checks.`,
+    fix: ["Send it here, then say “Draft it”."], actions: [{ label: "Send it now", do: "prepare" }] });
   if (!S.queue.length && !r.decision) {
     say(p("Shall we go through it? Send “Review” and I'll take you through the flagged items, then you approve or reject."));
     suggest("Review");
