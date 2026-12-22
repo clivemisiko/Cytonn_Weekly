@@ -295,7 +295,9 @@ def _upload_ask(entry: dict[str, Any], required: bool) -> dict[str, Any]:
 
 NOTE_ASKS = {"fixed_income": [
     {"key": "bidding_range", "label": "Recommended T-bond bidding range", "noun": "a bidding range",
-     "why": "The analysts' own call; the tool never works it out. Without it the part is left empty.", "example": "12.50% to 12.80% for FXD1/2020/015"},
+     "why": "The yields your team recommends bidding at, for each bond the Central Bank put on sale this week. It is the analysts' own "
+            "call, usually guided by the NSE yield curve, and is printed exactly as typed. In a week with no bond on sale, skip it.",
+     "example": "Our recommended bidding range for FXD1/2019/015 is 12.6%-12.8%"},
     {"key": "inflation_projection", "label": "Inflation projection for the month ahead", "noun": "an inflation projection",
      "why": "The analysts' own call, printed as typed. Only used in a week the report carries an inflation sentence.", "example": "to remain within 7.2% to 7.5%"}]}
 _PERCENT = re.compile(r"\d\s*%")

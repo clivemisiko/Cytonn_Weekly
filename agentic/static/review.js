@@ -179,7 +179,7 @@ function noteHeard(t) {
   me(t);
   const m = /^(?:the |our |my )?(?:recommended )?(?:t-?bond )?(?:bidding range|inflation projection)(?: is| are)?\s*[:\-–=]\s*(\S[\s\S]*)$/i.exec(t);
   if (m) saveNote(hit[0], hit[2], m[1].trim());
-  else say(p(`Send it to me like this: “${hit[2]}: ” followed by your wording, for example “${hit[2]}: ${hit[0] === "bidding_range" ? "12.50% to 12.80% for FXD1/2020/015" : "to remain within 7.2% to 7.5%"}”. Then say “redraft”.`));
+  else say(p(`Send it to me like this: “${hit[2]}: ” followed by your wording, for example “${hit[2]}: ${hit[0] === "bidding_range" ? "Our recommended bidding range for FXD1/2019/015 is 12.6%-12.8%" : "to remain within 7.2% to 7.5%"}”. Then say “redraft”.`));
   return true;
 }
 

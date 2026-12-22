@@ -969,7 +969,7 @@ def _bulletin_bond_rate(bulletin: Optional[cbk_bulletin.Bulletin], code: str) ->
 def bidding_range_block(inputs: WeeklyInputs, bonds: list[dict[str, Any]]) -> dict[str, Any]:
     """The analysts' recommended bidding range: their text if they supplied it, else an empty part to fill.
 
-    The NSE curve's yield at each auctioned bond's remaining tenor is shown as context only;
+    The NSE curve's yield at the remaining tenor of each bond on sale or auctioned is shown as context only;
     it is never turned into a range.
     """
     title = "T-Bonds: recommended bidding range (the analysts' recommendation)"
@@ -985,7 +985,7 @@ def bidding_range_block(inputs: WeeklyInputs, bonds: list[dict[str, Any]]) -> di
     if curve is not None:
         note = (f" Context only, from the NSE yield curve of {ordinal(curve.curve_date)}"
                 + (f", interpolated at each bond's remaining tenor: {'; '.join(context)}." if context
-                   else ": no bond with a known remaining tenor was auctioned this week."))
+                   else ": no bond with a known remaining tenor went on sale or was auctioned this week."))
     text = inputs.notes.get("bidding_range")
     if text and not re.search(r"\d\s*%", text):   # a slip saved before the form refused it ("560000") must not be printed
         return unavailable_block(
@@ -2267,7 +2267,8 @@ def build_fixed_income_review(
     blocks += bond_blocks
     prospectuses = try_fetch(on_event, "CBK T-bond prospectuses", fetchers.prospectuses, week.monday, week.ending, problems=problems)
     blocks += prospectus_blocks(prospectuses, problems)
-    blocks.append(bidding_range_block(inputs, bonds))
+    on_sale = [b for p in (prospectuses or {}).get("prospectuses", []) for b in p.get("bonds") or [p]]
+    blocks.append(bidding_range_block(inputs, on_sale + bonds))
     blocks += money_market_blocks(inputs, tbill_inputs, week, previous_inputs, warnings, chart_files if tbill_chart else None)
     blocks.append(liquidity_block(inputs, bulletin, week, warnings))
     blocks += eurobond_blocks(inputs, bulletin, week, warnings, history_db)
