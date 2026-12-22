@@ -28,9 +28,6 @@
 
   <main class="main">
     <header class="top">
-      <button type="button" class="icon-btn" data-do="home" aria-label="Back to the start">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-      </button>
       <div class="top-title"><span class="mark small" data-mark></span> Cytonn Weekly Assistant</div>
       <span class="dev-pill" id="dev-pill" hidden>DEV MODE · not for circulation</span>
       <button type="button" class="top-btn" data-do="tour" title="Take a tour of this page">
@@ -64,7 +61,10 @@
     </section>
 
     <section id="chat" class="chat" hidden>
-      <button type="button" class="back-link" data-do="new">‹ New chat</button>
+      <div class="chat-nav">
+        <button type="button" class="back-link" data-do="home">‹ All sections</button>
+        <button type="button" class="back-link phone-new" data-do="new">New chat</button>
+      </div>
       <ol class="thread" id="thread" aria-live="polite"></ol>
       <form class="composer docked" data-composer>
         <button type="button" class="icon-btn plus" id="attach" aria-label="Attach a file">

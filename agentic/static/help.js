@@ -57,7 +57,7 @@ const AIDS = {
       "A value you type is kept exactly as typed. A value I carried from last week is not used until you confirm it.",
       "Nothing in a draft is recalled from memory. Every figure traces to a document I fetched or you gave me.",
       "Every section keeps its conversations. Scroll up in a section to read earlier weeks' drafting, read only. Leave a section and come back the same day and its chat carries on; earlier days, and anything before you press New chat, are greyed above a line. A chat started from New chat is filed under the section it ends up on.",
-      "A section's chat is only about that section. To work on another, pick it in the rail or go back to the home screen; only “Draft them all” walks through every section.",
+      "A section's chat is only about that section. To work on another, pick it in the rail or press All sections above the chat (the chat is kept); only “Draft them all” walks through every section.",
       "Redraft writes a new draft from the inputs held now, and names the files it is using. The download always gives the newest one.",
       "Digital Payments needs nothing from you, so when automatic work is on it drafts itself on Saturday and the Word file is emailed to whoever is assigned it, approved or not. Draft it yourself first and yours is kept instead. No other section is drafted automatically: they wait for your inputs. If a file or figure comes in after any draft, I show “New files or figures came in after this draft” with a Redraft button.",
       "A draft made on the local model is marked DEV MODE in the app and in the Word file, and is never for circulation.",
