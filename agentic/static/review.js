@@ -179,18 +179,24 @@ function noteHeard(t) {
   me(t);
   const m = /^(?:the |our |my )?(?:recommended )?(?:t-?bond )?(?:bidding range|inflation projection)(?: is| are)?\s*[:\-–=]\s*(\S[\s\S]*)$/i.exec(t);
   if (m) saveNote(hit[0], hit[2], m[1].trim());
-  else say(p(`Send it to me like this: “${hit[2]}: ” followed by your wording, for example “${hit[2]}: ${hit[0] === "bidding_range" ? "Our recommended bidding range for FXD1/2019/015 is 12.6%-12.8%" : "to remain within 7.2% to 7.5%"}”. Then say “redraft”.`));
+  else say(p(`Send it to me like this: “${hit[2]}: ” followed by your wording, for example “${hit[2]}: ${hit[0] === "bidding_range" ? "Our recommended bidding range for FXD1/2019/015 is 12.6%-12.8%" : "to remain within 7.2% to 7.5%"}”.`));
   return true;
 }
 
 async function saveNote(key, label, text) {
   const still = current();
+  let saved;
   try {
-    await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ notes: { [key]: text } }) });
+    saved = await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ notes: { [key]: text } }) });
   } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
   toast("Saved");
   if (S.poll) return say(p(`Saved the ${label}: ${text}. The draft running now started without it, so say “redraft” when it finishes.`));
+  if (saved.placed) {
+    say(p(`I put the ${label} in the draft: ${text}. Nothing else in it changed, so there is no need to redraft.`));
+    if (reviewing()) return reviewOpen();   // the open review is of the draft before this change
+    return suggest("Review");
+  }
   say(p(`Saved the ${label}: ${text}. Say “redraft” to put it in the draft.`));
   suggest("Redraft");
 }

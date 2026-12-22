@@ -994,6 +994,41 @@ def test_a_bidding_range_without_a_percentage_is_sent_back(client):
     assert "bidding_range" in [o["key"] for o in server.asks_for("fixed_income", server.week_of(friday()))["optional"]]
 
 
+def test_a_bidding_range_goes_into_the_open_draft_and_changes_nothing_else(client, monkeypatch):
+    from cytonn_weekly.common.computed import carried_block
+    from cytonn_weekly.review.blocks import build_review, check_section, supplied_block, unavailable_block
+
+    server, c = client
+    monkeypatch.setattr(server, "begin", lambda d: pytest.fail("a redraft was started"))
+    week = server.week_of(friday())
+    send = lambda text: c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": text}}).json()
+    assert send("12.1% to 12.2%")["placed"] is False   # no draft yet: the next one reads it
+    title = "T-Bonds: recommended bidding range"
+    blocks = [supplied_block("tbills", "T-Bills", "T-bills were oversubscribed."),
+              {**unavailable_block("bidding_range", title, "None has been entered.", "Type it."), "numeral": "II"},
+              carried_block("outlook", "Rates and outlook", "Rates have eased.", {"issue_id": 903, "published": "2026-12-13", "url": "https://x"})]
+    content = {"section": "fixed_income", "title": "Fixed Income", "blocks": blocks, "summary": "T-bills were oversubscribed."}
+    review = build_review(content, check_section(content))
+    review.report_type, review.period = "weekly", server.period_of(week)
+    review.review_items[-1].resolve("accept", "read it")
+    first = server.review_store.save_review(review, section="fixed_income", db_path=server.DB)
+    latest = lambda: server.review_store.load_latest_review("fixed_income", period=server.period_of(week), db_path=server.DB)
+
+    assert send("Our range is 12.6%-12.8%.")["placed"] is True
+    new = latest()
+    was, now = {b["id"]: b for b in blocks}, {b["id"]: b for b in new.section["blocks"]}
+    assert new.run_id != first and now["bidding_range"]["body_md"] == "Our range is 12.6%-12.8%." and now["bidding_range"]["numeral"] == "II"
+    assert (now["tbills"], now["outlook"]) == (was["tbills"], was["outlook"])
+    assert new.section["summary"] == "T-bills were oversubscribed.\n\nOur range is 12.6%-12.8%."   # the other place that repeats it
+    assert new.review_items[-1].resolution_note == "read it" and not [i for i in new.review_items if title in i.ref and i.status == "flagged"]
+    assert send("Our range is 13%-14%.")["placed"] is True and "13%-14%" in latest().section["summary"]   # typed again: replaced
+
+    decided = latest()
+    decided.decide("approved", decided.flagged_count)
+    server.review_store.save_review(decided, section="fixed_income", db_path=server.DB)
+    assert send("Our range is 15%-16%.")["placed"] is False and latest().run_id == decided.run_id   # an approved draft is never changed
+
+
 def test_real_estate_on_the_local_model_is_refused_before_a_draft_starts(client, monkeypatch):
     server, c = client
     monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")

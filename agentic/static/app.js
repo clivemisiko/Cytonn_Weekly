@@ -636,11 +636,12 @@ async function sendFiles(a, files) {
 
 async function saveForm(changes, done) {
   const still = current();
+  let saved;
   try {
-    await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
+    saved = await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
   } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
-  say(p(done));
+  say(p(`${done}${saved.placed ? " It is in the draft now." : ""}`));
   if (await refreshAsks(still)) nextAsk();
 }
 

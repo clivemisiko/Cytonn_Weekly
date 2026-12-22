@@ -52,7 +52,7 @@ from cytonn_weekly.report_sections import DraftContext  # noqa: E402
 from cytonn_weekly.report_types import WEEKLY, normalize_period  # noqa: E402
 from cytonn_weekly.review import store as review_store  # noqa: E402
 from cytonn_weekly.review.model import FLAGGED, NOT_AUTO_VERIFIED  # noqa: E402
-from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E402
+from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items, sentence_edit  # noqa: E402
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
@@ -510,6 +510,24 @@ def work(d: Draft) -> None:
             start_next()
 
 
+def place_notes(week: Week, notes: dict[str, Any]) -> bool:
+    """Put the analysts' typed text straight into the open Fixed Income draft: nothing is fetched and no model runs.
+    False when there is no draft it can go into (none yet, one running, already decided, or no part for it): a draft reads it."""
+    typed = {n["key"]: text for n in NOTE_ASKS["fixed_income"] if (text := weekly_inputs.read_notes(week, ROOT).get(n["key"])) and n["key"] in notes}
+    review = review_store.load_latest_review("fixed_income", report_type=WEEKLY, period=period_of(week), db_path=DB)
+    running = any(d.section == "fixed_income" and d.week.ending == week.ending and d.state in ("drafting", "queued") for d in DRAFTS.values())
+    if not typed or review is None or review.decision or running:
+        return False
+    try:
+        for key, text in typed.items():
+            review = sentence_edit.put_typed_text(review, key, text).review
+    except sentence_edit.SentenceError:
+        return False
+    review_store.save_review(review, section="fixed_income", db_path=DB)
+    chart_store.persist(review)
+    return True
+
+
 def pieces(week: Week, section: str) -> list[Any]:
     saved = focus_of(week)
     titles = clean_sections(saved["sections"]) if section == "focus" and saved.get("sections") else []
@@ -795,7 +813,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             lines = str(exc).splitlines()
             raise refuse(422, card("That value didn't pass my checks", lines[0], lines[1:] + ["Correct it and send it again."],
                                    tone="warn"))
-        return {"ok": True}
+        return {"ok": True, "placed": place_notes(week, body.get("notes") or {})}
 
     @app.post("/api/snip/{week_ending}/{sector}")
     async def snip(week_ending: str, sector: str, request: Request, filename: str = "") -> dict[str, Any]:
