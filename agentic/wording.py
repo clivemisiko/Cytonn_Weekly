@@ -29,8 +29,7 @@ _SWAPS = [(re.compile(p), r) for p, r in (
     (r"a human call is needed on which to use", "please decide which is right"),
     (r"^(?:.*?: )?bond maturity on (\S+) \((?P<bond>[^()\s]+)\): no redemption on any release and none typed\. CBK's table shows (\S+) mn.*$",
      r"The government was due to repay Treasury bond \g<bond> on \1, but none of CBK's auction results shows the repayment, so the net borrowing "
-     r"figure does not subtract it. Say “keep” to leave it like that. To subtract it, send “redemption \g<bond>: ” and the amount repaid in Kshs mn, "
-     r"from the NSE Implied Yields sheet (it was \3 mn when issued)"),
+     r"figure does not subtract it. That is the team's rule, so say “keep”"),
     (r"analyst input typed on the weekly form", "the figure typed here"),
     (r"analyst input from Fixed income workbook", "the fixed income workbook"),
     (r"analyst input from Equities workbook", "the equities workbook"),

@@ -301,20 +301,6 @@ NOTE_ASKS = {"fixed_income": [
 _PERCENT = re.compile(r"\d\s*%")
 
 
-def redemption_rows(week: Week, given: dict[str, Any], by: str) -> dict[str, Any]:
-    """The week's typed bond redemptions with this one added.  Its day comes from the draft that asked for it, so it can't be mistyped."""
-    bond = history_weekly.bond_subject(str(given.get("bond") or ""))
-    review = review_store.load_latest_review("fixed_income", report_type=WEEKLY, period=period_of(week), db_path=DB)
-    owed = {history_weekly.bond_subject(b): day for b, day in (review_chat.maturities(review) if review else {}).items()}
-    if bond not in owed:
-        raise refuse(422, card("I'm not waiting for a redemption on that bond", f"The latest draft has no unanswered maturity for “{bond[:40]}”.",
-                               [f"I'm waiting for: {', '.join(owed)}." if owed else "Nothing is owed for this week."], tone="warn"))
-    kept = [r for r in analyst.read_form(week, ROOT)["tables"].get("borrowing_redemptions") or []
-            if (r["date"], history_weekly.bond_subject(r["bond"])) != (owed[bond], bond)]
-    return {"rows": kept + [{"date": owed[bond], "bond": bond, "amount": str(given.get("amount") or ""), "source": "NSE Implied Yields sheet, typed in the chat",
-                             "confirmed_by": by or "Analyst", "confirmed_on": date.today().isoformat()}]}
-
-
 def asks_for(section: str, week: Week) -> dict[str, Any]:
     """What I still need from the analyst for this section and week, in the order I ask it: uploads, then values carried from
     last week to confirm, then what is typed, then the optional extras."""
@@ -793,8 +779,6 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         week = week_of(week_ending)
         body = await request.json()
         changes = {k: body.get(k) for k in ("fields", "tables", "confirm") if body.get(k)}
-        if body.get("redemption"):
-            changes["tables"] = {**(changes.get("tables") or {}), "borrowing_redemptions": redemption_rows(week, body["redemption"], accounts.user_name(request))}
         for n in NOTE_ASKS["fixed_income"]:   # printed as typed, so a slip such as "560000" would reach the report
             typed = str((body.get("notes") or {}).get(n["key"]) or "").strip()
             if typed and not _PERCENT.search(typed):
