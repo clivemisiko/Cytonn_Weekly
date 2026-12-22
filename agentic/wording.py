@@ -44,6 +44,16 @@ def _day(m: re.Match[str]) -> str:
         return m.group()
 
 
+# An instruction to the chat caught at the end of text that prints as typed ("...on 18th December 2026. redraft").
+_COMMAND = re.compile(r"(?:\s+(redraft|draft it)|(?<=[.!?%])\s+(approve|reject|review|download|skip|keep|draft))[\s.!]*$", re.I)
+
+
+def without_command(text: str) -> tuple[str, str]:
+    """(the text without a chat command left at its end, that command or "")."""
+    m = _COMMAND.search(text)
+    return (text[:m.start()].rstrip(), m.group(1) or m.group(2)) if m else (text, "")
+
+
 def flag_text(flag: Any) -> str:
     """A flag's reason.  Two sources that differ are named with their figures, so the analyst can choose without opening anything."""
     if "sources give different figures" in flag.message and len(flag.sources) > 1:

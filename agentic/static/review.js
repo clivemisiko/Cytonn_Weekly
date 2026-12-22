@@ -9,6 +9,7 @@ function toast(text) {
   setTimeout(() => t.remove(), 4000);
 }
 
+const LEVEL = { fix: "Fix before approving", look: "Quick look", info: "For information" };
 const reviewing = () => S.review && S.review.section === S.section && S.review.week === S.week && !S.review.data.decision;
 const reviewUrl = () => `/api/review/${S.week}/${S.section}`;
 
@@ -23,13 +24,17 @@ async function reviewOpen() {
     say(p(`This draft was already ${data.decision}${data.by ? ` by ${data.by}` : ""}. Say “redraft” for a new one, or “download”.`));
     return;
   }
-  say(p(`${plural(data.flagged.length, "item")} flagged and ${data.unverified.length} to check by eye. ${data.flagged.length ? "Here they are, one at a time." : "Nothing is flagged."} You can say “approve” or “reject” whenever you're ready.`), tracker(4));
+  const [fix, look, info] = ["fix", "look", "info"].map((l) => data.flagged.filter((i) => i.level === l && !i.resolution).length);
+  say(p(`${fix || look ? `${fix} to fix before approving and ${look} for a quick look need your answer. Here they are, one at a time.` : "Nothing here needs you before approving."}${info ? ` ${info} more ${info === 1 ? "is" : "are"} for information only: say “show the rest” to go through them too.` : ""} You can say “approve” or “reject” whenever you're ready.`), tracker(4),
+    data.also.length ? el("details", { open: true }, el("summary", {}, `Also check these in the draft (${data.also.length})`),
+      el("ul", {}, data.also.map((m) => el("li", {}, m.level === "fix" ? el("b", {}, "Fix before approving: ") : null, m.ref ? `${m.ref}: ` : "", m.why)))) : null);
   reviewNext();
 }
 
 function reviewNext() {
   const r = S.review;
-  const list = r.unchecked ? [...r.data.flagged, ...r.data.unverified] : r.data.flagged;
+  const list = r.unchecked ? [...r.data.flagged, ...r.data.unverified] : r.data.flagged.filter((i) => i.level !== "info");
+  const rest = [...r.data.flagged.filter((i) => i.level === "info" && !i.resolution), ...r.data.unverified].length;
   const item = list.find((i) => !i.resolution && !r.passed.has(i.ref));
   r.item = item || null;
   // charts that weren't drawn all ask the same thing, so they are answered together
@@ -38,14 +43,14 @@ function reviewNext() {
     const fix = [...r.data.flagged, ...r.data.unverified].filter((i) => i.resolution === "fix_needed").length;
     say(p((fix ? `That's all of them, and you marked ${fix} as needing fixing. Send “reject” to record that and draft again, or “approve” if it can go as it is.`
       : "That's all of them. Shall I record this section as approved, or rejected?")
-      + (!r.unchecked && r.data.unverified.length ? ` Say “show unchecked” to read the ${r.data.unverified.length} I couldn't verify.` : "")));
+      + (!r.unchecked && rest ? ` Say “show the rest” to go through the other ${rest}: routine notes, and figures with only one source.` : "")));
     return suggest(fix ? "Reject" : "Approve");
   }
   const many = r.group.length > 1;
   const words = ["“keep”", "“needs fixing” and a note", item.can.includes("change") ? "“change to” and your wording" : null,
     item.can.includes("remove") ? "“remove”" : null, item.can.includes("drop") ? "“remove finding”" : null, "“skip”"].filter(Boolean);
   toolSay(el("div", { class: "card" },
-    el("h3", {}, many ? `Flagged: ${r.group.length} charts I couldn't draw` : `${item.status === "flagged" ? "Flagged" : "Not auto-verified"}: ${item.ref}`),
+    el("h3", {}, many ? `Flagged: ${r.group.length} charts I couldn't draw` : `${item.status === "flagged" ? LEVEL[item.level] : "Only one source"}: ${item.ref}`),
     many ? [el("ul", { class: "ticks" }, r.group.map((i) => el("li", {}, el("span", { class: "wait" }, "•"), el("span", {}, i.ref.replace(/: not drawn$/, ""), " ", el("small", {}, i.why[0]))))),
       p("Where you sent the team's image, the Word file uses it. The others show as “Chart to add”. Your answer covers all of them.")]
       : item.why.map((w) => el("p", { class: "why" }, w)),
@@ -66,7 +71,7 @@ function reviewHeard(t) {
   let m;
   if (/^ap+r?o+v/i.test(t)) return did(() => reviewDecide("approved"));
   if (/^rej/i.test(t)) return did(() => reviewDecide("rejected"));
-  if (/^show (the )?unchecked/i.test(t)) return did(() => { r.unchecked = true; reviewNext(); });
+  if (/^show (the )?(unchecked|rest)/i.test(t)) return did(() => { r.unchecked = true; reviewNext(); });
   if (/^(skip|next|later|pass)\b/i.test(t) && item) return did(() => { r.group.forEach((i) => r.passed.add(i.ref)); reviewNext(); });
   if (/^(keep|accept|ok|okay|fine|yes|yep|agreed?|good|correct|right|looks (good|fine|right)|its fine)\b/i.test(t) && item) return did(() => reviewSend("keep", ""));
   if ((m = /^(?:needs? (?:a )?fix(?:ing)?|fix(?: it| needed)?|wrong|incorrect|not right)\b[:,]?\s*(.*)$/is.exec(t)) && item) return did(() => reviewSend("fix", m[1]));
@@ -90,17 +95,19 @@ async function reviewSend(action, text) {
   if (action === "change") r.passed.add(r.item.ref);   // the rewritten sentence may still be flagged; it was seen
   r.data = data;
   toast({ keep: "Kept", fix: "Marked as needing fixing", change: "Sentence changed", remove: "Sentence removed", drop: "Finding removed" }[action]);
+  if (data.left_out) say(p(leftOut(data).trim()));
   reviewNext();
 }
 
 async function reviewDecide(decision) {
   const still = current(), r = S.review;
-  const unseen = r.data.flagged.filter((i) => !i.resolution).length;
+  const unseen = r.data.flagged.filter((i) => !i.resolution && i.level !== "info").length;
   const fix = [...r.data.flagged, ...r.data.unverified].filter((i) => i.resolution === "fix_needed").length;
-  if (decision === "approved" && (unseen || fix) && !r.warned) {
+  const stray = r.data.also.filter((m) => m.level === "fix");
+  if (decision === "approved" && (unseen || fix || stray.length) && !r.warned) {
     r.warned = true;
     say(p([fix ? `You marked ${plural(fix, "item")} as needing fixing, and approving won't fix ${fix === 1 ? "it" : "them"}.` : "",
-      unseen ? `You haven't answered ${plural(unseen, "flagged item")}.` : "", "Send “approve” again to approve the section as it is."].filter(Boolean).join(" ")));
+      unseen ? `You haven't answered ${plural(unseen, "item")}.` : "", ...stray.map((m) => `${m.ref}: ${m.why}.`), "Send “approve” again to approve the section as it is."].filter(Boolean).join(" ")));
     return suggest("Approve");
   }
   let data;
@@ -192,6 +199,10 @@ async function saveNote(key, label, text) {
   } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
   toast("Saved");
+  if (saved.left_out) {
+    say(p(leftOut(saved).trim()));
+    text = text.slice(0, text.toLowerCase().lastIndexOf(saved.left_out.toLowerCase())).trim();
+  }
   if (S.poll) return say(p(`Saved the ${label}: ${text}. The draft running now started without it, so say “redraft” when it finishes.`));
   if (saved.placed) {
     say(p(`I put the ${label} in the draft: ${text}. Nothing else in it changed, so there is no need to redraft.`));

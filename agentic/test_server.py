@@ -635,7 +635,61 @@ def test_the_result_carries_what_the_draft_noticed(client):
     server, _ = client
     review = make_review()
     review.section["warnings"] = ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11", {"not": "text"}]
-    assert server.summarize(review)["notes"] == ["only 0 of 4 highlights found for 4 Dec 2026 to 11 Dec 2026"]
+    assert [m["why"] for m in server.summarize(review)["groups"]["look"] if not m["ref"]] == ["only 0 of 4 highlights found for 4 Dec 2026 to 11 Dec 2026"]
+
+
+@pytest.mark.parametrize("section", ["fixed_income", "equities", "real_estate", "digital_payments", "focus"])
+def test_every_section_sorts_its_messages_by_how_soon_they_need_the_analyst(client, section):
+    from cytonn_weekly.review.figures import Flag
+    from cytonn_weekly.review.model import CoordinatorReview, ReviewItem
+
+    server, c = client
+    day = friday()
+
+    def item(ref, kind, message="m", sources=(), item_kind="table_row"):
+        return ReviewItem(kind=item_kind, ref=ref, status="flagged", detail=[Flag(kind, "table", ref, None, message, sources=list(sources))])
+
+    def two(a, b):
+        return [{"source": "CBK", "normalized": a}, {"source": "the workbook", "normalized": b}]
+
+    items = [item("chart: points of the series", "series_defect"), item("chart: average", "series_defect"),
+             item("log", "sources_disagree", sources=two("31874.15", "31874.00")),
+             item("rate", "sources_disagree", "sources give different figures", two("8.7545", "8.7585")),
+             item("typed", "unsourced"), item("outlook", "carried_forward"), item("figure", "mismatch"), item("row", "missing"),
+             item("range (not available yet)", "not_implemented", item_kind="unavailable_part"), item("chart: not drawn", "stale")]
+    warnings = ["Land: not searched (4 higher-priority pieces already drafted)", "something new the engine says",
+                "interbank: typed as 8.7545%, but the uploaded workbook has 8.7585% (C1). The typed value is used.",
+                "remittances: typed as 426.13337, but the uploaded workbook has 426.12469 (G18). The typed value is used.",
+                "placements: typed as 12%, but the uploaded workbook has 9% (C6). The typed value is used."]
+    blocks = [{"id": "r", "kind": "unavailable", "title": "range", "reason": "none was given"},
+              {"id": "s", "kind": "supplied", "title": "typed text", "body_md": "As at 18th December. redraft"}, {"id": "n", "kind": "narrative", "headline": "A headline."}]
+    review = CoordinatorReview(section={"section": section, "blocks": blocks, "warnings": warnings}, review_items=items)
+    review.period = server.period_of(server.week_of(day))
+    refs = lambda name: [m["ref"] or m["why"].split(":")[0] for m in server.triage.groups(review)[name]]
+    assert refs("fix") == ["outlook", "figure", "row", "chart: not drawn", "range: not written", "typed text"]
+    assert refs("look") == ["chart: average", "rate", "typed", "Pieces the model wrote (1)", "something new the engine says", "placements"]   # an unknown note is never called routine
+    assert refs("info") == ["chart: points of the series", "log", "Land", "interbank", "remittances"]
+
+    items[5].resolve("accept")
+    assert "outlook" in refs("info") and "outlook" not in refs("fix")   # answered, so it no longer waits
+    server.review_store.save_review(review, section=section, db_path=server.DB)
+    got = c.get(f"/api/review/{day}/{section}").json()
+    assert [m["ref"] or m["why"].split(":")[0] for m in got["also"]] == ["typed text", "Pieces the model wrote (1)", "something new the engine says", "placements"]
+    levels = [i["level"] for i in got["flagged"]]
+    assert levels == sorted(levels, key=["fix", "look", "info"].index) and len(levels) == len(items)   # the review starts with what to fix
+
+
+def test_a_chat_command_left_at_the_end_of_typed_text_is_not_printed(client):
+    from wording import without_command
+
+    server, c = client
+    text = "The range is 12.6%-12.8%, guided by the curve as at 18th December 2026."
+    got = c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": text + " redraft"}}).json()
+    assert got["left_out"] == "redraft"
+    assert server.weekly_inputs.read_notes(server.week_of(friday()), server.ROOT)["bidding_range"] == text
+    assert without_command("12.6%-12.8% Draft it.") == ("12.6%-12.8%", "Draft it")
+    for fine in (text, "Investors should keep", "Rates are under review", "redraft"):
+        assert without_command(fine) == (fine, "")
 
 
 @pytest.mark.parametrize("provider, searched", [("bedrock", True), ("local", False)])

@@ -75,7 +75,8 @@ import accounts  # noqa: E402
 import activity  # noqa: E402
 import auto  # noqa: E402
 import edited  # noqa: E402
-from wording import flag_text, plain  # noqa: E402
+import triage  # noqa: E402
+from wording import plain, without_command  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
 from api.scheduler import late_files, missing_sources, sent_files  # noqa: E402
@@ -515,18 +516,10 @@ def to_check(review: Any, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def summarize(review: Any) -> dict[str, Any]:
-    def why(item: Any) -> str:
-        if isinstance(item.detail, list) and item.detail:
-            return flag_text(item.detail[0])
-        return plain(item.detail) if isinstance(item.detail, str) else ""
-
     blocks = review.section.get("blocks", [])
     return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
-            "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
-            "to_check": to_check(review, blocks),
-            "missing": [{"title": b.get("title", ""), "reason": plain(b.get("reason", ""))} for b in blocks if b.get("kind") == "unavailable"],
-            "by": _decided_by(review.run_id) if review.decision else "",
-            "notes": [plain(w) for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
+            "groups": triage.groups(review), "to_check": to_check(review, blocks),
+            "by": _decided_by(review.run_id) if review.decision else ""}
 
 
 def work(d: Draft) -> None:
@@ -899,6 +892,12 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         week = week_of(week_ending)
         body = await request.json()
         changes = {k: body.get(k) for k in ("fields", "tables", "confirm") if body.get(k)}
+        left_out = ""
+        for typed in (body.get("notes") or {}, changes.get("fields") or {}):
+            for key, text in typed.items():
+                if isinstance(text, str):
+                    typed[key], found = without_command(text)
+                    left_out = found or left_out
         for n in NOTE_ASKS["fixed_income"]:   # printed as typed, so a slip such as "560000" would reach the report
             typed = str((body.get("notes") or {}).get(n["key"]) or "").strip()
             if typed and not _PERCENT.search(typed):
@@ -913,7 +912,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             lines = str(exc).splitlines()
             raise refuse(422, card("That value didn't pass my checks", lines[0], lines[1:] + ["Correct it and send it again."],
                                    tone="warn"))
-        return {"ok": True, "placed": place_notes(week, body.get("notes") or {})}
+        return {"ok": True, "placed": place_notes(week, body.get("notes") or {}), "left_out": left_out}
 
     @app.post("/api/snip/{week_ending}/{sector}")
     async def snip(week_ending: str, sector: str, request: Request, filename: str = "") -> dict[str, Any]:
