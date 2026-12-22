@@ -171,22 +171,3 @@ def test_an_assignment_email_links_to_the_section_and_asks_for_no_files(env):
     assert "?section=fixed_income" in bodies["fi@cytonn.com"] and "?section=equities" in bodies["eq@cytonn.com"]
     assert all("workbook" not in body.lower() and "Bulletin" not in body for body in bodies.values())
     assert all("nestaai" not in body and "/overview" not in body for body in bodies.values())
-
-
-def test_fixed_income_waits_for_its_workbook_until_the_cutoff(env, monkeypatch):
-    from datetime import date, datetime
-    from api.scheduler import NAIROBI_TZ
-    from cytonn_weekly.weekly import inputs as weekly_inputs
-    from cytonn_weekly.weekly.week import Week
-    from tests import weekly_helpers as wh
-    _, app, _, _, _ = env
-    scheduler = app.state.auto_scheduler
-    week = Week(date(2026, 12, 4))
-    monkeypatch.setattr(weekly_inputs.WeeklyInputs, "bulletin", property(lambda self: object()))
-    friday_night = datetime(2026, 12, 4, 22, 0, tzinfo=NAIROBI_TZ)
-    dp_at, cutoff = datetime(2026, 12, 5, 0, 15, tzinfo=NAIROBI_TZ), datetime(2026, 12, 5, 8, 0, tzinfo=NAIROBI_TZ)
-    ready = lambda now: scheduler._section_ready("fixed_income", week, now, dp_at, cutoff, force=False)
-    assert ready(friday_night) is False                                  # the bulletin is there, the workbook is not
-    assert ready(cutoff) is True                                         # the cutoff starts it anyway
-    weekly_inputs.store(week, "fi_workbook", wh.fi_workbook_bytes(week), "FI.xlsx", scheduler._deps.root)
-    assert ready(friday_night) is True

@@ -541,7 +541,7 @@ def test_charts_the_tool_cannot_draw_are_asked_for(client):
     assert states("equities")["nasi_pe"] == "uploaded"
 
 
-def test_automatic_work_asks_for_files_drafts_and_tells_the_assigned_analyst(client, tmp_path, monkeypatch):
+def test_automatic_work_asks_for_files_and_tells_the_analyst_when_the_digital_payments_draft_fails(client, tmp_path, monkeypatch):
     from datetime import datetime
 
     import accounts
@@ -573,7 +573,8 @@ def test_automatic_work_asks_for_files_drafts_and_tells_the_assigned_analyst(cli
     monkeypatch.setenv("EXA_API_KEY", "test-key")
     out.clear()
     scheduler.tick(now=datetime(2026, 12, 12, 9, 0, tzinfo=NAIROBI_TZ), force=True)
-    assert any("fixed" in subject.lower() and "failed" in subject.lower() for _, subject in out), out
+    assert any("digital payments" in subject.lower() and "failed" in subject.lower() for _, subject in out), out
+    assert not any("failed" in subject.lower() and "digital payments" not in subject.lower() for _, subject in out), out
     assert server.BUSY.acquire(blocking=False)   # the slot was given back
     server.BUSY.release()
 
@@ -623,7 +624,7 @@ def test_an_automatic_draft_that_works_emails_once_and_is_not_drafted_again(clie
     monkeypatch.setattr(server, "work", works)
     for hour in (9, 10, 11):
         scheduler.tick(now=datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ), force=True)
-    assert "digital_payments" in drafted and len(drafted) == len(set(drafted))   # three looks, each section drafted once
+    assert drafted == ["digital_payments"]   # three looks, one draft, and no other section
     assert len([s for s in out if "Ready for Review: Digital Payments" in s]) == 1
 
 
@@ -713,6 +714,7 @@ def test_the_assignment_email_says_the_draft_is_automatic_only_when_it_is(slug, 
 def test_only_the_sections_the_scheduler_drafts_are_called_automatic(monkeypatch):
     import accounts
     monkeypatch.setattr(accounts, "auto_enabled", lambda: True)
+    monkeypatch.setattr(accounts, "sign_in_on", lambda: True)
     assert [s for s in ("fixed_income", "equities", "real_estate", "digital_payments", "focus") if accounts.drafts_itself(s)] == \
         ["digital_payments"]
     monkeypatch.setattr(accounts, "auto_enabled", lambda: False)
@@ -849,7 +851,6 @@ def _late_week(client, monkeypatch):
 
     monkeypatch.setattr(server.report_sections, "spec_for", lambda report_type, slug, *a: Spec(slug))
     scheduler = auto.build(server, lambda to, subject, body, attachments=(), **_: out.append(subject) or True)
-    monkeypatch.setattr(scheduler, "_probe_bulletin", lambda week: False)
     return server, c, scheduler, drafted, out
 
 
@@ -874,7 +875,7 @@ def _file_in(server, monkeypatch, slug, sha="a" * 64):
 
 
 @pytest.mark.parametrize("slug", ["fixed_income", "equities", "real_estate", "digital_payments"])
-def test_a_file_after_the_cutoff_redrafts_an_untouched_automatic_draft_once(client, monkeypatch, slug):
+def test_a_late_file_redrafts_only_the_section_that_drafts_itself(client, monkeypatch, slug):
     from datetime import datetime
 
     from api.scheduler import NAIROBI_TZ
@@ -884,18 +885,80 @@ def test_a_file_after_the_cutoff_redrafts_an_untouched_automatic_draft_once(clie
     at = lambda hour: datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ)
     scheduler.tick(now=at(8))
     scheduler.tick(now=at(9))
-    assert sorted(drafted) == ["digital_payments", "equities", "fixed_income", "real_estate"]   # once each; Focus needs its topic
+    assert drafted == ["digital_payments"]
+    if slug != "digital_payments":   # the analyst drafted it
+        server.work(_seated(server, slug))
     last = c.get(f"/api/last/2026-12-11/{slug}").json()["result"]
-    assert last["late"] == [] and bool(last["without"]) == (slug != "digital_payments")   # it needs no file from anyone
+    assert last["late"] == [] and last["automatic"] == (slug == "digital_payments")
 
     name = _file_in(server, monkeypatch, slug)
-    assert c.get(f"/api/last/2026-12-11/{slug}").json()["result"]["late"] == [name]
+    assert c.get(f"/api/last/2026-12-11/{slug}").json()["result"]["late"] == [name]   # every section says so
     drafted.clear()
     for hour in (10, 11):
         scheduler.tick(now=at(hour))
-    assert drafted == [slug]   # that section alone, and once
-    assert c.get(f"/api/last/2026-12-11/{slug}").json()["result"]["late"] == []
-    assert len([s for s in out if "Ready for Review" in s]) == 5   # the four at the cutoff, then this one again
+    assert drafted == (["digital_payments"] if slug == "digital_payments" else [])
+    assert len([s for s in out if "Ready for Review" in s]) == (2 if slug == "digital_payments" else 1)
+
+
+def _seated(server, slug, by="Ann"):
+    """A draft an analyst started, holding a seat as the app gives it one."""
+    server.BUSY.acquire()
+    d = server.Draft(id=f"{slug}-1", section=slug, week=server.week_of("2026-12-11"), by=by)
+    server.DRAFTS[d.id] = d
+    return d
+
+
+def test_a_section_drafted_by_hand_is_not_drafted_automatically_that_week(client, monkeypatch):
+    from datetime import datetime
+
+    from api.scheduler import NAIROBI_TZ
+
+    server, c, scheduler, drafted, out = _late_week(client, monkeypatch)
+    server.work(_seated(server, "digital_payments"))
+    drafted.clear()
+    scheduler.tick(now=datetime(2026, 12, 12, 9, 0, tzinfo=NAIROBI_TZ))
+    assert drafted == [] and not [s for s in out if "Ready for Review" in s]
+
+
+def test_the_plan_says_which_section_drafts_itself_and_who_is_emailed(client, monkeypatch, tmp_path):
+    from datetime import datetime
+
+    import accounts
+    import mmf
+    from fastapi.testclient import TestClient
+
+    server, _ = client
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-test-secret-test-secret")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("jane@example.com", "Jane Doe")
+    accounts.make_admin("sam@example.com", "Sam")
+    c = TestClient(server.create_app())
+    c.post("/api/auth/login", json={"email": "jane@example.com", "password": "a-long-password"})
+    week = server.assignment_friday()
+
+    class Clock(datetime):
+        at = datetime(week.year, week.month, week.day, 9, 0, tzinfo=accounts.NAIROBI_TZ)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.at
+
+    monkeypatch.setattr(accounts, "datetime", Clock)
+
+    def noted(ending=week):
+        return {s["slug"]: s["auto"] for s in c.get(f"/api/plan/{ending}").json()["sections"] if s.get("auto")}
+
+    assert noted() == {}   # automatic work is off
+    monkeypatch.setattr(accounts, "auto_enabled", lambda: True)
+    for holder, said in (("jane@example.com", "you"), ("sam@example.com", "Sam")):
+        accounts.auto_store.set_assignments({"digital_payments": holder}, accounts.users_db())
+        got = noted()
+        assert list(got) == ["digital_payments"] and got["digital_payments"]["to"] == [said]
+        assert got["digital_payments"]["when"].startswith("Saturday ") and got["digital_payments"]["when"].endswith("from 00:15")
+    assert noted(week - timedelta(weeks=1)) == {}
+    Clock.at += timedelta(days=1, hours=11)   # Saturday 20:00, after the window
+    assert noted() == {}
 
 
 @pytest.mark.parametrize("touch", ["answered", "edited", "approved", "by an analyst"])
@@ -908,7 +971,7 @@ def test_a_draft_someone_worked_on_is_never_redrafted_by_itself(client, monkeypa
     monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [])
     scheduler.tick(now=datetime(2026, 12, 12, 8, 0, tzinfo=NAIROBI_TZ))
     period = "Week ending 2026-12-11"
-    review = server.review_store.load_latest_review("fixed_income", period=period, db_path=server.DB)
+    review = server.review_store.load_latest_review("digital_payments", period=period, db_path=server.DB)
     if touch == "answered":
         review.review_items[0].resolve("accept")
     elif touch == "edited":
@@ -919,12 +982,12 @@ def test_a_draft_someone_worked_on_is_never_redrafted_by_itself(client, monkeypa
         review.section["drafted_from"]["automatic"] = False
     if touch in ("edited", "by an analyst"):
         review.run_id = None   # both save a new draft, as the app does
-    server.review_store.save_review(review, section="fixed_income", db_path=server.DB)
+    server.review_store.save_review(review, section="digital_payments", db_path=server.DB)
     drafted.clear()
-    name = _file_in(server, monkeypatch, "fixed_income")
+    name = _file_in(server, monkeypatch, "digital_payments")
     scheduler.tick(now=datetime(2026, 12, 12, 9, 0, tzinfo=NAIROBI_TZ))
     assert drafted == []
-    assert c.get("/api/last/2026-12-11/fixed_income").json()["result"]["late"] == [name]   # told, not overruled
+    assert c.get("/api/last/2026-12-11/digital_payments").json()["result"]["late"] == [name]   # told, not overruled
 
 
 def test_a_redraft_that_keeps_failing_stops_at_the_retry_cap(client, monkeypatch):
@@ -936,7 +999,7 @@ def test_a_redraft_that_keeps_failing_stops_at_the_retry_cap(client, monkeypatch
     monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [])
     monkeypatch.setenv("CYTONN_AUTO_MAX_RETRIES", "2")
     scheduler.tick(now=datetime(2026, 12, 12, 8, 0, tzinfo=NAIROBI_TZ))
-    _file_in(server, monkeypatch, "fixed_income")
+    _file_in(server, monkeypatch, "digital_payments")
     tried = []
 
     def broken(d):
@@ -947,10 +1010,10 @@ def test_a_redraft_that_keeps_failing_stops_at_the_retry_cap(client, monkeypatch
     monkeypatch.setattr(server, "work", broken)
     for hour in (9, 10, 11, 12):
         scheduler.tick(now=datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ))
-    assert tried == ["fixed_income"] * 2
+    assert tried == ["digital_payments"] * 2
 
 
-def test_a_figure_typed_after_the_cutoff_redrafts_an_untouched_draft_and_the_draft_itself_does_not_retrigger(client, monkeypatch):
+def test_a_figure_typed_after_a_draft_is_said_in_that_section_only_and_nothing_is_redrafted(client, monkeypatch):
     from datetime import datetime
 
     from api.scheduler import NAIROBI_TZ
@@ -958,16 +1021,14 @@ def test_a_figure_typed_after_the_cutoff_redrafts_an_untouched_draft_and_the_dra
 
     server, c, scheduler, drafted, _ = _late_week(client, monkeypatch)
     monkeypatch.setattr(server.snip_store, "list_snips", lambda week_end, root=None: [])
-    at = lambda hour: datetime(2026, 12, 12, hour, 0, tzinfo=NAIROBI_TZ)
-    scheduler.tick(now=at(8))
-    scheduler.tick(now=at(9))
-    assert drafted.count("fixed_income") == 1
+    for slug in ("fixed_income", "equities"):
+        server.work(_seated(server, slug))
+    drafted.clear()
     analyst.save_form(server.week_of("2026-12-11"), {"fields": {"borrowing_target": "919.36"}}, server.ROOT)
     assert c.get("/api/last/2026-12-11/fixed_income").json()["result"]["late"] == ["typed figures"]
     assert c.get("/api/last/2026-12-11/equities").json()["result"]["late"] == []   # the other section's figures are its own
-    for hour in (10, 11):
-        scheduler.tick(now=at(hour))
-    assert drafted.count("fixed_income") == 2 and drafted.count("equities") == 1
+    scheduler.tick(now=datetime(2026, 12, 12, 10, 0, tzinfo=NAIROBI_TZ))
+    assert drafted == ["digital_payments"]
 
 
 def test_the_engines_wording_is_said_the_way_the_chat_works():

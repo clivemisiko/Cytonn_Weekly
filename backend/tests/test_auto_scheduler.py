@@ -133,7 +133,7 @@ def test_assignments_and_recipient_fallback(env):
         auto_store.set_assignments({"equities": "nobody@cytonn.com"}, db_path)
 
 
-def test_scheduler_probes_window_skips_focus_and_notifies_each_assigned_analyst(env, monkeypatch):
+def test_only_digital_payments_is_drafted_automatically_and_its_analyst_is_told(env, monkeypatch):
     _, app, db_path, sent, _ = env
     _patch_builders(monkeypatch)
     auto_store.set_assignments({
@@ -150,14 +150,10 @@ def test_scheduler_probes_window_skips_focus_and_notifies_each_assigned_analyst(
     assert scheduler.tick(now=thu) == []
     assert sent == []
 
-    # Friday 20:30 EAT: bulletin not live yet, no uploads, DP waits for 00:15 Sat, Focus skips
+    # Friday 20:30 EAT: Digital Payments waits for 00:15 Saturday; no other section is ever queued
     fri_night = datetime(2026, 12, 4, 20, 30, tzinfo=NAIROBI_TZ)
     rows = {r["section"]: r for r in scheduler.tick(now=fri_night)}
-    assert rows["focus"]["status"] == "skipped"
-    assert rows["digital_payments"]["status"] == "pending"
-    assert rows["fixed_income"]["status"] == "pending"
-    assert rows["equities"]["status"] == "pending"
-    assert rows["real_estate"]["status"] == "pending"
+    assert {slug: r["status"] for slug, r in rows.items()} == {"digital_payments": "pending"}
     assert sent == []
 
     # Saturday 00:30 EAT: Digital Payments is ready (post-US close) and notifies only dp@cytonn.com
@@ -169,35 +165,13 @@ def test_scheduler_probes_window_skips_focus_and_notifies_each_assigned_analyst(
     assert "Ready for Review: Digital Payments" in sent[0][1]
     assert "https://weekly.example.test/?section=digital_payments" in sent[0][2]
 
-    # Saturday 08:15 EAT cutoff: Fixed Income, Equities, Real Estate force-start and notify assigned analysts
-    sat_cutoff = datetime(2026, 12, 5, 8, 15, tzinfo=NAIROBI_TZ)
-    scheduler.tick(now=sat_cutoff)
-    _wait_until_settled(app, period, ("fixed_income", "equities", "real_estate"))
-
-    by_section = auto_store.list_auto_runs(WEEKLY, period, db_path)
-    assert by_section["focus"]["status"] == "skipped"
-    for slug in ("fixed_income", "equities", "real_estate", "digital_payments"):
-        assert by_section[slug]["status"] == "finished"
-        assert by_section[slug]["review_id"] is not None
-        assert by_section[slug]["notified_at"] is not None
-
-    # Every non-Focus section notified once; Real Estate fell back to all 3 analysts
-    assert len(sent) == 4
-    recipients_seen = [tuple(item[0]) for item in sent]
-    assert ("dp@cytonn.com",) in recipients_seen
-    assert ("fi@cytonn.com",) in recipients_seen
-    assert ("eq@cytonn.com",) in recipients_seen
-    assert ("fi@cytonn.com", "eq@cytonn.com", "dp@cytonn.com") in recipients_seen
-
-    # Never auto-approved: every saved review still waits for human decision
+    # Later on Saturday: nothing else is drafted, nothing is approved, and nothing is sent twice
+    for hour in (8, 12, 19):
+        scheduler.tick(now=datetime(2026, 12, 5, hour, 15, tzinfo=NAIROBI_TZ))
     saved = latest_runs(db_path, WEEKLY, period)
-    assert set(saved.keys()) == {"fixed_income", "equities", "real_estate", "digital_payments"}
-    for info in saved.values():
-        assert info["decision"] is None
-
-    # Re-running tick() is idempotent: no new drafts and no duplicate emails
-    scheduler.tick(now=sat_cutoff + timedelta(minutes=30))
-    assert len(sent) == 4
+    assert set(saved) == {"digital_payments"} and saved["digital_payments"]["decision"] is None
+    assert set(auto_store.list_auto_runs(WEEKLY, period, db_path)) == {"digital_payments"}
+    assert len([m for m in sent if "Ready for Review" in m[1]]) == 1
 
 
 def test_scheduler_marks_dev_mode_and_retries_failed_runs(env, monkeypatch):
@@ -241,23 +215,22 @@ def test_scheduler_marks_dev_mode_and_retries_failed_runs(env, monkeypatch):
 def test_scheduler_notifies_on_final_failure(env, monkeypatch):
     _, app, db_path, sent, _ = env
     monkeypatch.setenv("CYTONN_AUTO_MAX_RETRIES", "1")
-    auto_store.set_assignments({"equities": "eq@cytonn.com"}, db_path)
-    _patch_builders(monkeypatch, fail_sections={"equities"})
+    auto_store.set_assignments({"digital_payments": "dp@cytonn.com"}, db_path)
+    _patch_builders(monkeypatch, fail_sections={"digital_payments"})
 
     scheduler = app.state.auto_scheduler
     period = "Week ending 2026-12-04"
-    sat_cutoff = datetime(2026, 12, 5, 9, 0, tzinfo=NAIROBI_TZ)
-    scheduler.tick(now=sat_cutoff)
-    _wait_until_settled(app, period, ("equities", "fixed_income", "real_estate", "digital_payments"))
+    scheduler.tick(now=datetime(2026, 12, 5, 9, 0, tzinfo=NAIROBI_TZ))
+    _wait_until_settled(app, period, ("digital_payments",))
 
-    eq_row = auto_store.list_auto_runs(WEEKLY, period, db_path)["equities"]
-    assert eq_row["status"] == "failed"
-    assert eq_row["attempts"] == 1
-    assert eq_row["notified_at"] is not None
+    row = auto_store.list_auto_runs(WEEKLY, period, db_path)["digital_payments"]
+    assert row["status"] == "failed"
+    assert row["attempts"] == 1
+    assert row["notified_at"] is not None
     failures = [item for item in sent if "Auto-Draft Failed" in item[1]]
     assert len(failures) == 1
-    assert failures[0][0] == ["eq@cytonn.com"]
-    assert "synthetic failure for equities" in failures[0][2]
+    assert failures[0][0] == ["dp@cytonn.com"]
+    assert "synthetic failure for digital_payments" in failures[0][2]
 
 
 def test_admin_schedule_routes_require_admin_and_trigger_run_now(env, monkeypatch):
@@ -296,8 +269,8 @@ def test_admin_schedule_routes_require_admin_and_trigger_run_now(env, monkeypatc
     run_res = client.post("/api/admin/schedule/run-now", headers=headers)
     assert run_res.status_code == 200
     period = run_res.json()["period"]
-    _wait_until_settled(app, period, ("fixed_income", "equities", "real_estate", "digital_payments", "focus"))
-    assert len(sent) == 4
+    _wait_until_settled(app, period, ("digital_payments",))
+    assert len(sent) == 1
 
 
 def test_source_gap_alert_goes_out_once_at_the_saturday_check(env):

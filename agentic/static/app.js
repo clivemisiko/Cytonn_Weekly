@@ -412,11 +412,21 @@ function introduce(slug) {
   drawRail(); scoped(slug); beginSegment(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
   if (s.who) thread().append(el("li", {}, banner(s.mine ? `${s.title} is assigned to you this week.` : `${s.who} is assigned ${s.title} this week.`, s.mine)));
+  if (s.auto && !s.drafted) thread().append(el("li", {}, automatic(s)));
   const asks = s.needs.length ? `I need ${s.needs.length > 3 ? plural(s.needs.length, "thing") : s.needs.join(", ")} from you` : s.hint || "I need nothing from you";
   const intro = say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${asks}.`),
     el("p", { class: "muted" }, `I read these myself: ${s.fetches.join("; ")}. ${s.needs.length || s.hint ? "Then I ask for the rest, one card at a time." : "If nothing is missing, it's then ready to draft."} Nothing starts until you send the message below.`));
   suggest(`Start ${title(slug)}`);
   comeBack(slug, intro);
+}
+
+// A section that needs nothing from the analyst drafts itself: says when, who is emailed the file, and how to do it by hand instead.
+function automatic(s) {
+  const to = s.auto.to.length ? `email the Word file to ${s.auto.to.join(", ")}` : "keep it here";
+  return el("div", { class: "card" }, el("h3", {}, `${s.title} drafts itself`),
+    p(`I draft it on ${s.auto.when} and ${to}. It only needs your review.`),
+    p("You can also draft it now. If you do, your draft is the one kept for this week: the automatic draft and its email don't follow."),
+    theirs(s.slug) ? null : el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: () => start(s.slug) }, "Draft it myself now")));
 }
 
 // Drafting carries on when the analyst leaves, so opening the section again shows where it has got to.
@@ -850,6 +860,7 @@ function result(slug, r, back = false) {
   const box = el("div", { class: "card", "data-tour": "result" },
     r.dev ? el("div", { class: "devband" }, "DEV MODE: drafted with the local model. NOT FOR CIRCULATION.") : null,
     el("h3", {}, `${title(slug)} is ${r.decision ? `${r.decision}${r.by ? ` by ${r.by}` : ""}` : back ? "drafted and waiting for your review" : "drafted"}`), tracker(r.decision === "approved" ? 5 : 4),
+    r.automatic && !r.decision ? p("I drafted this one automatically. Say “redraft” to make a new draft yourself.") : null,
     el("div", { class: "stats" },
       el("div", { class: "stat ok" }, el("b", {}, c.clean), "matched their sources"),
       el("div", { class: "stat flag" }, el("b", {}, c.flagged), "flagged for you"),

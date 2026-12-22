@@ -326,13 +326,13 @@ def notify_section_finished(
     period_label = period or "Weekly"
     prefix = "[DEV MODE] " if is_dev else ""
     subject = f"{prefix}[Cytonn Weekly] Ready for Review: {section_title} ({period_label})"
-    draft_file = _draft_attachment(section_slug, review, counts, is_dev)
+    draft_file = _draft_attachment(section_slug, review, is_dev)
     review_url = _section_link(section_slug)
     greeting = _greeting(recipients)
 
     lead = f"The automated draft for {section_title} ({period_label}) is complete and awaiting your review."
     if draft_file is not None:
-        tail = "A Word copy is attached for reference. Final approval must still be completed in the app."
+        tail = "The Word draft is attached. It is not approved yet: please review and approve it in the app."
     else:
         tail = "Please review the items and complete approval in the app."
 
@@ -366,9 +366,9 @@ def notify_section_finished(
     )
 
 
-def _draft_attachment(section_slug: str, review: CoordinatorReview, counts: dict, is_dev: bool) -> Optional[Path]:
-    """The Word draft to attach to the "ready" email: Digital Payments only, with nothing flagged and not a dev draft."""
-    if section_slug != "digital_payments" or is_dev or counts.get("flagged"):
+def _draft_attachment(section_slug: str, review: CoordinatorReview, is_dev: bool) -> Optional[Path]:
+    """The Word draft to attach to the "ready" email: Digital Payments, flagged or not; never a dev draft."""
+    if section_slug != "digital_payments" or is_dev:
         return None
     try:
         from cytonn_weekly.digital_payments import summary

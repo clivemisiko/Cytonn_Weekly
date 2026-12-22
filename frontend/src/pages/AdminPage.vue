@@ -298,7 +298,7 @@ function statusClass(u: AdminUser): string {
               </span>
             </span>
             <span class="text-xs text-muted-foreground">
-              Window ({{ schedule.timezone }}): Fri {{ schedule.start_fri }} → Sat {{ schedule.cutoff_sat }} cutoff (DP ≥ {{ schedule.dp_ready_sat }}), polls every {{ schedule.poll_minutes }} min
+              Window ({{ schedule.timezone }}): Digital Payments drafts itself from Sat {{ schedule.dp_ready_sat }}, polls every {{ schedule.poll_minutes }} min
             </span>
           </div>
         </div>
