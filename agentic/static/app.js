@@ -859,8 +859,9 @@ function result(slug, r, back = false) {
       el("ul", {}, r.missing.map((m) => el("li", {}, el("b", {}, m.title), m.reason ? `: ${m.reason}` : "")))) : null,
     r.notes?.length ? el("details", { open: !back }, el("summary", {}, `What I noticed while drafting (${r.notes.length})`),
       el("ul", {}, r.notes.map((n) => el("li", {}, n)))) : null,
-    r.to_check.length ? el("details", {}, el("summary", {}, "Not auto-verified: read these yourself"),
-      el("ul", {}, r.to_check.map((t) => el("li", {}, t)))) : null,
+    r.to_check.length ? el("details", {}, el("summary", {}, `Check these by eye (${c.not_auto_verified})`),
+      p("They rest on one source: a typed figure, the workbook or a web page. I found nothing separate to confirm them against."),
+      el("ul", {}, r.to_check.map((t) => el("li", {}, el("b", {}, t.part), t.rows.length ? `: ${t.rows.join("; ")}` : t.count > 1 ? `: ${t.count} figures or rows` : "")))) : null,
     el("div", { class: "actions" },
       el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, r.decision === "approved" ? "Download" : "Download unapproved draft")));
   say(box);

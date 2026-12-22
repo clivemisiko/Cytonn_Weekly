@@ -70,7 +70,7 @@ import review_chat  # noqa: E402
 import accounts  # noqa: E402
 import activity  # noqa: E402
 import auto  # noqa: E402
-from wording import plain  # noqa: E402
+from wording import flag_text, plain  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
 from api.scheduler import late_files, missing_sources, sent_files  # noqa: E402
@@ -301,6 +301,20 @@ NOTE_ASKS = {"fixed_income": [
 _PERCENT = re.compile(r"\d\s*%")
 
 
+def redemption_rows(week: Week, given: dict[str, Any], by: str) -> dict[str, Any]:
+    """The week's typed bond redemptions with this one added.  Its day comes from the draft that asked for it, so it can't be mistyped."""
+    bond = history_weekly.bond_subject(str(given.get("bond") or ""))
+    review = review_store.load_latest_review("fixed_income", report_type=WEEKLY, period=period_of(week), db_path=DB)
+    owed = {history_weekly.bond_subject(b): day for b, day in (review_chat.maturities(review) if review else {}).items()}
+    if bond not in owed:
+        raise refuse(422, card("I'm not waiting for a redemption on that bond", f"The latest draft has no unanswered maturity for “{bond[:40]}”.",
+                               [f"I'm waiting for: {', '.join(owed)}." if owed else "Nothing is owed for this week."], tone="warn"))
+    kept = [r for r in analyst.read_form(week, ROOT)["tables"].get("borrowing_redemptions") or []
+            if (r["date"], history_weekly.bond_subject(r["bond"])) != (owed[bond], bond)]
+    return {"rows": kept + [{"date": owed[bond], "bond": bond, "amount": str(given.get("amount") or ""), "source": "NSE Implied Yields sheet, typed in the chat",
+                             "confirmed_by": by or "Analyst", "confirmed_on": date.today().isoformat()}]}
+
+
 def asks_for(section: str, week: Week) -> dict[str, Any]:
     """What I still need from the analyst for this section and week, in the order I ask it: uploads, then values carried from
     last week to confirm, then what is typed, then the optional extras."""
@@ -449,16 +463,26 @@ def keep_download(section: str, week: Week, path: Path) -> None:
                     (key, section, week.ending.isoformat(), path.name, ", ".join(r[0] for r in rows)))
 
 
+def to_check(review: Any, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What nothing independent confirms, gathered under the part it belongs to, so a 34-row table is one line and not 34."""
+    titles = sorted((b.get("title") or "" for b in blocks), key=len, reverse=True)
+    parts: dict[str, list[str]] = {}
+    for ref in (i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED):
+        title = next((t for t in titles if t and ref.startswith(t + ": ")), ref.partition(": ")[0])
+        parts.setdefault(title, []).append(ref[len(title) + 2:])
+    return [{"part": t, "count": len(rows), "rows": [r for r in rows if r] if len(rows) <= 5 else []} for t, rows in parts.items()]
+
+
 def summarize(review: Any) -> dict[str, Any]:
     def why(item: Any) -> str:
         if isinstance(item.detail, list) and item.detail:
-            return plain(getattr(item.detail[0], "message", ""))
+            return flag_text(item.detail[0])
         return plain(item.detail) if isinstance(item.detail, str) else ""
 
     blocks = review.section.get("blocks", [])
     return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
             "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
-            "to_check": [i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED][:15],
+            "to_check": to_check(review, blocks),
             "missing": [{"title": b.get("title", ""), "reason": plain(b.get("reason", ""))} for b in blocks if b.get("kind") == "unavailable"],
             "by": _decided_by(review.run_id) if review.decision else "",
             "notes": [plain(w) for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
@@ -769,6 +793,8 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         week = week_of(week_ending)
         body = await request.json()
         changes = {k: body.get(k) for k in ("fields", "tables", "confirm") if body.get(k)}
+        if body.get("redemption"):
+            changes["tables"] = {**(changes.get("tables") or {}), "borrowing_redemptions": redemption_rows(week, body["redemption"], accounts.user_name(request))}
         for n in NOTE_ASKS["fixed_income"]:   # printed as typed, so a slip such as "560000" would reach the report
             typed = str((body.get("notes") or {}).get(n["key"]) or "").strip()
             if typed and not _PERCENT.search(typed):

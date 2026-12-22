@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from cytonn_weekly.weekly.week import day_text
 
@@ -25,6 +27,8 @@ _SWAPS = [(re.compile(p), r) for p, r in (
     (r"\b\w+ is (-?[\d.,]*\d) in (.+?) but (-?[\d.,]*\d) in (.+?); a human call is needed on which to use",
      r"\2 says \1, but \4 says \3. Please decide which is right"),
     (r"a human call is needed on which to use", "please decide which is right"),
+    (r"\((?P<bond>[^()\s]+)\): no redemption on any release and none typed\. (.+?), under \"Other bond redemptions\"",
+     r"(\g<bond>): no redemption on any release and none typed. \2. Send it like this: “redemption \g<bond>: ” and the amount in Kshs mn"),
     (r"analyst input typed on the weekly form", "the figure typed here"),
     (r"analyst input from Fixed income workbook", "the fixed income workbook"),
     (r"analyst input from Equities workbook", "the equities workbook"),
@@ -37,6 +41,22 @@ def _day(m: re.Match[str]) -> str:
         return day_text(date.fromisoformat(m.group()))
     except ValueError:
         return m.group()
+
+
+def flag_text(flag: Any) -> str:
+    """A flag's reason.  Two sources that differ are named with their figures, so the analyst can choose without opening anything."""
+    if "sources give different figures" in flag.message and len(flag.sources) > 1:
+        used, *others = flag.sources
+        return plain("; ".join([f"I used {_figure(used)} from {used['source']}"] + [f"{o['source']} says {_figure(o)}" for o in others])
+                     + ". Keep mine, or mark it as needing fixing")
+    return plain(flag.message)
+
+
+def _figure(source: dict[str, Any]) -> str:
+    try:
+        return f"{Decimal(str(source['normalized']).replace(',', '')):,}"
+    except InvalidOperation:
+        return str(source["normalized"])
 
 
 def plain(text: str) -> str:

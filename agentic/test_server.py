@@ -8,6 +8,7 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1058,3 +1059,47 @@ def test_the_charts_earlier_weeks_are_loaded_once_and_a_failure_never_stops_the_
     asked.clear()
     server.fill_chart_history(week)
     assert len(asked) == 1   # the T-bill results are in; only the reserves are tried again
+
+
+def test_the_draft_reads_the_history_this_app_loaded(client, monkeypatch):
+    from cytonn_weekly.fixed_income import weekly
+
+    server, _ = client
+    given = {}
+    monkeypatch.setattr(weekly, "build_fixed_income_review", lambda *a, **k: given.update(k))
+    ctx = server.DraftContext(report_type=server.WEEKLY, period="", db_path=server.DB, week_ending=server.week_of(friday()).ending)
+    server.report_sections.spec_for(server.WEEKLY, "fixed_income").build(ctx)
+    assert given["history_db"] == server.DB   # not the main tool's store, which the assistant never fills
+
+
+def test_a_bond_maturity_is_answered_with_the_amount_alone(client, monkeypatch):
+    server, c = client
+    item = SimpleNamespace(ref="Net domestic borrowing log: 2026-10-12 IFB1/2014/12 maturity", status=server.FLAGGED)
+    monkeypatch.setattr(server.review_store, "load_latest_review", lambda *a, **k: SimpleNamespace(review_items=[item]))
+    send = lambda bond, amount: c.post(f"/api/form/{friday()}", json={"redemption": {"bond": bond, "amount": amount}})
+    assert send("XYZ1/2099/001", "5000").status_code == 422
+    assert send("ifb1/2014/12", "lots").status_code == 422
+    assert send("ifb1/2014/12", "15,000").status_code == 200 and send("IFB1/2014/12", "16,631.48").status_code == 200
+    rows = server.analyst.read_form(server.week_of(friday()), server.ROOT)["tables"]["borrowing_redemptions"]
+    assert [(r["date"], r["bond"], r["amount"]) for r in rows] == [("2026-10-12", "IFB1/2014/12", "16631.48")]
+
+
+def test_sources_that_differ_are_named_with_their_figures():
+    from wording import flag_text, plain
+
+    flag = SimpleNamespace(message="redemptions_kes_m: sources give different figures at 2dp; a human call is needed on which to use",
+                           sources=[{"source": "CBK results", "normalized": "31874.15"}, {"source": "CBK's notice", "normalized": "31874.00"}])
+    assert flag_text(flag) == "I used 31,874.15 from CBK results; CBK's notice says 31,874.00. Keep mine, or mark it as needing fixing"
+    from cytonn_weekly.fixed_income import net_borrowing
+    said = plain(net_borrowing.maturity_message("2026-10-12", "IFB1/2014/12", 15420.55))
+    assert "“redemption IFB1/2014/12: ”" in said and "Other bond redemptions" not in said
+
+
+@pytest.mark.parametrize("section", ["fixed_income", "equities", "real_estate", "digital_payments", "focus"])
+def test_what_to_check_by_eye_is_gathered_by_part(client, section):
+    server, _ = client
+    refs = [f"Funds: as published: Fund {n}" for n in range(34)] + ["Liquidity: Rate (8.8%)", "A highlight"]
+    review = SimpleNamespace(review_items=[SimpleNamespace(ref=r, status=server.NOT_AUTO_VERIFIED) for r in refs], section={"section": section})
+    assert server.to_check(review, [{"title": "Funds: as published"}]) == [
+        {"part": "Funds: as published", "count": 34, "rows": []}, {"part": "Liquidity", "count": 1, "rows": ["Rate (8.8%)"]},
+        {"part": "A highlight", "count": 1, "rows": []}]
