@@ -65,6 +65,26 @@ def test_an_invite_uses_the_same_settings(catcher, monkeypatch):
     assert sent == [(["new@cytonn.com"], "Subject", "Body")]
 
 
+@pytest.mark.parametrize("send, wording", [
+    (auth._send_invite, ("This link is single-use. If it has expired, ask your admin to resend it.",)),
+    (auth._send_reset, ("A password reset was requested", "If you did not request this, ignore this email.")),
+])
+def test_the_password_emails_are_styled_with_a_plain_text_fallback(catcher, monkeypatch, send, wording):
+    class Now:
+        def __init__(self, target, args, kwargs, daemon):
+            self.start = lambda: target(*args, **kwargs)
+
+    monkeypatch.setattr(auth.threading, "Thread", Now)
+    send("new@cytonn.com", "Ann <b>", "tok-1_x", "https://weekly.cytonn.test")
+    msg = FakeSmtp.made[0].messages[0]
+    parts = {p.get_content_type(): p.get_content() for p in msg.walk() if not p.is_multipart()}
+    link = "https://weekly.cytonn.test/set-password?token=tok-1_x"
+    assert link in parts["text/plain"] and "Hi Ann <b>," in parts["text/plain"]
+    assert f'href="{link}"' in parts["text/html"] and "Hi Ann &lt;b&gt;," in parts["text/html"]
+    for words in wording:
+        assert words in parts["text/plain"] and words in parts["text/html"]
+
+
 def test_the_catcher_switch_is_refused_for_a_real_server(monkeypatch):
     monkeypatch.setenv("CYTONN_SMTP_HOST", "smtp.office365.com")
     monkeypatch.setenv("CYTONN_SMTP_CATCHER", "1")
