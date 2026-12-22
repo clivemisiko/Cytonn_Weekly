@@ -653,6 +653,9 @@ async function sendFiles(a, files) {
   if (await refreshAsks(still)) nextAsk();
 }
 
+// A chat command caught at the end of text that prints as typed ("...on 18th December. redraft") is dropped, and said.
+const leftOut = (saved) => saved.left_out ? ` I left out “${saved.left_out}” at the end, as that reads as an instruction to me.` : "";
+
 async function saveForm(changes, done) {
   const still = current();
   let saved;
@@ -660,7 +663,7 @@ async function saveForm(changes, done) {
     saved = await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(changes) });
   } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
-  say(p(`${done}${saved.placed ? " It is in the draft now." : ""}`));
+  say(p(`${done}${saved.placed ? " It is in the draft now." : ""}${leftOut(saved)}`));
   if (await refreshAsks(still)) nextAsk();
 }
 
@@ -862,6 +865,9 @@ function watch(id, slug, resumed = false) {
 function stopPoll() { clearInterval(S.poll); clearInterval(S.clock); S.poll = S.clock = null; }
 const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 
+const messages = (name, rows, open, note = "") => rows.length ? el("details", { open }, el("summary", {}, `${name} (${rows.length})`), note ? p(note) : null,
+  el("ul", {}, rows.map((m) => el("li", {}, m.ref ? el("b", {}, m.ref) : null, m.ref && m.why ? ": " : "", m.why)))) : null;
+
 function result(slug, r, back = false) {
   const c = r.counts;
   const href = `/api/download/${S.week}/${slug}`;
@@ -873,16 +879,13 @@ function result(slug, r, back = false) {
     r.automatic && !r.decision ? p("I drafted this one automatically. Say “redraft” to make a new draft yourself.") : null,
     el("div", { class: "stats" },
       el("div", { class: "stat ok" }, el("b", {}, c.clean), "matched their sources"),
-      el("div", { class: "stat flag" }, el("b", {}, c.flagged), "flagged for you"),
-      el("div", { class: "stat eye" }, el("b", {}, c.not_auto_verified), "to check by eye")),
-    r.flagged.length ? el("details", {}, el("summary", {}, "What I flagged"),
-      el("ul", {}, r.flagged.map((f) => el("li", {}, el("b", {}, f.ref), f.why ? `: ${f.why}` : "")))) : null,
-    r.missing.length ? el("details", {}, el("summary", {}, `Parts I couldn't write (${r.missing.length})`),
-      el("ul", {}, r.missing.map((m) => el("li", {}, el("b", {}, m.title), m.reason ? `: ${m.reason}` : "")))) : null,
-    r.notes?.length ? el("details", { open: !back }, el("summary", {}, `What I noticed while drafting (${r.notes.length})`),
-      el("ul", {}, r.notes.map((n) => el("li", {}, n)))) : null,
-    r.to_check.length ? el("details", {}, el("summary", {}, `Check these by eye (${c.not_auto_verified})`),
-      p("They rest on one source: a typed figure, the workbook or a web page. I found nothing separate to confirm them against."),
+      el("div", { class: "stat flag" }, el("b", {}, r.groups.fix.length), "to fix before approving"),
+      el("div", { class: "stat eye" }, el("b", {}, r.groups.look.length), "for a quick look")),
+    messages("Fix before approving", r.groups.fix, !r.decision),
+    messages("Quick look", r.groups.look, !r.decision),
+    messages("For information", r.groups.info, false, "Nothing to do here. These are routine, or already answered."),
+    r.to_check.length ? el("details", {}, el("summary", {}, `Figures with one source (${c.not_auto_verified})`),
+      p("Nothing is wrong with these. Each rests on a typed figure, the workbook or a web page, with nothing separate to confirm it against, so spot-check the main ones."),
       el("ul", {}, r.to_check.map((t) => el("li", {}, el("b", {}, t.part), t.rows.length ? `: ${t.rows.join("; ")}` : t.count > 1 ? `: ${t.count} figures or rows` : "")))) : null,
     r.final ? versionIn(r.final) : null,
     el("div", { class: "actions" },
@@ -901,7 +904,7 @@ function result(slug, r, back = false) {
   if (S.all) say(p("That's every section drafted. Say “download the whole report” for all of them in one Word file."));
   if (r.decision) return say(p(r.decision === "approved" ? "Nothing is left to do here. Say “redraft” only if something has changed." : "Say “redraft” when you want a new one."));
   const review = () => {
-    say(p(`Shall we go through it? Send “Review” and I'll take you through the flagged items, then you approve or reject.${back ? " To send a chart I couldn't draw, say “add charts”." : ""}`));
+    say(p(`Shall we go through it? Send “Review” and I'll take you through what needs you, most urgent first, then you approve or reject.${back ? " To send a chart I couldn't draw, say “add charts”." : ""}`));
     suggest("Review");
   };
   if (back) review(); else chartAsk(slug, new Set(), review);   // one question at a time: the charts, then the review

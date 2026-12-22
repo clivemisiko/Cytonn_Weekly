@@ -11,7 +11,8 @@ from cytonn_weekly.review.blocks import UNAVAILABLE_PART
 from cytonn_weekly.review.model import ACCEPT, APPROVED, FIX_NEEDED, FLAGGED, NOT_AUTO_VERIFIED, REJECTED
 from cytonn_weekly.weekly import sentence_edit
 
-from wording import flag_text, plain
+import triage
+from wording import flag_text, plain, without_command
 
 
 def view(review: Any) -> dict[str, Any]:
@@ -25,11 +26,16 @@ def view(review: Any) -> dict[str, Any]:
         if i.kind in ("claim", "highlight_claim") and sentence_edit.can_remove_finding(review, n):
             can.append("drop")
         text = (i.context or {}).get("text", "")
-        return {"index": n, "undrawn": i.ref.endswith(": not drawn"), "ref": i.ref, "status": i.status, "why": why, "resolution": i.resolution, "can": can,
+        return {"index": n, "level": triage.level(i), "undrawn": i.ref.endswith(": not drawn"), "ref": i.ref, "status": i.status, "why": why, "resolution": i.resolution, "can": can,
                 "text": plain(text) if i.kind == UNAVAILABLE_PART else text, "quote": (i.context or {}).get("cited_text", ""), "url": (i.context or {}).get("url", "")}
 
     items = [shown(n, i) for n, i in enumerate(review.review_items)]
-    return {"run_id": review.run_id, "decision": review.decision, "flagged": [i for i in items if i["status"] == FLAGGED],
+    flagged = sorted((i for i in items if i["status"] == FLAGGED), key=lambda i: triage.LEVELS.index(i["level"]))
+    asked, rows = {i["ref"] for i in flagged}, triage.groups(review)
+    # on the result card but with no item to answer, so the review names them before it starts
+    also = [{**m, "level": level} for level in (triage.FIX, triage.LOOK) for m in rows[level]
+            if m["ref"] not in asked and not m["ref"].endswith(": not written")]
+    return {"run_id": review.run_id, "decision": review.decision, "flagged": flagged, "also": also,
             "unverified": [i for i in items if i["status"] == NOT_AUTO_VERIFIED]}
 
 
@@ -71,6 +77,9 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
         body = await request.json()
         review = open_review(week_ending, section, body.get("run_id"))
         n, action, text = body.get("index"), body.get("action"), str(body.get("text") or "").strip()
+        left_out = ""
+        if action == "change":
+            text, left_out = without_command(text)
         if not isinstance(n, int) or not 0 <= n < len(review.review_items):
             raise refuse(422, card("I can't find that item", "It isn't in this draft.", ["Say “review” to start again."], tone="warn"))
         item = view(review)
@@ -94,7 +103,7 @@ def register(app: Any, card: Callable[..., dict], refuse: Callable[..., Exceptio
                                        ["Say “keep”, or “needs fixing” with a note."], tone="warn"))
         except sentence_edit.SentenceError as exc:
             raise refuse(422, card("I couldn't make that change", str(exc), ["Try the wording again, or keep it."], tone="warn"))
-        return view(review)
+        return {**view(review), "left_out": left_out}
 
     @app.post("/api/review/{week_ending}/{section}/decide")
     async def decide(week_ending: str, section: str, request: Request) -> dict[str, Any]:
