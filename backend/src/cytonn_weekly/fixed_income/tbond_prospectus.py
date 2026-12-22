@@ -3,8 +3,9 @@
 CBK's treasury bonds page (cbk_auctions.TBOND_LISTING) links one PDF per offer under
 "treasury_bonds_prospectuses".  A one-bond prospectus (checked on the re-opening of FXD1/2020/015, offered 26 Nov to 9 Dec
 2026) prints a block of labelled lines: issue number, tenor with the years left to maturity, coupon, withholding tax,
-maturity date, period of sale, auction and settlement dates, and the amount.  A prospectus for several bonds (a tap sale
-of two issues, say) is not read: it is returned with an ``error`` so the part says so, not guessed from a different layout.
+maturity date, period of sale, auction and settlement dates, and the amount.  A prospectus for several bonds prints the
+same lines with one value per bond, in the order of the issue numbers (checked on seven of September 2026 to January 2027
+and on the August 2026 infrastructure bonds).  A switch auction's prospectus is refused.
 
 The week's prospectus is the one whose period of sale opens in that week (Monday to Friday).  The file name carries the
 settlement date, not the day the offer opened, so the newest few files are read and the dates come from inside them.
@@ -36,7 +37,7 @@ _ROWS_PER_CALL = 100
 NEWEST_FILES = 6   # how many of the listing's newest prospectuses are read to find the week's
 
 _CODE = re.compile(r"[A-Z]{3}\d/\d{4}/\d{1,3}")
-_DATE = r"(\d{1,2}-[A-Za-z]{3}-\d{4})"
+_DATE = r"(\d{1,2})-([A-Za-z]{3,9})[- ](\d{4})"   # "15-Dec-2026", and "30-July 2026" as the August 2026 file prints it
 
 
 def _line(text: str, label: str) -> Optional[str]:
@@ -45,43 +46,65 @@ def _line(text: str, label: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+def _days(text: Optional[str]) -> list[date]:
+    return [datetime.strptime(f"{d}-{m[:3]}-{y}", "%d-%b-%Y").date() for d, m, y in re.findall(_DATE, text or "")]
+
+
 def _day(text: Optional[str]) -> Optional[date]:
-    m = re.search(_DATE, text or "")
-    return datetime.strptime(m.group(1), "%d-%b-%Y").date() if m else None
+    return next(iter(_days(text)), None)
+
+
+def _numbers(text: Optional[str]) -> list[float]:
+    return [float(n) for n in re.findall(r"\d+(?:\.\d+)?", text or "")]
 
 
 def parse_prospectus(text: str) -> dict[str, Any]:
-    """The terms of a one-bond prospectus.  Raises ValueError for one that is not a one-bond prospectus or lacks a term."""
-    head = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    """The terms of a prospectus: the offer's, and each bond's under ``bonds`` in the order printed.  A one-bond
+    prospectus has its bond's terms at the top level too.  Raises ValueError for a switch auction, for a file that is not
+    a prospectus and for one that lacks a term or does not print one for every bond."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    # Some files print a stray page number above the title ("5"); nothing longer is stepped over.
+    head = lines[1] if len(lines) > 1 and lines[0].isdigit() else next(iter(lines), "")
     if not head.upper().startswith("PROSPECTUS"):
         raise ValueError(f"the file does not open as a prospectus (it opens: {head[:60]!r})")
+    if "SWITCH" in head.upper():
+        raise ValueError("it is a switch auction, an exchange of one bond for another, which this part does not cover")
     codes = _CODE.findall(_line(text, r"ISSUE NUMBER\s*\(S\)") or "")
-    if len(codes) != 1:
-        raise ValueError(f"it lists {len(codes)} bonds; only a prospectus for one bond is read")
-    tenor = _line(text, "TENOR") or ""
-    years = re.search(r"\(([\d.]+)\s*years", tenor, flags=re.I)
-    coupon = re.search(r"[\d.]+", _line(text, r"COUPON RATES?") or "")
-    tax = re.search(r"[\d.]+", _line(text, "WITHHOLDING TAX") or "")
+    if not codes:
+        raise ValueError("no bond's issue number could be read")
+    # The years to maturity sit on the TENOR line or wrap onto the next, but always above the coupons.
+    years = [float(y) for y in re.findall(r"\(([\d.]+)\s*years", re.split(r"^\s*COUPON", text, flags=re.M | re.I)[0], flags=re.I)]
+    coupons = _numbers(_line(text, r"COUPON RATES?(?:\s*\(%\))?"))
+    taxes = _numbers(_line(text, r"WITHHOLDING TAX(?:\s*\(%\))?"))
     amount = re.search(r"([\d.,]+)\s*(billion|million)", _line(text, "AMOUNT") or "", flags=re.I)
-    sale = re.findall(_DATE, _line(text, "PERIOD OF SALE") or "")
+    sale = _days(_line(text, "PERIOD OF SALE"))
+    one = len(codes) == 1
+    tenor = re.search(r"(\d+)\s*YEAR", head, flags=re.I)
+    bonds = [{
+        "issue": code,
+        "years_to_maturity": years[n] if len(years) == len(codes) else None,
+        "tenor_years": (int(tenor.group(1)) if tenor else None) if one else int(code.rsplit("/", 1)[1]),
+        "coupon_pct": coupons[n] if len(coupons) == len(codes) else None,
+        "withholding_tax_pct": taxes[n] if len(taxes) == len(codes) else None,
+    } for n, code in enumerate(codes)]
     out: dict[str, Any] = {
-        "issue": codes[0],
+        **(bonds[0] if one else {}),
+        "issue": ", ".join(codes),
+        "bonds": bonds,
         "kind": "reopening" if "RE-OPEN" in head.upper() else "tap" if "TAP" in head.upper() else "new issue",
         "title": head,
-        "years_to_maturity": float(years.group(1)) if years else None,
-        "tenor_years": int(m.group(1)) if (m := re.search(r"(\d+)\s*YEAR", head, flags=re.I)) else None,
-        "coupon_pct": float(coupon.group(0)) if coupon else None,
-        "withholding_tax_pct": float(tax.group(0)) if tax else None,
-        "maturity_date": _day(_line(text, "MATURITY DATES?")),
-        "sale_start": datetime.strptime(sale[0], "%d-%b-%Y").date() if len(sale) == 2 else None,
-        "sale_end": datetime.strptime(sale[1], "%d-%b-%Y").date() if len(sale) == 2 else None,
+        "fixed_coupon": "FIXED COUPON" in " ".join(lines[:4]).upper(),
+        "purpose": _line(text, "PURPOSE"),
+        "maturity_date": _day(_line(text, "MATURITY DATES?")) if one else None,
+        "sale_start": sale[0] if len(sale) == 2 else None,
+        "sale_end": sale[1] if len(sale) == 2 else None,
         "auction_date": _day(_line(text, "AUCTION DATE")),
         "settlement_date": _day(_line(text, "SETTLEMENT DATE")),
         "amount_bn": (float(amount.group(1).replace(",", "")) / (1 if amount.group(2).lower() == "billion" else 1000)
                       if amount else None),
     }
-    missing = [k for k in ("years_to_maturity", "coupon_pct", "sale_start", "auction_date", "settlement_date", "amount_bn")
-               if out[k] is None]
+    missing = [k for k in ("years_to_maturity", "coupon_pct") if any(b[k] is None for b in bonds)]
+    missing += [k for k in ("sale_start", "auction_date", "settlement_date", "amount_bn") if out[k] is None]
     if missing:
         raise ValueError("a term could not be read: " + ", ".join(missing))
     return out

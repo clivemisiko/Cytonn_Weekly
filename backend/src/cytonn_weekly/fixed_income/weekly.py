@@ -795,6 +795,31 @@ PROSPECTUS_TITLE = "T-Bond prospectus"
 _OFFER = {"reopening": "re-opening", "tap": "tap sale", "new issue": "new issue"}
 
 
+def _several_bonds_text(p: dict[str, Any], src: str, figs: Figures) -> str:
+    """An offer of several bonds, worded as #50.2026 prints it (p. 5): "announced the reopening of the 15-year, 20-year and
+    30-year fixed coupon Treasury bonds, ..., seeking to raise Kshs 70.0 bn for budgetary support. ..." """
+    amount = figs.add("amount_bn", "Amount on offer (Kshs bn)", PLAIN, 1, {"amount": published(p["amount_bn"], src)})
+    tenors, terms = [], []
+    for i, b in enumerate(p["bonds"], 1):
+        code = b["issue"]
+        if b["tenor_years"] not in [t for t, _ in tenors]:   # two 30-year bonds are "the 30-year ... bonds"
+            tenors.append((b["tenor_years"], figs.add(f"tenor_years_{i}", f"{code} tenor (years)", PLAIN, 0,
+                                                      {"tenor": published(b["tenor_years"], src)}) + "-year"))
+        coupon = figs.add(f"coupon_{i}", f"{code} coupon rate", PLAIN_PCT, 1, {"coupon": published(b["coupon_pct"], src)})
+        years = figs.add(f"years_to_maturity_{i}", f"{code} years to maturity", PLAIN, 1,
+                         {"years": published(b["years_to_maturity"], src)})
+        terms.append(f"{code} has a {'fixed ' if p.get('fixed_coupon') else ''}coupon rate of {coupon} and a remaining tenor of "
+                     f"{years} years to maturity")
+    purpose = re.sub(r"^for\s+", "", (p.get("purpose") or "").strip().rstrip("."), flags=re.I)
+    offer = {"reopening": "reopening", "tap": "tap sale", "new issue": "issue"}[p["kind"]]
+    return (f"During the week, the Central Bank of Kenya announced the {offer} of the {join_names([t for _, t in tenors])} "
+            f"{'fixed coupon ' if p.get('fixed_coupon') else ''}Treasury bonds, {join_names([b['issue'] for b in p['bonds']])}, "
+            f"seeking to raise Kshs {amount} bn{f' for {purpose[0].lower()}{purpose[1:].lower()}' if purpose else ''}. "
+            f"{join_names(terms)}. The period of sale opened on {ordinal(p['sale_start'])} and closes on {ordinal(p['sale_end'])}, "
+            f"with the auction and settlement dates set for {ordinal(p['auction_date'])} and {ordinal(p['settlement_date'])}, "
+            "respectively.")
+
+
 def prospectus_blocks(fetched: Optional[dict[str, Any]], problems: list[str]) -> list[dict[str, Any]]:
     """One checked paragraph per prospectus whose period of sale opened this week; none when CBK published none.
 
@@ -810,6 +835,11 @@ def prospectus_blocks(fetched: Optional[dict[str, Any]], problems: list[str]) ->
     for n, p in enumerate(fetched.get("prospectuses", [])):
         src = f"CBK Treasury bond prospectus, {p['issue']}"
         figs = Figures()
+        block_id = "tbond_prospectus" if n == 0 else f"tbond_prospectus_{n + 1}"
+        if len(p.get("bonds") or []) > 1:
+            blocks.append(computed_block(block_id, PROSPECTUS_TITLE, _several_bonds_text(p, src, figs), figs.items,
+                                         sources=[{"name": src, "url": p.get("url")}]))
+            continue
         years = figs.add("years_to_maturity", "Years to maturity", PLAIN, 1, {"years": published(p["years_to_maturity"], src)})
         coupon = figs.add("coupon", "Coupon rate", PLAIN_PCT, 1, {"coupon": published(p["coupon_pct"], src)})
         amount = figs.add("amount_bn", "Amount on offer (Kshs bn)", PLAIN, 1, {"amount": published(p["amount_bn"], src)})
@@ -823,8 +853,7 @@ def prospectus_blocks(fetched: Optional[dict[str, Any]], problems: list[str]) ->
                 f"auction on {ordinal(p['auction_date'])} and settlement on {ordinal(p['settlement_date'])}.")
         if tax is not None:
             text += f" The bond attracts a withholding tax of {tax}."
-        blocks.append(computed_block("tbond_prospectus" if n == 0 else f"tbond_prospectus_{n + 1}", PROSPECTUS_TITLE, text,
-                                     figs.items, sources=[{"name": src, "url": p.get("url")}]))
+        blocks.append(computed_block(block_id, PROSPECTUS_TITLE, text, figs.items, sources=[{"name": src, "url": p.get("url")}]))
     return blocks
 
 
@@ -859,6 +888,10 @@ def bidding_range_block(inputs: WeeklyInputs, bonds: list[dict[str, Any]]) -> di
                 + (f", interpolated at each bond's remaining tenor: {'; '.join(context)}." if context
                    else ": no bond with a known remaining tenor was auctioned this week."))
     text = inputs.notes.get("bidding_range")
+    if text and not re.search(r"\d\s*%", text):   # a slip saved before the form refused it ("560000") must not be printed
+        return unavailable_block(
+            "bidding_range", title, f"What was entered (\"{text[:80]}\") has no percentage in it, so it is not printed as a bidding range." + note,
+            "Type the analysts' range, with its percentages, under \"This week's inputs\" on the start screen and draft again.")
     if text:
         block = supplied_block("bidding_range", title, text)
         block["context"] = note.strip()
@@ -1056,9 +1089,12 @@ def liquidity_block(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
                             {k: rate_in[k] for k in last_names}, ["mean", *last_names])
         text.append(f"During the week, liquidity in the money markets {direction(change, 'tightened', 'eased', 'was unchanged')} "
                     f"with the average interbank rate {direction(change, 'increasing', 'decreasing', 'unchanged')}"
-                    + (f" by {bps} to {rate} from {was_rate} recorded the previous week" if change else f" at {rate}")
+                    + (f" at {rate}" if not change
+                       # as #50.2026 words a move too small to show ("by 0.3 bps to remain relatively unchanged at 8.75%")
+                       else f" by {bps} to remain relatively unchanged at {rate}" if rate == was_rate
+                       else f" by {bps} to {rate} from {was_rate} recorded the previous week")
                     + f"{cause}.")
-        if not change:
+        if not change or rate == was_rate:
             figs.hide("rate_last")
     else:
         kesonia = figs.add("kesonia", "KESONIA, weekly average", PLAIN_PCT, 2, {"kesonia": published(this_week["kesonia"], src)})
@@ -1514,11 +1550,17 @@ def shilling_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
                        "above the statutory requirement of maintaining at least 4.0-months of import cover and above the EAC "
                        "region's convergence criteria of 4.5-months of import cover")
         change = figs.add("reserves_change", "Forex reserves, change over the week", PLAIN_PCT, 1, usd, pct_change("reserves", "previous"))
-        before = figs.add("previous_reserves", "Forex reserves, previous week (USD bn)", PLAIN, 1, {"previous": usd["previous"]},
+        now_level, places = level, 1
+        if round_half_up(earlier["usd_mn"] / 1000, 1) == round_half_up(latest["usd_mn"] / 1000, 1):
+            # "USD 13.51 bn from USD 13.54 bn", as #50.2026 prints it when one decimal shows no move
+            places = 2
+            now_level = figs.add("reserves_2dp", "Forex reserves (USD bn, two decimals)", PLAIN, 2, {"reserves": usd["reserves"]},
+                                 ["div", "reserves", 1000])
+        before = figs.add("previous_reserves", "Forex reserves, previous week (USD bn)", PLAIN, places, {"previous": usd["previous"]},
                           ["div", "previous", 1000])
         moved = figs.value("reserves_change")
         reserves_text = (f"Kenya's forex reserves {direction(moved, 'increased', 'decreased', 'were unchanged')} by {change} during "
-                         f"the week to USD {level} bn from USD {before} bn recorded the previous week, equivalent to {cover} months "
+                         f"the week to USD {now_level} bn from USD {before} bn recorded the previous week, equivalent to {cover} months "
                          "of import cover, and above the statutory requirement maintaining at least 4.0-months of import cover.")
     if support:
         body = "We expect the shilling to be supported by:\n\n" + "\n".join(f"{n}. {s}" for n, s in zip(("i", "ii", "iii"), support))   # lower-case Roman, as the issue prints it
