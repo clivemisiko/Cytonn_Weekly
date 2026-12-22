@@ -20,7 +20,7 @@ const AIDS = {
       "I never approve anything. You read the draft and the Word file, and you decide what goes out.",
       "With the local model, every draft is marked DEV MODE and NOT FOR CIRCULATION. Tables and checks are quick; each written piece can take several minutes.",
       "Up to three sections draft at once. If every seat is busy, yours waits in a queue, says how many are ahead, and starts by itself. You can keep giving another section its inputs meanwhile.",
-      "Reading Real Estate snips needs Bedrock. On the local model only the REITs part is drafted, and a sector with no snip is left out.",
+      "Real Estate needs Bedrock: on the local model I keep your snips but can't draft the section. A sector with no snip is left out.",
       "A problem shows as a card that says what happened, why, and what to do, with a button to try again.",
       "If the page says the assistant is unavailable, check your internet, wait a minute and reload. If it still doesn't load, let Clive know. Nothing is lost: what you gave me before is already saved.",
     ],
@@ -28,7 +28,7 @@ const AIDS = {
       { anchor: "#week", title: "The week you are drafting", body: "The Friday the week ends on. Everything below, and every section in the rail, is for this week.", side: "right" },
       { anchor: "#rail-sections", title: "Where each section stands", body: "Green means ready now, amber means I need something from you, blue means it is already drafted. Press one to open it.", side: "right" },
       { anchor: "#home [data-composer]", title: "Or just tell me", body: "Type a section's name, or “do them all”. “skip”, “draft” and “download” work once you are inside a section.", side: "bottom" },
-      { anchor: "#starters", title: "Suggested for you", body: "The four sections, quickest first, and a card to draft them all. Each says what it still needs from you.", side: "bottom" },
+      { anchor: "#starters", title: "Suggested for you", body: "The five sections, quickest first, and a card to draft them all. Each says what it still needs from you.", side: "bottom" },
       { anchor: "#chips", title: "Browse by section", body: "Pick a section to see what I fetch myself and what I will ask you for.", side: "top" },
       { anchor: "#model-pill", title: "The model in use", body: "Which model writes the drafts. It is set in the .env file, not here.", side: "right" },
     ],
@@ -40,9 +40,9 @@ const AIDS = {
     does: [
       { what: "Watch the fetch", how: "A green tick means I got it. A problem shows as a card with what to do next." },
       { what: "Give me what I ask for", how: "One card at a time. Drop or choose a file, press the + beside the message box, type a value, paste a table, or confirm what I carried from last week." },
-      { what: "Skip and come back", how: "Say “skip” or press Skip for now. A skipped part is marked missing in the draft, and you can go back to it before drafting." },
-      { what: "Draft it", how: "Send “Draft it”. Each real step shows as it happens, with a timer. You can leave the page open and come back." },
-      { what: "Add charts", how: "After a draft I ask for each chart I couldn't draw. Send the team's image or skip it; a skipped one shows as “Chart to add” in the Word file." },
+      { what: "Skip and come back", how: "Say “skip” or press Skip for now, and “skip the rest” (or Skip the rest) to leave everything still waiting. A skipped part is marked missing in the draft, and you can go back to it before drafting." },
+      { what: "Draft it", how: "Send “Draft it” once I have finished reading and asking; before that I tell you what is still missing. Each real step shows as it happens, with a timer. You can leave the page open and come back." },
+      { what: "Add charts", how: "After a draft I ask for each chart I couldn't draw, then offer the review. Send the team's image, skip it, or press Skip all the charts. Say “add charts” to be asked again later. A skipped one shows as “Chart to add” in the Word file." },
       { what: "Send a file that was late", how: "Open the section. If it was drafted without a file, a card says which one: press Send it now, send the final workbook, then “Draft it”." },
       { what: "Read the result and download", how: "The result card counts what matched, what is flagged and what to check by eye, then gives you the Word file." },
     ],
@@ -53,7 +53,7 @@ const AIDS = {
       "Nothing in a draft is recalled from memory. Every figure traces to a document I fetched or you gave me.",
       "Every section keeps its conversations. Scroll up in a section to read earlier weeks' drafting, read only. Leave a section and come back the same day and its chat carries on; earlier days, and anything before you press New chat, are greyed above a line. A chat started from New chat is filed under the section it ends up on.",
       "A section's chat is only about that section. To work on another, pick it in the rail or go back to the home screen; only “Draft them all” walks through every section.",
-      "Redraft writes a new draft from the inputs held now. The download always gives the newest one.",
+      "Redraft writes a new draft from the inputs held now, and names the files it is using. The download always gives the newest one.",
       "On Saturday morning a section is drafted even if a file is missing. If a file comes in, or figures are typed, later that day and nobody has worked on the draft, I redraft it by myself and email you again. If you have answered or changed anything in it, I leave it alone and show “New files or figures came in after this draft” with a Redraft button.",
       "A draft made on the local model is marked DEV MODE in the app and in the Word file, and is never for circulation.",
       "The Word file links the words a fact came from, as the published issues do. It has no [1] markers, Sources list or dashes, and drafted figures read 1.2 mn, USD 200.0, Kshs 2.5 bn, 2.0%.",
@@ -123,9 +123,10 @@ for (const [kind, name] of [["tbill", "T-bills"], ["tbond", "T-bonds"]]) {
 
 AIDS.section.does.push(
   { what: "Working on someone else's section", how: "You can read it and download it freely. Before your first change to it I ask “This is their section. Carry on anyway?”. The approval records your name." },
-  { what: "Review it with me", how: "Send “review”. I show each flagged item; answer “keep”, “needs fixing” and a note, “change to” and your wording, “remove” or “skip”. Then “approve” or “reject”." },
-  { what: "Give the analysts' own calls (Fixed Income)", how: "Send “bidding range: ” or “inflation projection: ” followed by your wording, from anywhere in the chat, then “redraft”. They are also offered as optional extras." },
-  { what: "Come back to a section", how: "A section you already started carries on where you left it: I check the mailbox and the sources again and ask only for what is still missing. Nothing you gave me is asked twice." },
+  { what: "Review it with me", how: "Send “review”. I show each flagged item; press Keep, Needs fixing or Skip, or type “needs fixing” and a note, “change to” and your wording, or “remove”. Charts I couldn't draw are one item, answered together. Then “approve” or “reject”. If you marked anything as needing fixing, I ask once more before approving." },
+  { what: "Give the analysts' own calls (Fixed Income)", how: "Send “bidding range: ” or “inflation projection: ” followed by your wording, from anywhere in the chat, then “redraft”. Include the percentage, for example “12.50% to 12.80%”: I send back anything without one. They are also offered as optional extras." },
+  { what: "Answer a bond maturity (Fixed Income)", how: "When I flag a bond that matured with no redemption on record, send “redemption ”, the bond, “: ” and the amount in Kshs mn from the NSE Implied Yields sheet. In the review you can type the amount alone. Then “redraft”. Later weeks count it too." },
+  { what: "Come back to a section", how: "A section you already started carries on where you left it: I check the mailbox and the sources again and ask only for what is still missing. Nothing you gave me is asked twice. If it is already drafted, I show where it stands: waiting for your review, or approved and by whom." },
   { what: "Add a source", how: "Before drafting, paste a link into the message box and say which part it is for (in Real Estate, which sector: it works like a snip). The production model reads it; the local model does not." });
 AIDS.section.watch.push("A file downloaded before approval says it is a draft for review.",
   "Focus of the Week: I keep the team's structure and collect research notes. I don't write the Focus text; you do.");
@@ -320,5 +321,5 @@ function startTour(key = pageKey()) {
 function firstVisitAid() {
   if (localStorage.getItem("cwa-aid-seen-v2")) return;
   localStorage.setItem("cwa-aid-seen-v2", "1");
-  openPanel("picker");
+  openPanel();   // the aid for the page they landed on, which an emailed link makes a section
 }

@@ -8,6 +8,7 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -633,7 +634,7 @@ def test_the_result_carries_what_the_draft_noticed(client):
     server, _ = client
     review = make_review()
     review.section["warnings"] = ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11", {"not": "text"}]
-    assert server.summarize(review)["notes"] == ["only 0 of 4 highlights found for 2026-12-04 to 2026-12-11"]
+    assert server.summarize(review)["notes"] == ["only 0 of 4 highlights found for 4 Dec 2026 to 11 Dec 2026"]
 
 
 @pytest.mark.parametrize("provider, searched", [("bedrock", True), ("local", False)])
@@ -650,8 +651,11 @@ def test_a_bedrock_draft_looks_for_sources_first_in_every_section(client, monkey
     monkeypatch.setattr(server.report_sections, "spec_for", lambda t, s: SimpleNamespace(build=lambda ctx: make_review()))
     monkeypatch.setattr(server, "setup_problem", lambda: None)
     monkeypatch.setattr(server, "fetch_cbk_tables", lambda *a, **k: [])
+    monkeypatch.setattr(server, "fill_chart_history", lambda *a, **k: None)
     for slug in ("fixed_income", "equities", "real_estate", "digital_payments", "focus"):
         looked.clear()
+        if (provider, slug) == ("local", "real_estate"):
+            continue   # refused before it starts: the local model can't write it
         draft_id = c.post(f"/api/draft/{friday()}/{slug}").json()["id"]
         for _ in range(200):
             state = c.get(f"/api/draft/{draft_id}").json()
@@ -824,6 +828,7 @@ def _late_week(client, monkeypatch):
     monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")
     monkeypatch.setenv("EXA_API_KEY", "test-key")
     monkeypatch.setattr(server, "fetch_cbk_tables", lambda *a, **k: [])
+    monkeypatch.setattr(server, "fill_chart_history", lambda *a, **k: None)
     monkeypatch.setattr(accounts, "users_db", lambda: server.DB)
     monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
     accounts.make_admin("a@example.com", "A")
@@ -962,3 +967,139 @@ def test_a_figure_typed_after_the_cutoff_redrafts_an_untouched_draft_and_the_dra
     for hour in (10, 11):
         scheduler.tick(now=at(hour))
     assert drafted.count("fixed_income") == 2 and drafted.count("equities") == 1
+
+
+def test_the_engines_wording_is_said_the_way_the_chat_works():
+    from wording import plain
+
+    assert plain("Type the analysts' range under \"This week's inputs\" on the start screen and draft again.") == \
+        "Type the analysts' range here in the chat and say “redraft”."
+    assert plain("x.pdf could not be read (ValueError: it lists 3 bonds; only one is read).") == "x.pdf could not be read (it lists 3 bonds; only one is read)."
+    assert plain("CBK T-bill results (history store), fi.tbill.yield") == "CBK T-bill results, earlier weeks kept here"
+    assert plain("Average change: last_0 is 8.7545 in analyst input typed on the weekly form (interbank rate) but 8.7585 in analyst input from "
+                 "Fixed income workbook 'Liquidity'!C2; a human call is needed on which to use") == \
+        "Average change: the figure typed here (interbank rate) says 8.7545, but the fixed income workbook 'Liquidity'!C2 says 8.7585. Please decide which is right"
+    assert plain("settled between 2026-12-19 and 2026-12-25.") == "settled between 19 Dec 2026 and 25 Dec 2026."
+    for kept in ("RESULTS-DATED-14-12-2026-1.pdf", "https://example.com/2026-12-11/story", "notes-2026-12-11.pdf", "yield 8.75% to 9.00%"):
+        assert plain(kept) == kept
+
+
+def test_a_bidding_range_without_a_percentage_is_sent_back(client):
+    _, c = client
+    res = c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": "560000"}})
+    assert res.status_code == 422 and "560000" in res.json()["detail"]["card"]["why"]
+    assert c.post(f"/api/form/{friday()}", json={"notes": {"bidding_range": ""}}).status_code == 200   # clearing it is allowed
+    server = client[0]
+    server.weekly_inputs.write_notes(server.week_of(friday()), {"bidding_range": "560000"}, server.ROOT)   # saved before the check existed
+    assert "bidding_range" in [o["key"] for o in server.asks_for("fixed_income", server.week_of(friday()))["optional"]]
+
+
+def test_real_estate_on_the_local_model_is_refused_before_a_draft_starts(client, monkeypatch):
+    server, c = client
+    monkeypatch.setenv("CYTONN_LLM_PROVIDER", "local")
+    monkeypatch.setattr(server, "setup_problem", lambda: None)
+    res = c.post(f"/api/draft/{friday()}/real_estate")
+    assert res.status_code == 409 and res.json()["detail"]["card"]["title"] == "Real Estate needs the production model"
+    assert not server.DRAFTS
+    hint = next(s for s in c.get(f"/api/plan/{friday()}").json()["sections"] if s["slug"] == "real_estate")["hint"]
+    assert "ready" not in hint
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to run the page's own function")
+def test_a_draft_shows_one_line_for_each_part():
+    js = (Path(__file__).resolve().parent / "static" / "app.js").read_text(encoding="utf-8")
+    names = "\n".join(re.search(rf"^const {n} = .*?;$", js, re.M).group(0) for n in ("START", "END"))
+    script = names + re.search(r"^function stepRow.*?^}", js, re.S | re.M).group(0) + """
+    const rows = new Map(), seen = new Set();
+    for (const [kind, label, detail] of [["run_started", ""], ["piece_started", "Yield chart"], ["part_skipped", "Yield chart", "too few points"],
+      ["check_started", "Yield chart"], ["check_finished", "Yield chart"], ["piece_finished", "Liquidity"], ["check_started", "Liquidity"], ["check_finished", "Liquidity"],
+      ["piece_started", "Policy"], ["piece_finished", "Policy", "Rates held"], ["check_started", "Rates held"], ["check_finished", "Rates held"],
+      ["source_started", "CBK"], ["source_failed", "CBK", "no answer"], ["source_started", "NSE"]]) { const r = stepRow(rows, { kind, label, detail }, 1); if (r) seen.add(r); }
+    console.log(JSON.stringify([...seen].map((r) => [r.label, r.state, r.detail])));"""
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [["Yield chart", "skipped", "too few points"], ["Liquidity", "ok", ""], ["Policy", "ok", "Rates held"],
+                               ["CBK", "bad", "no answer"], ["NSE", "open", ""]]
+
+
+def test_the_charts_earlier_weeks_are_loaded_once_and_a_failure_never_stops_the_draft(client, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend" / "tests"))
+    import weekly_helpers
+    from cytonn_weekly.history import store
+
+    server, _ = client
+    week = server.week_of(friday())
+    asked, steps = [], []
+
+    def cbk_down(*a, **k):
+        asked.append(a[1])
+        raise OSError("no connection")
+
+    def cbk(db, start, end, get=None, apply=False):
+        asked.append(start)
+        store.record_many(db, [{"key": "fi.tbill.subscription", "subject": t, "unit": "pct", "section": "fixed_income", "cadence": "week",
+                                "label": "x", "as_of": (week.ending - timedelta(days=4 + 7 * n)).isoformat(), "week_ending": week.ending.isoformat(),
+                                "value": "100", "origin": "fetched", "source_kind": "source", "source_ref": "cbk", "confirmed_by": store.FETCHED}
+                               for t in ("91-day", "182-day", "364-day") for n in range((week.ending - start).days // 7)])
+
+    monkeypatch.setattr(server.tbills, "backfill", cbk)
+    monkeypatch.setattr(server.reserves, "backfill", cbk_down)
+    folder = server.weekly_inputs.week_dir(week, server.ROOT)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "fi_workbook.xlsx").write_bytes(weekly_helpers.fi_workbook_bytes())
+
+    server.fill_chart_history(week, lambda kind, label, *a, **k: steps.append((kind, label)))
+    assert len(asked) == 2 and [k for k, _ in steps].count(server.SOURCE_FAILED) == 1
+    assert len(store.current(server.DB, "fi.interbank.rate", "")) > 0
+    assert not store.current(server.DB, "fi.eurobond.yield", "2018_10y")   # only what the charts read
+
+    server.weekly_inputs._write_manifest(week, server.ROOT, {"fi_workbook.xlsx": {"slot": "fi_workbook", "original_name": "FI.xlsx",
+                                                                                "matches": True, "from_mailbox": True}})
+    assert server.files_in_use(week, "fixed_income") == ["FI.xlsx (from the mailbox)"] and server.files_in_use(week, "focus") == []
+
+    asked.clear()
+    server.fill_chart_history(week)
+    assert len(asked) == 1   # the T-bill results are in; only the reserves are tried again
+
+
+def test_the_draft_reads_the_history_this_app_loaded(client, monkeypatch):
+    from cytonn_weekly.fixed_income import weekly
+
+    server, _ = client
+    given = {}
+    monkeypatch.setattr(weekly, "build_fixed_income_review", lambda *a, **k: given.update(k))
+    ctx = server.DraftContext(report_type=server.WEEKLY, period="", db_path=server.DB, week_ending=server.week_of(friday()).ending)
+    server.report_sections.spec_for(server.WEEKLY, "fixed_income").build(ctx)
+    assert given["history_db"] == server.DB   # not the main tool's store, which the assistant never fills
+
+
+def test_a_bond_maturity_is_answered_with_the_amount_alone(client, monkeypatch):
+    server, c = client
+    item = SimpleNamespace(ref="Net domestic borrowing log: 2026-10-12 IFB1/2014/12 maturity", status=server.FLAGGED)
+    monkeypatch.setattr(server.review_store, "load_latest_review", lambda *a, **k: SimpleNamespace(review_items=[item]))
+    send = lambda bond, amount: c.post(f"/api/form/{friday()}", json={"redemption": {"bond": bond, "amount": amount}})
+    assert send("XYZ1/2099/001", "5000").status_code == 422
+    assert send("ifb1/2014/12", "lots").status_code == 422
+    assert send("ifb1/2014/12", "15,000").status_code == 200 and send("IFB1/2014/12", "16,631.48").status_code == 200
+    rows = server.analyst.read_form(server.week_of(friday()), server.ROOT)["tables"]["borrowing_redemptions"]
+    assert [(r["date"], r["bond"], r["amount"]) for r in rows] == [("2026-10-12", "IFB1/2014/12", "16631.48")]
+
+
+def test_sources_that_differ_are_named_with_their_figures():
+    from wording import flag_text, plain
+
+    flag = SimpleNamespace(message="redemptions_kes_m: sources give different figures at 2dp; a human call is needed on which to use",
+                           sources=[{"source": "CBK results", "normalized": "31874.15"}, {"source": "CBK's notice", "normalized": "31874.00"}])
+    assert flag_text(flag) == "I used 31,874.15 from CBK results; CBK's notice says 31,874.00. Keep mine, or mark it as needing fixing"
+    from cytonn_weekly.fixed_income import net_borrowing
+    said = plain(net_borrowing.maturity_message("2026-10-12", "IFB1/2014/12", 15420.55))
+    assert "“redemption IFB1/2014/12: ”" in said and "Other bond redemptions" not in said
+
+
+@pytest.mark.parametrize("section", ["fixed_income", "equities", "real_estate", "digital_payments", "focus"])
+def test_what_to_check_by_eye_is_gathered_by_part(client, section):
+    server, _ = client
+    refs = [f"Funds: as published: Fund {n}" for n in range(34)] + ["Liquidity: Rate (8.8%)", "A highlight"]
+    review = SimpleNamespace(review_items=[SimpleNamespace(ref=r, status=server.NOT_AUTO_VERIFIED) for r in refs], section={"section": section})
+    assert server.to_check(review, [{"title": "Funds: as published"}]) == [
+        {"part": "Funds: as published", "count": 34, "rows": []}, {"part": "Liquidity", "count": 1, "rows": ["Rate (8.8%)"]},
+        {"part": "A highlight", "count": 1, "rows": []}]

@@ -38,11 +38,14 @@ from cytonn_weekly import env, paths, report_sections, sections  # noqa: E402
 from cytonn_weekly.agent import read_tools  # noqa: E402
 from cytonn_weekly.agent.tools import ToolContext  # noqa: E402
 from cytonn_weekly.charts import store as chart_store  # noqa: E402
+from cytonn_weekly.charts import store_series  # noqa: E402
 from cytonn_weekly.weekly import chart_uploads  # noqa: E402
 from cytonn_weekly.common.run_events import (SOURCE_FAILED, SOURCE_FINISHED, SOURCE_STARTED, EventLog, current_observer,  # noqa: E402
                                               emit, review_counts, user_message)
 from cytonn_weekly.digital_payments.delivery import is_dev_mode_review  # noqa: E402
 from cytonn_weekly.drafting import bedrock, factory, local  # noqa: E402
+from cytonn_weekly.fixed_income.net_borrowing import ResultsCache  # noqa: E402
+from cytonn_weekly.history import importer, reserves, tbills  # noqa: E402
 from cytonn_weekly.history import weekly as history_weekly  # noqa: E402
 from cytonn_weekly.real_estate import snips as snip_store  # noqa: E402
 from cytonn_weekly.report_sections import DraftContext  # noqa: E402
@@ -53,6 +56,7 @@ from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items  # noqa: E
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
+from cytonn_weekly.weekly.workbook import Workbook  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
 from cytonn_weekly.common import gather as source_gather  # noqa: E402
 from cytonn_weekly.common import sources as source_store  # noqa: E402
@@ -66,6 +70,7 @@ import review_chat  # noqa: E402
 import accounts  # noqa: E402
 import activity  # noqa: E402
 import auto  # noqa: E402
+from wording import flag_text, plain  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
 from api.scheduler import late_files, missing_sources, sent_files  # noqa: E402
@@ -156,6 +161,16 @@ def setup_problem() -> Optional[dict[str, Any]]:
                 "Restart this app."], command="CYTONN_LLM_PROVIDER=local")
 
 
+def bedrock_only(section: str) -> Optional[dict[str, Any]]:
+    """Real Estate is read and written by the production model alone, so say so before a draft instead of failing in it."""
+    if section != "real_estate" or _provider() != "local":
+        return None
+    return card("Real Estate needs the production model", "It is written from your snips and links, and only Claude on Amazon Bedrock can "
+                "read those. This assistant is running on the local model, so nothing was drafted.",
+                ["Your snips are kept, so carry on adding them.", "Draft it once the assistant is running on Bedrock."], tone="info",
+                actions=[{"label": "Go to all sections", "do": "home"}])
+
+
 def failure_card(exc: BaseException, section: str) -> dict[str, Any]:
     """A draft that stopped, in plain words, with what to do next."""
     retry = [{"label": "Try again", "do": f"draft:{section}"}, {"label": "Go to all sections", "do": "home"}]
@@ -170,7 +185,7 @@ def failure_card(exc: BaseException, section: str) -> dict[str, Any]:
     if isinstance(exc, httpx.TimeoutException):
         return card("A source took too long", user_message(exc), ["Check your internet connection.", "Try again in a minute."],
                     actions=retry)
-    return card("The draft stopped part-way", user_message(exc),
+    return card("The draft stopped part-way", plain(user_message(exc)),
                 ["Try again: a second run often gets past a site that was slow.",
                  "If it stops at the same place twice, copy this message for whoever maintains the tool."], actions=retry)
 
@@ -266,6 +281,8 @@ def _shown(item: dict[str, Any]) -> str:
 
 def _form_ask(item: dict[str, Any], why: str, required: bool) -> dict[str, Any]:
     keep = ("key", "label", "help", "source", "used_in", "unit", "min", "max", "mode", "example", "columns", "fixed_rows")
+    if why in ("nothing typed and no workbook value", "not filled"):
+        why = ""   # being asked already says so
     return {"kind": item["type"], "input": item.get("kind", ""), "required": required, "why": why,
             **{k: item[k] for k in keep if k in item}}
 
@@ -277,10 +294,25 @@ def _upload_ask(entry: dict[str, Any], required: bool) -> dict[str, Any]:
 
 
 NOTE_ASKS = {"fixed_income": [
-    {"key": "bidding_range", "label": "Recommended T-bond bidding range",
+    {"key": "bidding_range", "label": "Recommended T-bond bidding range", "noun": "a bidding range",
      "why": "The analysts' own call; the tool never works it out. Without it the part is left empty.", "example": "12.50% to 12.80% for FXD1/2020/015"},
-    {"key": "inflation_projection", "label": "Inflation projection for the month ahead",
+    {"key": "inflation_projection", "label": "Inflation projection for the month ahead", "noun": "an inflation projection",
      "why": "The analysts' own call, printed as typed. Only used in a week the report carries an inflation sentence.", "example": "to remain within 7.2% to 7.5%"}]}
+_PERCENT = re.compile(r"\d\s*%")
+
+
+def redemption_rows(week: Week, given: dict[str, Any], by: str) -> dict[str, Any]:
+    """The week's typed bond redemptions with this one added.  Its day comes from the draft that asked for it, so it can't be mistyped."""
+    bond = history_weekly.bond_subject(str(given.get("bond") or ""))
+    review = review_store.load_latest_review("fixed_income", report_type=WEEKLY, period=period_of(week), db_path=DB)
+    owed = {history_weekly.bond_subject(b): day for b, day in (review_chat.maturities(review) if review else {}).items()}
+    if bond not in owed:
+        raise refuse(422, card("I'm not waiting for a redemption on that bond", f"The latest draft has no unanswered maturity for “{bond[:40]}”.",
+                               [f"I'm waiting for: {', '.join(owed)}." if owed else "Nothing is owed for this week."], tone="warn"))
+    kept = [r for r in analyst.read_form(week, ROOT)["tables"].get("borrowing_redemptions") or []
+            if (r["date"], history_weekly.bond_subject(r["bond"])) != (owed[bond], bond)]
+    return {"rows": kept + [{"date": owed[bond], "bond": bond, "amount": str(given.get("amount") or ""), "source": "NSE Implied Yields sheet, typed in the chat",
+                             "confirmed_by": by or "Analyst", "confirmed_on": date.today().isoformat()}]}
 
 
 def asks_for(section: str, week: Week) -> dict[str, Any]:
@@ -322,7 +354,7 @@ def asks_for(section: str, week: Week) -> dict[str, Any]:
     if section == "real_estate":
         out.insert(0, {"kind": "snips", "required": False, "label": "Real Estate snips", "sectors": [{"id": sid, **row} for (sid, _), row in zip(snip_store.SECTORS, status.get("snips", []))],
                        "can_read": _provider() == "bedrock"})
-    typed = weekly_inputs.read_notes(week, ROOT)
+    typed = {k for k, v in weekly_inputs.read_notes(week, ROOT).items() if _PERCENT.search(v)}   # one saved before the check is asked again
     optional += [{**n, "kind": "field", "input": "text", "required": False, "note": True} for n in NOTE_ASKS.get(section, []) if n["key"] not in typed]
     return {"asks": out, "optional": optional, "fetched": [e["label"] for e in groups["fetched"]],
             "in_place": [e["label"] for e in groups["in_place"]]}
@@ -431,18 +463,29 @@ def keep_download(section: str, week: Week, path: Path) -> None:
                     (key, section, week.ending.isoformat(), path.name, ", ".join(r[0] for r in rows)))
 
 
+def to_check(review: Any, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What nothing independent confirms, gathered under the part it belongs to, so a 34-row table is one line and not 34."""
+    titles = sorted((b.get("title") or "" for b in blocks), key=len, reverse=True)
+    parts: dict[str, list[str]] = {}
+    for ref in (i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED):
+        title = next((t for t in titles if t and ref.startswith(t + ": ")), ref.partition(": ")[0])
+        parts.setdefault(title, []).append(ref[len(title) + 2:])
+    return [{"part": t, "count": len(rows), "rows": [r for r in rows if r] if len(rows) <= 5 else []} for t, rows in parts.items()]
+
+
 def summarize(review: Any) -> dict[str, Any]:
     def why(item: Any) -> str:
         if isinstance(item.detail, list) and item.detail:
-            return getattr(item.detail[0], "message", "")
-        return item.detail if isinstance(item.detail, str) else ""
+            return flag_text(item.detail[0])
+        return plain(item.detail) if isinstance(item.detail, str) else ""
 
     blocks = review.section.get("blocks", [])
     return {"run_id": review.run_id, "decision": review.decision, "counts": review_counts(review), "dev": is_dev_mode_review(review),
             "flagged": [{"ref": i.ref, "why": why(i)} for i in review.review_items if i.status == FLAGGED][:15],
-            "to_check": [i.ref for i in review.review_items if i.status == NOT_AUTO_VERIFIED][:15],
-            "missing": [{"title": b.get("title", ""), "reason": b.get("reason", "")} for b in blocks if b.get("kind") == "unavailable"],
-            "notes": [w for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
+            "to_check": to_check(review, blocks),
+            "missing": [{"title": b.get("title", ""), "reason": plain(b.get("reason", ""))} for b in blocks if b.get("kind") == "unavailable"],
+            "by": _decided_by(review.run_id) if review.decision else "",
+            "notes": [plain(w) for w in (review.section.get("warnings") or []) if isinstance(w, str)][:15]}
 
 
 def work(d: Draft) -> None:
@@ -453,6 +496,7 @@ def work(d: Draft) -> None:
             gather_sources(d.week, d.section, d.log)
         if d.section == "fixed_income":
             fetch_cbk_tables(d.week, d.log)
+            fill_chart_history(d.week, d.log)
         saved = focus_of(d.week) if d.section == "focus" else {}
         ctx = DraftContext(report_type=WEEKLY, period=period_of(d.week), db_path=DB, week_ending=d.week.ending,
                            inputs_root=ROOT, on_event=d.log, topic=saved.get("topic"),
@@ -517,6 +561,45 @@ def fetch_cbk_tables(week: Week, on_event: Any = None) -> list[dict[str, Any]]:
     return done
 
 
+def files_in_use(week: Week, section: str) -> list[str]:
+    """The names of the week's files a draft reads, so a redraft that asks for nothing still says what it is made from."""
+    return [entry["original_name"] + (" (from the mailbox)" if entry.get("from_mailbox") else "")
+            for entry in weekly_inputs.read_manifest(week, ROOT).values()
+            if entry.get("matches") and section in getattr(weekly_inputs.BY_SLUG.get(entry.get("slot")), "sections", ())]
+
+
+def fill_chart_history(week: Week, on_event: Any = None) -> None:
+    """The earlier weeks behind the Fixed Income charts.  A new copy of this app starts with none, and one week's draft adds one
+    week.  CBK's own files come first and the analysts' workbook fills the days they don't give; a point already kept is never
+    replaced.  Anything that can't be read is said in the steps and the draft goes on without it."""
+    def step(label: str, read: Any) -> None:
+        emit(on_event, SOURCE_STARTED, label)
+        try:
+            read()
+            emit(on_event, SOURCE_FINISHED, label)
+        except Exception as exc:  # noqa: BLE001 - a chart without its history is marked missing in the draft
+            log.warning("chart history not read (%s): %s", label, type(exc).__name__)
+            emit(on_event, SOURCE_FAILED, label, detail=f"not read: {user_message(exc)}")
+
+    for spec, source, label in ((store_series.TBILL_SUBSCRIPTION, tbills, "CBK's T-bill results"),
+                                (store_series.IMPORT_COVER, reserves, "CBK's weekly bulletins")):
+        start = store_series.window_start(spec, week.ending)
+        weeks = (week.ending - start).days // 7
+        if all(len(line.points) >= weeks * 0.9 for line in store_series.read_store_series(DB, spec, week.ending).lines):
+            continue
+        cache = ResultsCache(DATA / "chart_history", probe=None)   # old files don't change, so a kept one isn't checked again
+        step(f"{label} since {start:%B %Y}, for the charts (several minutes, first time only)",
+             lambda: source.backfill(DB, start, week.ending + timedelta(days=7), get=cache.get, apply=True))
+
+    book = weekly_inputs.week_dir(week, ROOT) / "fi_workbook.xlsx"
+    if book.is_file():
+        def from_workbook() -> None:
+            plan = importer.read_workbook(Workbook(book.read_bytes(), book.name))
+            plan.points = [p for p in plan.points if p["key"] == "fi.interbank.rate" or p["key"].startswith("fi.reserves.")]
+            importer.apply(DB, plan)
+        step("Fixed income workbook, earlier interbank rates and reserves", from_workbook)
+
+
 # --- the app ----------------------------------------------------------------------------------------------------------
 
 def create_app(load_dotenv: bool = True) -> FastAPI:
@@ -556,14 +639,14 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             if slug == "real_estate":
                 snips = next((a for a in got["asks"] if a["kind"] == "snips"), {"sectors": []})
                 if not any(s["confirmed"] for s in snips["sectors"]):
-                    hint = "REITs ready now; send snips or article links for the sector news"
+                    hint = "The local model can't draft it; you can still send me snips to keep" if bedrock_only(slug) else "REITs ready now; send snips or article links for the sector news"
             out.append({"slug": slug, **meta, "needs": needs, "optional": [a["label"] for a in got["optional"]],
-                        "hint": hint, "drafted": bool(run), "run_id": run and run["run_id"]})
+                        "hint": hint, "blocked": bool(bedrock_only(slug)), "drafted": bool(run), "run_id": run and run["run_id"]})
         if week.ending == assignment_friday():   # assignments are only about this week
             held = accounts.assignees(request)
             for s in out:
                 s.update(held.get(s["slug"], {}))
-        order = sorted(out, key=lambda s: (s["drafted"], len(s["needs"])))
+        order = sorted(out, key=lambda s: (s["blocked"], s["drafted"], len(s["needs"])))
         return {"week_ending": week.ending.isoformat(), "week_label": day_text(week.ending), "sections": out,
                 "suggested": order[0]["slug"]}
 
@@ -710,6 +793,13 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         week = week_of(week_ending)
         body = await request.json()
         changes = {k: body.get(k) for k in ("fields", "tables", "confirm") if body.get(k)}
+        if body.get("redemption"):
+            changes["tables"] = {**(changes.get("tables") or {}), "borrowing_redemptions": redemption_rows(week, body["redemption"], accounts.user_name(request))}
+        for n in NOTE_ASKS["fixed_income"]:   # printed as typed, so a slip such as "560000" would reach the report
+            typed = str((body.get("notes") or {}).get(n["key"]) or "").strip()
+            if typed and not _PERCENT.search(typed):
+                raise refuse(422, card(f"That doesn't read as {n['noun']}", f"I got “{typed[:80]}”, which has no percentage in it.",
+                                       [f"Type it as it should print, for example “{n['example']}”."], tone="warn"))
         try:
             if body.get("notes"):
                 weekly_inputs.write_notes(week, body["notes"], ROOT)
@@ -765,29 +855,30 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     @app.post("/api/draft/{week_ending}/{section}")
     def draft(week_ending: str, section: str, request: Request) -> dict[str, Any]:
         week, section = week_of(week_ending), section_of(section)
-        problem = setup_problem()
+        problem = setup_problem() or bedrock_only(section)
         if problem:
             raise refuse(409, problem)
         same = next((d for d in DRAFTS.values() if d.state in ("drafting", "queued") and d.section == section and d.week.ending == week.ending), None)
         if same:
             return {"id": same.id, "already": True}   # a second click on the same draft: follow the one running or waiting
         d = Draft(id=uuid.uuid4().hex, section=section, week=week, by=accounts.user_name(request))
+        files = files_in_use(week, section)
         with QLOCK:
             if BUSY.acquire(blocking=False):
                 DRAFTS[d.id] = d
                 begin(d)
-                return {"id": d.id}
+                return {"id": d.id, "files": files}
             if take_over_stale():
                 DRAFTS[d.id] = d
                 begin(d)
-                return {"id": d.id}
+                return {"id": d.id, "files": files}
             if len(QUEUE) >= draft_queue_max():
                 raise refuse(429, card("The drafting queue is full", f"{len(QUEUE)} drafts are already waiting for a seat.",
                                        ["Try again in a few minutes."], tone="info", actions=[{"label": "Try again", "do": f"draft:{section}"}]))
             d.state = "queued"
             DRAFTS[d.id] = d
             QUEUE.append(d)
-            return {"id": d.id, "queued": True, "position": len(QUEUE)}
+            return {"id": d.id, "queued": True, "position": len(QUEUE), "files": files}
 
     @app.post("/api/history/{section}/{cid}")
     async def save_history(section: str, cid: str, request: Request) -> dict[str, Any]:
@@ -840,7 +931,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
             raise refuse(404, card("I lost track of that draft", "This app was restarted while it was running, and I only "
                                    "follow drafts in memory.", ["Ask me to draft the section again."],
                                    actions=[{"label": "Start over", "do": "home"}]))
-        events = [e.to_dict() for e in d.log.events if e.seq > after]
+        events = [{**e.to_dict(), "label": plain(e.label), "detail": plain(e.detail or "")} for e in d.log.events if e.seq > after]
         ahead = list(QUEUE).index(d) if d in QUEUE else 0
         return {"state": d.state, "ahead": ahead, "events": events, "result": d.result, "error": d.error}
 

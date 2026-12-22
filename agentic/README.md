@@ -28,7 +28,7 @@ Tables, computed paragraphs and the exact-match checks need no model, so most of
 
 ## How a section goes
 
-1. The start screen ranks the four sections by how little each needs from you this week ("Quickest start"), and offers "Draft them all, quickest first".
+1. The start screen ranks the five sections by how little each needs from you this week ("Quickest start"), and offers "Draft them all, quickest first".
 2. **Fetch:** it carries last week's form forward and fetches the CBK Weekly Bulletin and the CBK tables itself.
 3. **Your inputs:** it asks only for what is still missing, one card at a time (upload, a value, a pasted or grid table, values to confirm, snips). "skip" moves on; a skipped item is marked missing in the draft.
 4. **Draft and check:** the real run events stream in as they happen.
@@ -42,6 +42,8 @@ Every failure is a card with what happened, why, what to do, a command to copy w
 cd agentic
 python -m pytest -q -p no:cacheprovider test_server.py
 ```
+
+The first Fixed Income draft on a new data folder also reads the earlier weeks its charts need: CBK's T-bill results since 2023 and two years of weekly bulletins (kept in `data/chart_history`), and the interbank rates in the week's fixed income workbook. That takes about 20 minutes once; later drafts skip the CBK files.
 
 ## Tools (replacing the old pages)
 

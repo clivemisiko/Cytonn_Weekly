@@ -1888,7 +1888,8 @@ def _typed_borrowing(inputs: WeeklyInputs, week: Week, data: dict[str, Any],
 
 
 def borrowing_blocks(inputs: WeeklyInputs, week: Week, fetched: Optional[dict[str, Any]],
-                     warnings: list[str], bulletin: Optional[cbk_bulletin.Bulletin] = None) -> list[dict[str, Any]]:
+                     warnings: list[str], bulletin: Optional[cbk_bulletin.Bulletin] = None,
+                     history_db: Optional[Any] = None) -> list[dict[str, Any]]:
     """The net domestic borrowing sentence, and the log it is worked out from.
 
     The log is CBK's auction results (``fetched``, net_borrowing.fetch_releases).  A log the
@@ -1915,7 +1916,7 @@ def borrowing_blocks(inputs: WeeklyInputs, week: Week, fetched: Optional[dict[st
                  for r in data["redemptions"]]
         # Kept from earlier weeks of this fiscal year; a row typed this week (same day and bond) is the one used.
         typed_here = {(r["date"].isoformat(), history_weekly.bond_subject(r["bond"])) for r in data["redemptions"]}
-        stored, store_err = history_weekly.stored_redemptions(data["fy_start"].day, window[1])
+        stored, store_err = history_weekly.stored_redemptions(data["fy_start"].day, window[1], history_db)
         other += [{"date": s["date"], "bond": s["bond"], "kes_m": s["kes_m"], "stored": True,
                    "source": f"{s['source']}; confirmed by {s['confirmed_by']} on {s['confirmed_on']}"}
                   for s in stored if (s["date"], s["bond"]) not in typed_here]
@@ -2161,7 +2162,7 @@ def build_fixed_income_review(
     fy_start = inputs.analyst.borrowing()["fy_start"].day
     releases = try_fetch(on_event, net_borrowing.SOURCE_NAME, fetchers.releases, fy_start, week.value_date_window[1],
                          inputs.results_dir, problems=problems)
-    closing = borrowing_blocks(inputs, week, releases, warnings, bulletin)
+    closing = borrowing_blocks(inputs, week, releases, warnings, bulletin, history_db)
     if (blocks[-1]["kind"] == "carried" or blocks[-1].get("continues")) and closing[0]["kind"] == "computed":
         closing[0]["continues"] = blocks[-1]["id"]   # the export prints the borrowing sentence in the outlook's paragraph
     blocks += closing

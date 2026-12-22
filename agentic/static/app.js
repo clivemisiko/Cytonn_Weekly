@@ -129,8 +129,8 @@ function typeOut(li) {
   while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("button, select, option, textarea, table, svg, code, .steps, .stats, ul.ticks")) texts.push(walker.currentNode);
   const total = texts.reduce((n, t) => n + t.data.split(/\s+/).filter(Boolean).length, 0);
   const step = Math.min(35, 1800 / (total || 1));   // a long reply types faster, so none takes more than about two seconds
-  // its turn comes when the reply before it has finished, so two never think at once
-  const now = performance.now(), start = Math.min(Math.max(now, typedUntil), now + 8000) - now, from = start + THINK;
+  // its turn comes when the reply before it has finished, but never so late that several cards leave a blank gap
+  const now = performance.now(), start = Math.min(Math.max(now, typedUntil), now + 1500) - now, from = start + THINK;
   let n = 0;
   texts.forEach((t) => t.replaceWith(...t.data.split(/(\s+)/).filter(Boolean).map((part) =>
     (/^\s+$/.test(part) ? part : el("span", { class: "w", style: `animation-delay:${Math.round(from + step * n++)}ms` }, part)))));
@@ -146,13 +146,19 @@ function typeOut(li) {
   li.style.setProperty("--think", `${Math.round(from)}ms`);
   setTimeout(() => li.classList.remove("typing"), end + 400);
 }
-function me(text) { thread().append(el("li", { class: "msg me" }, el("div", { class: "bubble" }, text))); scrollDown(); }
+function me(text) {
+  // the analyst has moved on, so nothing said before waits to be typed: left waiting, those replies are blank gaps in the chat
+  document.querySelectorAll(".msg.typing").forEach((n) => n.classList.remove("typing"));
+  typedUntil = 0;
+  thread().append(el("li", { class: "msg me" }, el("div", { class: "bubble" }, text)));
+  scrollDown();
+}
 const p = (text) => el("p", {}, text);
 
 function problem(card) {
   const sym = card.tone === "warn" ? "!" : card.tone === "info" ? "i" : "×";
   const box = el("div", { class: `card problem ${card.tone || "error"}`, role: card.tone === "error" ? "alert" : "status" },
-    el("h3", {}, el("span", { class: "sym", "aria-hidden": "true" }, sym), card.title),
+    el("h3", {}, el("span", { class: "sym", "aria-hidden": "true" }, sym), el("span", {}, card.title)),
     el("p", { class: "label" }, "Why"), el("p", { class: "why" }, card.why || ""),
     card.fix?.length ? [el("p", { class: "label" }, "What to do"), el("ol", {}, card.fix.map((f) => el("li", {}, f)))] : null,
     card.command ? el("div", { class: "cmd" }, el("code", {}, card.command),
@@ -180,7 +186,6 @@ function tracker(now) {
 async function boot() {
   drawMarks();
   applyTheme(localStorage.getItem("cwa-theme") || "light");
-  firstVisitAid();
   try {
     S.hello = await api("/api/hello");
   } catch (err) { $("#setup").append(homeProblem(err.card)); return; }
@@ -243,7 +248,7 @@ function need(s) {
 }
 
 function drawStarters() {
-  const order = [...S.plan.sections].sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length));
+  const order = [...S.plan.sections].sort((a, b) => (a.blocked - b.blocked) || (a.drafted - b.drafted) || (a.needs.length - b.needs.length));
   const cards = order.map((s) => el("button", { type: "button", class: "starter", onclick: () => introduce(s.slug) },
     s.slug === S.plan.suggested ? el("span", { class: "badge" }, "Quickest start") : null,
     el("span", { class: "ico" }, icon(s.icon)), el("span", {}, el("b", {}, s.title), el("small", {}, need(s)),
@@ -260,8 +265,8 @@ function drawRail() {
   drawTools();
   $("#rail-sections").replaceChildren(...S.plan.sections.map((s) => el("li", {},
     el("button", { type: "button", "aria-current": S.section === s.slug ? "true" : false, onclick: () => introduce(s.slug) },
-      railIcon(s.icon, s.drafted ? "done" : s.needs.length ? "needs" : "ready"), s.title,
-      el("small", {}, [s.drafted ? "drafted" : s.needs.length ? `needs ${s.needs.length}` : "ready", holder(s)].filter(Boolean).join(" · "))))));
+      railIcon(s.icon, s.drafted ? "done" : s.needs.length || s.blocked ? "needs" : "ready"), s.title,
+      el("small", {}, [s.drafted ? "drafted" : s.blocked ? "needs Bedrock" : s.needs.length ? `needs ${s.needs.length}` : "ready", holder(s)].filter(Boolean).join(" · "))))));
 }
 
 function drawChips(slug) {
@@ -361,6 +366,8 @@ function splitChats(chats, week, fresh, now = new Date()) {
 function pastChat(c, live) {
   const body = el("li", { class: live ? "hist-body live" : "hist-body", inert: "" });
   body.append(cleanHtml(c.html));
+  // a card that was posted over and over (a server that was down, a result written twice) is shown once
+  [...body.children].forEach((n, i, all) => { if (i && n.textContent === all[i - 1].textContent) n.remove(); });
   return body;
 }
 
@@ -405,8 +412,9 @@ function introduce(slug) {
   drawRail(); scoped(slug); beginSegment(slug);
   const s = S.plan.sections.find((x) => x.slug === slug);
   if (s.who) thread().append(el("li", {}, banner(s.mine ? `${s.title} is assigned to you this week.` : `${s.who} is assigned ${s.title} this week.`, s.mine)));
-  const intro = say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${need(s)}.`),
-    el("p", { class: "muted" }, `Send the message below and I'll fetch: ${s.fetches.join("; ")}. Then I'll ask for the rest, one card at a time. Nothing is fetched or drafted before that.`));
+  const asks = s.needs.length ? `I need ${s.needs.length > 3 ? plural(s.needs.length, "thing") : s.needs.join(", ")} from you` : s.hint || "I need nothing from you";
+  const intro = say(p(`${title(slug)}, week ending ${S.plan.week_label}. ${asks}.`),
+    el("p", { class: "muted" }, `I read these myself: ${s.fetches.join("; ")}. ${s.needs.length || s.hint ? "Then I ask for the rest, one card at a time." : "If nothing is missing, it's then ready to draft."} Nothing starts until you send the message below.`));
   suggest(`Start ${title(slug)}`);
   comeBack(slug, intro);
 }
@@ -418,10 +426,11 @@ async function comeBack(slug, intro) {
   if (!got || !still() || S.section !== slug) return;
   if (!got.id && !got.error && !got.result && !got.started) return;   // never begun: the intro stands
   intro.closest("li").remove();   // begun already: no "send Start" again
+  typedUntil = 0;                 // and what follows doesn't wait for it
   suggest("");
   if (got.id) watch(got.id, slug, true);
   else if (got.error) problem(got.error);
-  else if (got.result) result(slug, got.result);
+  else if (got.result) result(slug, got.result, true);
   else resume(slug);
 }
 
@@ -430,9 +439,11 @@ async function resume(slug) {
   const still = current();
   say(p(`${title(slug)}, week ending ${S.plan.week_label}. Picking up where this was left. Earlier messages are above.`));
   let got;
+  S.fetching = S.convo;
   try { got = await api(theirs(slug) ? `/api/asks/${S.week}/${slug}` : `/api/prepare/${S.week}/${slug}`, theirs(slug) ? {} : { method: "POST" }); }
-  catch (err) { if (still()) fail(err); return; }
+  catch (err) { if (still()) { S.fetching = 0; fail(err); } return; }
   if (!still()) return;
+  S.fetching = 0;
   got.problems?.forEach(problem);
   take(got);
   nextAsk(true);
@@ -460,12 +471,14 @@ async function start(slug, quiet = false, chain = false) {
   const ticks = el("ul", { class: "ticks" }, s.fetches.map((f) => el("li", {}, el("span", { class: "spin", "aria-hidden": "true" }), f)));
   b.append(ticks);
   let got;
+  S.fetching = S.convo;
   try {
     got = await api(`/api/prepare/${S.week}/${slug}`, { method: "POST" });
-  } catch (err) { if (still()) { ticks.remove(); fail(err); } return; }
+  } catch (err) { if (still()) { S.fetching = 0; ticks.remove(); fail(err); } return; }
   if (!still()) return;
-  ticks.replaceChildren(...(got.done.length ? got.done : [{ label: "Nothing to fetch ahead of the draft: I read the rest while drafting.", ok: true }])
-    .map((d) => el("li", {}, el("span", { class: "ok", "aria-hidden": "true" }, "✓"), d.label)));
+  S.fetching = 0;
+  if (!got.done.length) ticks.replaceWith(p(`I'll read these while I draft: ${s.fetches.join("; ")}.`));
+  else ticks.replaceChildren(...got.done.map((d) => el("li", {}, el("span", { class: "ok", "aria-hidden": "true" }, "✓"), d.label)));
   if (got.in_place.length) b.append(p(`Already here: ${got.in_place.join(", ")}.`));
   got.problems.forEach(problem);
   take(got);
@@ -495,38 +508,41 @@ function nextAsk(first = false) {
   if (!S.active) return readyCard();
   if (first) {
     const n = left.filter((a) => a.required).length;
-    say(p(n ? `Now ${plural(n, "thing")} only you can give me. One at a time; say “skip” to come back to any of them.`
+    say(p(n > 1 ? `There are ${n} things only you can give me, one card at a time. Say “skip” to leave one for later, or “skip the rest”.`
+            : n ? "There's one thing only you can give me. Say “skip” to leave it out."
             : "Before I draft, one optional step."), tracker(1));
   }
   askCard(S.active);
 }
 
 // Charts the tool couldn't draw: asked for one at a time, each optional. An uploaded one goes into the Word file.
-async function chartAsk(slug, skipped = new Set()) {
+async function chartAsk(slug, skipped = new Set(), then = () => {}) {
   const still = current(), week = S.week;
   let got;
-  try { got = await api(`/api/charts/${week}/${slug}`); } catch (err) { if (still()) fail(err); return; }
+  try { got = await api(`/api/charts/${week}/${slug}`); } catch (err) { if (still()) { fail(err); then(); } return; }
   if (!still()) return;
   const left = got.charts.filter((c) => c.state === "needed" && !skipped.has(c.key));
   if (!left.length) {
     if (S.active?.chart) S.active = null;
     if (skipped.size) say(p("That's all the charts. Any you skipped show as “Chart to add” in the Word file."));
-    return;
+    return then(skipped.size);
   }
   const c = left[0];
   const drawn = got.charts.filter((x) => x.state === "drawn").length;
-  const a = { kind: "upload", chart: true, key: `chart-${c.key}`, label: `${c.title} chart`, accept: ".png,.jpg,.jpeg", limit: "up to 5 MB",
-    skip: () => { say(p(`Skipped the ${c.title} chart.`)); chartAsk(slug, skipped.add(c.key)); },
+  const skipRest = () => { left.forEach((x) => skipped.add(x.key)); chartAsk(slug, skipped, then); };
+  const a = { kind: "upload", chart: true, skipRest, key: `chart-${c.key}`, label: `${c.title} chart`, accept: ".png,.jpg,.jpeg", limit: "up to 5 MB",
+    skip: () => { say(p(`Skipped the ${c.title} chart.`)); chartAsk(slug, skipped.add(c.key), then); },
     send: async (files) => {
       const f = files[0];
       me(f.name);
       try { await api(`/api/charts/${week}/${c.key}`, { method: "PUT", body: f }); } catch (err) { if (still()) fail(err); return; }
-      if (still()) { say(p(`Got it. The ${c.title} chart will be in the Word file.`)); chartAsk(slug, skipped); }
+      if (still()) { say(p(`Got it. The ${c.title} chart will be in the Word file.`)); chartAsk(slug, skipped, then); }
     } };
   S.active = a;
   say(el("div", { class: "card" }, el("h3", {}, a.label),
-    p(`${drawn ? `I drew ${plural(drawn, "chart")}. ` : ""}I can't draw this one (${left.length} left). Send the team's image, or say “skip”.`),
-    uploadZone(a), el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: a.skip }, "Skip this chart"))));
+    p(`I couldn't draw this one${left.length > 1 ? `, and ${left.length - 1} more after it` : ""}. Send the team's image, or say “skip”.`),
+    uploadZone(a), el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: a.skip }, "Skip this chart"),
+      left.length > 1 ? el("button", { type: "button", class: "ghost", onclick: skipRest }, "Skip all the charts") : null)));
 }
 
 function skipActive() {
@@ -537,13 +553,30 @@ function skipActive() {
   nextAsk();
 }
 
+// Everything still waiting is left at once, so thirteen optional extras never take thirteen presses.
+function skipRest() {
+  if (S.active?.skipRest) return S.active.skipRest();
+  if (!S.active) return skipActive();
+  const left = pending();
+  left.forEach((a) => S.skipped.add(askKey(a)));
+  say(p(`Skipped ${left.length > 3 ? `the other ${left.length}` : left.map((a) => a.label).join(", ")}.`));
+  nextAsk();
+}
+
 function askButtons(...extra) {
-  return el("div", { class: "actions" }, ...extra, el("button", { type: "button", class: "ghost", onclick: skipActive }, "Skip for now"));
+  return el("div", { class: "actions" }, ...extra, el("button", { type: "button", class: "ghost", onclick: skipActive }, "Skip for now"),
+    pending().length > 1 ? el("button", { type: "button", class: "ghost", onclick: skipRest }, "Skip the rest") : null);
+}
+
+// A long explanation shows its first sentence; the rest is one press away.
+function helpText(text) {
+  const first = text.length > 220 && /^.{40,}?[.!?](?=\s)/s.exec(text)?.[0];
+  return first ? [p(first), el("details", { class: "more" }, el("summary", {}, "More about this"), p(text.slice(first.length).trim()))] : p(text);
 }
 
 function askCard(a) {
   const head = [el("h3", {}, a.label), a.why ? el("p", { class: "why" }, cap(a.why)) : null,
-    a.help ? p(a.help) : null, a.source ? el("p", { class: "src" }, `Where the team reads it: ${a.source}${a.used_in ? ` · used in ${a.used_in}` : ""}`) : null];
+    a.help ? helpText(a.help) : null, a.source ? el("p", { class: "src" }, `Where the team reads it: ${a.source}${a.used_in ? ` · used in ${a.used_in}` : ""}`) : null];
   const box = el("div", { class: "card" }, ...head);
   if (a.kind === "upload") box.append(uploadZone(a), askButtons());
   else if (a.kind === "topic") box.append(el("p", { class: "src" }, "Type it in the message box below."));
@@ -615,8 +648,9 @@ function confirmBody(a) {
   const list = el("ul", { class: "ticks" }, a.items.map((i) => el("li", {}, el("span", { class: "wait" }, "•"),
     el("span", {}, el("b", {}, i.label), i.value ? ` ${i.value}` : "", el("br"), el("small", {}, i.why)))));
   return el("div", {}, p("I carried these from last week. Nothing uses them until you confirm them."), list,
-    askButtons(el("button", { type: "button", class: "primary", onclick: () => saveForm({ confirm: a.items.map((i) => i.key) }, `Confirmed ${plural(a.items.length, "value")}.`) }, "Confirm all")));
+    askButtons(el("button", { type: "button", class: "primary", onclick: () => confirmAll(a) }, "Confirm all")));
 }
+const confirmAll = (a) => saveForm({ confirm: a.items.map((i) => i.key) }, `Confirmed ${plural(a.items.length, "value")}.`);
 
 const typedValue = (a, v) => (a.note ? { notes: { [a.key]: v } } : { fields: { [a.key]: v } });
 
@@ -669,7 +703,7 @@ function snipBody(a) {
     el("button", { type: "button", class: "ghost", onclick: () => pickSnip(s.sector, s.id) }, "Add snip"))));
   return el("div", {},
     p("Send me the news snips for each sector you want written up. A sector with no snip is left out, so add only what you have."),
-    a.can_read ? null : el("p", { class: "src" }, "With the local model I keep snips but can't read them: reading needs Bedrock. The REITs part still drafts."),
+    a.can_read ? null : el("p", { class: "src" }, "This assistant is on the local model, so I keep your snips but can't draft Real Estate until it runs on Bedrock."),
     list, el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: () => { S.skipped.add(askKey(a)); nextAsk(); } }, "Done with snips")));
 }
 
@@ -696,11 +730,11 @@ async function pickSnip(label, id) {
 }
 
 function readyCard() {
+  if (S.plan.sections.find((s) => s.slug === S.section)?.blocked) return say(p(`Anything you sent is kept. I can't draft ${title(S.section)} until this assistant runs on Bedrock.`));
   const skipped = S.asks.filter((a) => a.required && S.skipped.has(askKey(a)));
   const extras = S.optional.filter((a) => !S.skipped.has(askKey(a)));
   say(el("div", { class: "card" }, el("h3", {}, skipped.length ? "Ready, with gaps" : "Everything I need is in"),
-    p(skipped.length ? `You skipped ${skipped.map((a) => a.label).join(", ")}. I'll draft anyway and mark those parts missing.`
-      : `I have what ${title(S.section)} needs.`), p("Send “Draft it” when you're ready."), tracker(2),
+    skipped.length ? p(`You skipped ${skipped.map((a) => a.label).join(", ")}. I'll draft anyway and mark those parts missing.`) : null, p("Send “Draft it” when you're ready."), tracker(2),
     el("div", { class: "actions" },
       !S.extras && extras.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.extras = true; nextAsk(); } }, `Add optional extras (${extras.length})`) : null,
       skipped.length ? el("button", { type: "button", class: "ghost", onclick: () => { S.skipped.clear(); S.extras = false; nextAsk(); } }, "Go back to what I skipped") : null)));
@@ -715,27 +749,50 @@ const END = { source_finished: "ok", piece_finished: "ok", check_finished: "ok",
 
 async function draft(slug = S.section) {
   if (slug !== S.section) return start(slug).then(() => {});
+  // started now, the draft would miss whatever is about to be asked for
+  if (S.fetching === S.convo) return say(p("I'm still reading what I can. I'll ask for anything missing as soon as that's done, then we can draft."));
   $("#ask-chat").value = "";   // the “Draft it” waiting there has been acted on
   let got;
   try {
     got = await api(`/api/draft/${S.week}/${slug}`, { method: "POST" });
   } catch (err) { return fail(err); }
   if (got.queued) say(p(`Every drafting seat is busy, so ${title(slug)} is waiting its turn (${got.position} in the queue). It starts by itself.`));
+  if (got.already && S.poll && S.watching === got.id) return say(p(`${title(slug)} is still drafting. Its steps are above, and the result will appear here.`));
+  if (got.files?.length) say(p(`I'm using the files already here: ${got.files.join(", ")}.`));
   watch(got.id, slug, got.already);
+}
+
+// One line per source, part or figure, however many events it has: a part is worked out, then checked, and both are the same
+// line. A part left out keeps its reason; the check that follows never turns it into a tick.
+function stepRow(rows, ev, at) {
+  if (ev.kind === "run_started" || ev.kind === "run_finished") return null;
+  let row = rows.get(ev.label);
+  if (START[ev.kind]) {
+    if (!row) rows.set(ev.label, row = { label: ev.label, verb: START[ev.kind], state: "open", detail: "", at });
+    return row;
+  }
+  if (!row) rows.set(ev.label, row = { label: ev.label, state: "", detail: "", at });
+  if (row.state === "skipped") return row;
+  row.state = END[ev.kind] || { part_skipped: "skipped", run_failed: "bad" }[ev.kind] || "note";
+  row.detail = ev.detail || row.detail;
+  if (ev.kind === "piece_finished" && ev.detail) rows.set(ev.detail, row);   // its check is labelled with the headline
+  return row;
 }
 
 // Follows one draft; also used after a reload, when the page finds a draft still running.
 function watch(id, slug, resumed = false) {
+  stopPoll();
+  S.watching = id;
   const lines = el("ul", { class: "ticks" });
   const pulse = el("p", { class: "pulse", role: "status" });
   const local = S.hello?.provider === "local";
-  const b = say(p(resumed ? `${title(slug)} is already drafting, so I'm following that draft rather than starting a second one. Its steps so far:` : `Drafting ${title(slug)}. These are the real steps as they happen.`), tracker(2), lines, pulse,
+  const b = say(p(resumed ? `${title(slug)} is still drafting. Here is where it has got to:` : `Drafting ${title(slug)}. Each step shows here as it happens.`), tracker(2), lines, pulse,
     local ? el("p", { class: "src" }, `${S.hello.model} runs on this computer's processor, so each written piece can take 5 to 10 minutes. Tables and checks are quick. You can leave this open and come back.`) : null);
-  const open = new Map();
+  const rows = new Map();
   let began = Date.now(), lastAt = Date.now(), lastWhat = "Starting";
   const clock = setInterval(() => {
     const now = Date.now();
-    open.forEach((li) => { const t = li.querySelector(".took"); if (t) t.textContent = ` ${mmss(now - Number(li.dataset.at))}`; });
+    rows.forEach((r) => { const t = r.state === "open" && r.li.querySelector(".took"); if (t) t.textContent = ` ${mmss(now - r.at)}`; });
     pulse.replaceChildren(el("span", { class: "spin", "aria-hidden": "true" }),
       ` Still working · ${mmss(now - began)} so far · ${lastWhat}, ${mmss(now - lastAt)} ago`);
   }, 1000);
@@ -750,19 +807,15 @@ function watch(id, slug, resumed = false) {
     for (const ev of got.events) {
       after = ev.seq;
       began = Math.min(began, Date.parse(ev.at) || began);   // the draft's own start, not when this page began watching
-      const key = `${ev.label}`;
       lastAt = Date.parse(ev.at) || Date.now();
       lastWhat = `${(START[ev.kind] || "Done:")} ${ev.label}`.slice(0, 80);
-      if (START[ev.kind]) {
-        const li = el("li", { "data-at": String(lastAt) }, el("span", { class: "spin", "aria-hidden": "true" }), `${START[ev.kind]} ${ev.label}`, el("small", { class: "took" }));
-        open.set(key, li); lines.append(li);
-      } else if (END[ev.kind] && open.has(key)) {
-        const li = open.get(key); open.delete(key);
-        li.replaceChildren(el("span", { class: END[ev.kind] }, END[ev.kind] === "ok" ? "✓" : "✗"), ev.label, ev.detail ? el("small", {}, ` ${ev.detail}`) : "");
-      } else if (ev.kind !== "run_started" && ev.kind !== "run_finished") {
-        lines.append(el("li", {}, el("span", { class: ev.kind === "source_failed" || ev.kind === "run_failed" ? "bad" : "wait" }, "•"),
-          ev.label, ev.detail ? el("small", {}, ` ${ev.detail}`) : ""));
-      }
+      const row = stepRow(rows, ev, lastAt);
+      if (!row) continue;
+      if (!row.li) lines.append(row.li = el("li"));
+      row.li.replaceChildren(...(row.state === "open"
+        ? [el("span", { class: "spin", "aria-hidden": "true" }), `${row.verb} ${row.label}`, el("small", { class: "took" })]
+        : [el("span", { class: row.state === "ok" || row.state === "bad" ? row.state : "wait" }, { ok: "✓", bad: "✗" }[row.state] || "•"), row.label,
+           row.detail ? el("small", {}, ` ${row.detail}`) : ""]));
     }
     scrollDown();
     if (got.state === "queued") {
@@ -773,7 +826,7 @@ function watch(id, slug, resumed = false) {
     over = true;
     stopPoll();
     pulse.remove();
-    open.forEach((li) => li.querySelector(".spin")?.remove());
+    rows.forEach((r) => r.li.querySelector(".spin")?.remove());
     b.querySelector(".steps").replaceWith(tracker(got.state === "done" ? 4 : 2));
     if (got.state === "done") result(slug, got.result); else problem(got.error);
     loadPlan();
@@ -789,13 +842,13 @@ function watch(id, slug, resumed = false) {
 function stopPoll() { clearInterval(S.poll); clearInterval(S.clock); S.poll = S.clock = null; }
 const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 
-function result(slug, r) {
+function result(slug, r, back = false) {
   const c = r.counts;
   const href = `/api/download/${S.week}/${slug}`;
   document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
   const box = el("div", { class: "card", "data-tour": "result" },
     r.dev ? el("div", { class: "devband" }, "DEV MODE: drafted with the local model. NOT FOR CIRCULATION.") : null,
-    el("h3", {}, `${title(slug)} is drafted`), tracker(4),
+    el("h3", {}, `${title(slug)} is ${r.decision ? `${r.decision}${r.by ? ` by ${r.by}` : ""}` : back ? "drafted and waiting for your review" : "drafted"}`), tracker(r.decision === "approved" ? 5 : 4),
     el("div", { class: "stats" },
       el("div", { class: "stat ok" }, el("b", {}, c.clean), "matched their sources"),
       el("div", { class: "stat flag" }, el("b", {}, c.flagged), "flagged for you"),
@@ -804,10 +857,11 @@ function result(slug, r) {
       el("ul", {}, r.flagged.map((f) => el("li", {}, el("b", {}, f.ref), f.why ? `: ${f.why}` : "")))) : null,
     r.missing.length ? el("details", {}, el("summary", {}, `Parts I couldn't write (${r.missing.length})`),
       el("ul", {}, r.missing.map((m) => el("li", {}, el("b", {}, m.title), m.reason ? `: ${m.reason}` : "")))) : null,
-    r.notes?.length ? el("details", { open: "" }, el("summary", {}, `What I noticed while drafting (${r.notes.length})`),
+    r.notes?.length ? el("details", { open: !back }, el("summary", {}, `What I noticed while drafting (${r.notes.length})`),
       el("ul", {}, r.notes.map((n) => el("li", {}, n)))) : null,
-    r.to_check.length ? el("details", {}, el("summary", {}, "Not auto-verified: read these yourself"),
-      el("ul", {}, r.to_check.map((t) => el("li", {}, t)))) : null,
+    r.to_check.length ? el("details", {}, el("summary", {}, `Check these by eye (${c.not_auto_verified})`),
+      p("They rest on one source: a typed figure, the workbook or a web page. I found nothing separate to confirm them against."),
+      el("ul", {}, r.to_check.map((t) => el("li", {}, el("b", {}, t.part), t.rows.length ? `: ${t.rows.join("; ")}` : t.count > 1 ? `: ${t.count} figures or rows` : "")))) : null,
     el("div", { class: "actions" },
       el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none", onclick: (e) => checkDownload(e, href) }, r.decision === "approved" ? "Download" : "Download unapproved draft")));
   say(box);
@@ -815,14 +869,15 @@ function result(slug, r) {
     fix: ["Redraft to use what came in. Anything you changed or answered in this draft is not carried over."], actions: [{ label: "Redraft", do: `draft:${slug}` }] });
   else if (r.without?.length) problem({ title: "Drafted without a file", tone: "warn", why: `I still don't have: ${r.without.join("; ")}. The parts that need it are missing or rest on fewer checks.`,
     fix: ["Send it here, then say “Draft it”."], actions: [{ label: "Send it now", do: "prepare" }] });
-  if (!S.queue.length && !r.decision) {
-    say(p("Shall we go through it? Send “Review” and I'll take you through the flagged items, then you approve or reject."));
-    suggest("Review");
-  }
   const next = S.queue.shift();
   if (next) { say(p(`Next up: ${title(next)}.`)); start(next, true, true); return; }
-  if (S.all) say(p("That's every section drafted. Download each one's Word file from the rail."));
-  if (!S.queue.length) chartAsk(slug);
+  if (S.all) say(p("That's every section drafted. Say “download the whole report” for all of them in one Word file."));
+  if (r.decision) return say(p(r.decision === "approved" ? "Nothing is left to do here. Say “redraft” only if something has changed." : "Say “redraft” when you want a new one."));
+  const review = () => {
+    say(p(`Shall we go through it? Send “Review” and I'll take you through the flagged items, then you approve or reject.${back ? " To send a chart I couldn't draw, say “add charts”." : ""}`));
+    suggest("Review");
+  };
+  if (back) review(); else chartAsk(slug, new Set(), review);   // one question at a time: the charts, then the review
 }
 
 // A refused download comes back as JSON; check first so the analyst sees a card, not a broken file.
@@ -840,10 +895,11 @@ async function checkDownload(e, href) {
 }
 
 function doAll() {
-  const order = [...S.plan.sections].sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length)).map((s) => s.slug);
+  const order = S.plan.sections.filter((s) => !s.blocked).sort((a, b) => (a.drafted - b.drafted) || (a.needs.length - b.needs.length)).map((s) => s.slug);
+  const out = S.plan.sections.filter((s) => s.blocked).map((s) => s.title);
   thread().replaceChildren();
   $("#home").hidden = true; $("#chat").hidden = false;
-  say(p(`Here's the order: ${order.map(title).join(", then ")}. I'll stop only when I need something from you.`));
+  say(p(`Here's the order: ${order.map(title).join(", then ")}. I'll stop only when I need something from you.${out.length ? ` I'm leaving out ${out.join(" and ")}, which the local model can't draft.` : ""}`));
   S.queue = order.slice(1);
   S.all = true;
   start(order[0], true, true);
@@ -878,6 +934,7 @@ async function heard(text) {
     return piece ? sendLink(piece.subject) : say(p("That number isn't on the list. Type one of the numbers above."));
   }
   if (inSection && /^https?:\/\/\S+$/i.test(t)) { me(t); return addLink(t); }
+  if (inSection && /^add (the )?charts?\b/i.test(t)) { me(t); return chartAsk(S.section, new Set(), (skipped) => { if (!skipped) say(p("No chart is waiting for an image.")); }); }
   if (inSection && /^review\b/i.test(t)) { me(t); return reviewOpen(); }
   if (inSection && /^redraft\b/i.test(t)) { me(t); return draft(); }
   if (inSection && S.section === "focus" && /^topic\b/i.test(t)) { me(t); return saveTopic(t.replace(/^topic\b[\s:]*/i, "")); }
@@ -887,22 +944,30 @@ async function heard(text) {
   }
   if (a && a.kind === "table" && a.mode === "paste" && t.includes("\n")) { me(t); return saveForm({ tables: { [a.key]: { text: t } } }, `Saved the ${a.label}.`); }
   me(t);
+  if (/^skip (all|every|the rest|them all|the others)/i.test(t)) return skipRest();
   if (/^skip\b/i.test(t)) return skipActive();
+  if (a?.kind === "confirm" && /^(confirm|yes|yep|ok|okay|correct)\b/i.test(t)) return confirmAll(a);
+  if (a?.kind === "snips" && /^(done|none|no)\b/i.test(t)) { S.skipped.add(askKey(a)); return nextAsk(); }
   const here = S.section && !S.all && !fromHome;   // inside one section's own chat
-  if (!here && /\b(all|everything|whole)\b/i.test(t)) return doAll();
   if (/\b(help|how)\b/i.test(t)) { openPanel(); return say(p("I've opened the job aid for this page. Close it whenever you're ready.")); }
   if (/\b(download|word)\b/i.test(t)) {
     if (/\b(whole|all|report)\b/i.test(t)) return checkDownload(new Event("click"), `/api/download/${S.week}/all`);
     if (!S.section) return say(p("Which section's Word file? Say the section, for example “equities”."));
     return checkDownload(new Event("click"), `/api/download/${S.week}/${S.section}`);
   }
+  if (!here && /\b(all|everything|whole)\b/i.test(t)) return doAll();
   const hit = INTENTS.find(([re]) => re.test(t));
   if (here && ((hit && hit[1] !== S.section) || /\b(all|everything|whole)\b/i.test(t))) {
     return say(p(`This chat is for ${title(S.section)} only. To work on another section, pick it in the rail or start from the home screen.`),
       el("div", { class: "actions" }, el("button", { type: "button", class: "ghost", onclick: goHome }, "Back to all sections")));
   }
   if (hit) return /\b(draft|write|go)\b/i.test(t) && S.section === hit[1] ? draft() : start(hit[1], true);
-  if (/\b(draft|go|start|yes|ready)\b/i.test(t) && S.section) return draft();
+  if (/\b(draft|go|start|yes|ready)\b/i.test(t) && S.section) {
+    const owed = S.extras ? [] : pending().filter((x) => x.required);
+    if (owed.length && S.active && !/\bdraft\b/i.test(t)) return say(p(`I still need ${owed.map((x) => x.label).join(", ")}. Answer the card above, say “skip the rest”, or say “draft it” to go ahead without.`));
+    if (owed.length) say(p(`Drafting without ${owed.map((x) => x.label).join(", ")}. Those parts will be marked missing.`));
+    return draft();
+  }
   if (here) return say(p(`I didn't catch that. For ${title(S.section)} you can answer the card above, or say “skip”, “draft” or “download”.`));
   say(p("I draft one weekly section at a time. Tell me which one, or tap a suggestion:"),
     el("div", { class: "actions" }, S.plan.sections.map((s) => el("button", { type: "button", class: "ghost", onclick: () => start(s.slug, true) }, s.title)),

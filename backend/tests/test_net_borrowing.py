@@ -148,6 +148,15 @@ def test_tbond_results_give_redemptions_and_the_sum_of_the_issues():
     assert dash["redemptions_kes_m"] == 0.0 and dash["accepted_kes_m"] == 70599.25       # a printed "-" is zero
 
 
+def test_an_empty_redemptions_cell_is_zero_only_when_everything_accepted_was_new_borrowing():
+    # 14-12-2026 prints nothing beside "Redemptions" and 45,644.19 as both the amount accepted and the new borrowing
+    out = parsed("cbk_tbond_2026-12-14.pdf", cbk.parse_tbond_results)
+    assert out["redemptions_kes_m"] == 0.0 and out["accepted_kes_m"] == 45644.19
+    table = [["ISSUE NUMBER", "FXD1/2020/015"], ["Amount Accepted (Kshs. M)", "45,644.19"], ["Redemptions", ""],
+             ["New Borrowing/Net Repayment", "40,000.00"]]
+    assert cbk.parse_tbond_results([table])["redemptions_kes_m"] is None      # the two differ: left for the analyst
+
+
 def test_a_switch_and_a_tap_sale_state_no_redemptions():
     switch = parsed("cbk_tbond_2026-08-26_switch.pdf", cbk.parse_tbond_results)
     assert switch["redemptions_kes_m"] is None and switch["accepted_kes_m"] == 21816.46

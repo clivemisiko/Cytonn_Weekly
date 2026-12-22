@@ -17,6 +17,7 @@ async function reviewOpen() {
   let data;
   try { data = await api(reviewUrl()); } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
+  if (S.active?.chart) S.active = null;   // the review is the question now, not the chart that was waiting
   S.review = { section: S.section, week: S.week, data, passed: new Set(), warned: false, item: null };
   if (data.decision) {
     say(p(`This draft was already ${data.decision}${data.by ? ` by ${data.by}` : ""}. Say “redraft” for a new one, or “download”.`));
@@ -31,22 +32,30 @@ function reviewNext() {
   const list = r.unchecked ? [...r.data.flagged, ...r.data.unverified] : r.data.flagged;
   const item = list.find((i) => !i.resolution && !r.passed.has(i.ref));
   r.item = item || null;
+  // charts that weren't drawn all ask the same thing, so they are answered together
+  r.group = item?.undrawn ? list.filter((i) => i.undrawn && !i.resolution && !r.passed.has(i.ref)) : item ? [item] : [];
   if (!item) {
     const fix = [...r.data.flagged, ...r.data.unverified].filter((i) => i.resolution === "fix_needed").length;
-    say(p(`That's all of them${fix ? `, ${fix} marked as needing fixing` : ""}. Shall I record this section as approved, or rejected?`
+    say(p((fix ? `That's all of them, and you marked ${fix} as needing fixing. Send “reject” to record that and draft again, or “approve” if it can go as it is.`
+      : "That's all of them. Shall I record this section as approved, or rejected?")
       + (!r.unchecked && r.data.unverified.length ? ` Say “show unchecked” to read the ${r.data.unverified.length} I couldn't verify.` : "")));
-    return suggest("Approve");
+    return suggest(fix ? "Reject" : "Approve");
   }
+  const many = r.group.length > 1;
   const words = ["“keep”", "“needs fixing” and a note", item.can.includes("change") ? "“change to” and your wording" : null,
-    item.can.includes("remove") ? "“remove”" : null, item.can.includes("drop") ? "“remove finding”" : null, "“skip”"].filter(Boolean);
+    item.can.includes("remove") ? "“remove”" : null, item.can.includes("drop") ? "“remove finding”" : null, item.bond ? "the amount redeemed in Kshs mn" : null, "“skip”"].filter(Boolean);
   toolSay(el("div", { class: "card" },
-    el("h3", {}, `${item.status === "flagged" ? "Flagged" : "Not auto-verified"}: ${item.ref}`),
-    item.why.map((w) => el("p", { class: "why" }, w)),
-    item.text ? el("p", {}, item.text) : null,
+    el("h3", {}, many ? `Flagged: ${r.group.length} charts I couldn't draw` : `${item.status === "flagged" ? "Flagged" : "Not auto-verified"}: ${item.ref}`),
+    many ? [el("ul", { class: "ticks" }, r.group.map((i) => el("li", {}, el("span", { class: "wait" }, "•"), el("span", {}, i.ref.replace(/: not drawn$/, ""), " ", el("small", {}, i.why[0]))))),
+      p("Where you sent the team's image, the Word file uses it. The others show as “Chart to add”. Your answer covers all of them.")]
+      : item.why.map((w) => el("p", { class: "why" }, w)),
+    item.text && !many ? el("p", {}, item.text) : null,
     item.quote ? el("p", { class: "src" }, `Source says: “${item.quote}”`) : null,
     /^https?:\/\//.test(item.url) ? el("p", { class: "src" }, el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer" }, "Open the source")) : null,
-    el("p", { class: "src" }, `Say ${words.join(", ")}.`)));
-  suggest(item.status === "flagged" && item.why.length ? "needs fixing" : "keep");
+    el("p", { class: "src" }, `Say ${words.join(", ")}.`),
+    el("div", { class: "actions" }, [["Keep", "keep"], ["Needs fixing", "needs fixing"], ["Skip", "skip"]].map(([label, text]) =>
+      el("button", { type: "button", class: "ghost", onclick: () => r.item === item && reviewHeard(text) }, label)))));
+  suggest(item.status === "flagged" ? "" : "keep");   // a flagged item is the analyst's own call, so nothing is filled in for them
 }
 
 // True when the words were about the review; anything else falls through to the usual chat.
@@ -58,14 +67,15 @@ function reviewHeard(t) {
   if (/^ap+r?o+v/i.test(t)) return did(() => reviewDecide("approved"));
   if (/^rej/i.test(t)) return did(() => reviewDecide("rejected"));
   if (/^show (the )?unchecked/i.test(t)) return did(() => { r.unchecked = true; reviewNext(); });
-  if (/^(skip|next|later|pass)\b/i.test(t) && item) return did(() => { r.passed.add(item.ref); reviewNext(); });
+  if (/^(skip|next|later|pass)\b/i.test(t) && item) return did(() => { r.group.forEach((i) => r.passed.add(i.ref)); reviewNext(); });
   if (/^(keep|accept|ok|okay|fine|yes|yep|agreed?|good|correct|right|looks (good|fine|right)|its fine)\b/i.test(t) && item) return did(() => reviewSend("keep", ""));
   if ((m = /^(?:needs? (?:a )?fix(?:ing)?|fix(?: it| needed)?|wrong|incorrect|not right)\b[:,]?\s*(.*)$/is.exec(t)) && item) return did(() => reviewSend("fix", m[1]));
   if ((m = /^change (?:it )?to\b[:,]?\s*(.+)$/is.exec(t)) && item) return did(() => reviewSend("change", m[1]));
+  if (item?.bond && /^[\d,.]+(\s*(mn|m|million))?$/i.test(t)) return did(() => saveRedemption(item.bond, t.replace(/[^\d,.]/g, "")));
   if (/^remove finding\b/i.test(t) && item) return did(() => reviewSend("drop", ""));
   if (/^remove\b/i.test(t) && item) return did(() => reviewSend("remove", ""));
   if (item && !/\b(download|word|draft|redraft|help|how|all|everything|whole|review|https?)\b/i.test(t)) {
-    return did(() => { say(p("I didn't catch that for this item. Say “keep”, “needs fixing” and a note, or “skip”. To finish, say “approve” or “reject”.")); suggest("keep"); });
+    return did(() => { say(p("I didn't catch that for this item. Say “keep”, “needs fixing” and a note, or “skip”. To finish, say “approve” or “reject”.")); suggest(""); });
   }
   return false;
 }
@@ -74,8 +84,8 @@ async function reviewSend(action, text) {
   const still = current(), r = S.review;
   let data;
   try {
-    data = await api(`${reviewUrl()}/item`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ run_id: r.data.run_id, index: r.item.index, action, text }) });
+    for (const i of r.group) r.data = data = await api(`${reviewUrl()}/item`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ run_id: r.data.run_id, index: i.index, action, text }) });
   } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
   if (action === "change") r.passed.add(r.item.ref);   // the rewritten sentence may still be flagged; it was seen
@@ -87,9 +97,11 @@ async function reviewSend(action, text) {
 async function reviewDecide(decision) {
   const still = current(), r = S.review;
   const unseen = r.data.flagged.filter((i) => !i.resolution).length;
-  if (decision === "approved" && unseen && !r.warned) {
+  const fix = [...r.data.flagged, ...r.data.unverified].filter((i) => i.resolution === "fix_needed").length;
+  if (decision === "approved" && (unseen || fix) && !r.warned) {
     r.warned = true;
-    say(p(`${plural(unseen, "flagged item")} you haven't answered. Send “approve” again to accept them all as they are.`));
+    say(p([fix ? `You marked ${plural(fix, "item")} as needing fixing, and approving won't fix ${fix === 1 ? "it" : "them"}.` : "",
+      unseen ? `You haven't answered ${plural(unseen, "flagged item")}.` : "", "Send “approve” again to approve the section as it is."].filter(Boolean).join(" ")));
     return suggest("Approve");
   }
   let data;
@@ -114,7 +126,9 @@ async function offerLink() {
   const still = current();
   const got = await api(`/api/sources/${S.week}/${S.section}`).catch(() => null);
   if (!still() || !got) return;
-  if (got.pieces.length) return say(p("Is there a link you want me to look at first? Paste it here, or send “Draft it”."));
+  if (S.linkOffered === S.convo) return;   // once a chat is enough
+  S.linkOffered = S.convo;
+  if (got.pieces.length) return got.reads && say(p("Is there a page you want me to read first? Paste its link here."));
   if (S.section === "focus") say(p("I'll propose the section titles. To set your own, and to add links to them, send “topic” followed by your topic and then your titles as a list."));
 }
 
@@ -161,6 +175,8 @@ async function saveTopic(text) {
 const NOTES = { fixed_income: [["bidding_range", /bidding range/i, "bidding range"], ["inflation_projection", /inflation projection/i, "inflation projection"]] };
 
 function noteHeard(t) {
+  const paid = S.section === "fixed_income" && /^(?:bond )?redemption\s+(\S+?)\s*[:=\s]\s*([\d,.]+)(?:\s*(?:mn|m|million))?$/i.exec(t);
+  if (paid) { me(t); saveRedemption(paid[1], paid[2]); return true; }
   const hit = (NOTES[S.section] || []).find(([, re]) => re.test(t));
   if (!hit) return false;
   me(t);
@@ -170,6 +186,18 @@ function noteHeard(t) {
   return true;
 }
 
+async function saveRedemption(bond, amount) {
+  const still = current(), item = S.review?.item;
+  try {
+    await api(`/api/form/${S.week}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redemption: { bond, amount } }) });
+  } catch (err) { if (still()) fail(err); return; }
+  if (!still()) return;
+  toast("Saved");
+  say(p(`Saved ${bond}: Kshs ${amount} mn redeemed. Say “redraft” to take it off the net borrowing figure. Later weeks will count it too.`));
+  if (reviewing() && item?.bond) { S.review.passed.add(item.ref); return reviewNext(); }
+  suggest("Redraft");
+}
+
 async function saveNote(key, label, text) {
   const still = current();
   try {
@@ -177,6 +205,7 @@ async function saveNote(key, label, text) {
   } catch (err) { if (still()) fail(err); return; }
   if (!still()) return;
   toast("Saved");
+  if (S.poll) return say(p(`Saved the ${label}: ${text}. The draft running now started without it, so say “redraft” when it finishes.`));
   say(p(`Saved the ${label}: ${text}. Say “redraft” to put it in the draft.`));
   suggest("Redraft");
 }
