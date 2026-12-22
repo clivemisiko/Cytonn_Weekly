@@ -249,8 +249,8 @@ def test_receipt_goes_to_the_sender_on_the_thread_and_copies_the_assigned_analys
 
     sent: list[dict] = []
 
-    def capture(to, subject, body, *, cc=None, in_reply_to=None):
-        sent.append({"to": to, "subject": subject, "body": body, "cc": cc, "in_reply_to": in_reply_to})
+    def capture(to, subject, body, *, html=None, cc=None, in_reply_to=None):
+        sent.append({"to": to, "subject": subject, "body": body, "html": html, "cc": cc, "in_reply_to": in_reply_to})
         return True
 
     inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", db_path=db_path, imap_factory=lambda *_: fake,
@@ -264,6 +264,8 @@ def test_receipt_goes_to_the_sender_on_the_thread_and_copies_the_assigned_analys
     assert "Equities workbook: equities_workbook.xlsx" in mail["body"]
     assert "IMG_0003.png" in mail["body"] and "no Real Estate sector named" in mail["body"]
     assert "old.xlsx" in mail["body"] and "Not used" in mail["body"]
+    for line in ("Filed: Equities workbook: equities_workbook.xlsx", "Not filed: IMG_0003.png", "Not used: old.xlsx"):
+        assert line in mail["html"]
 
     sent.clear()
     inbox_ingest.ingest_week(WEEK, inputs_root=tmp_path / "inputs", db_path=db_path, imap_factory=lambda *_: fake,
@@ -354,7 +356,7 @@ def test_a_long_folded_subject_and_message_id_still_get_a_receipt(monkeypatch, t
     fake = _FakeImap({b"1": _dated_image_email(long_id, long_subject, datetime.now(timezone.utc))})
     sent: list[dict] = []
 
-    def capture(to, subject, body, *, cc=None, in_reply_to=None):
+    def capture(to, subject, body, *, html=None, cc=None, in_reply_to=None):
         sent.append({"subject": subject, "in_reply_to": in_reply_to})
         return True
 

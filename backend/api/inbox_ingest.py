@@ -93,13 +93,16 @@ def _sections_for(entry: dict[str, Any]) -> tuple[str, ...]:
     return weekly_inputs.BY_SLUG[entry["slot"]].sections
 
 
+def _filed_label(entry: dict[str, Any]) -> str:
+    title = weekly_inputs.BY_SLUG[entry["slot"]].title if entry["slot"] != "snip" else f"Real Estate snip ({snip_store.LABELS[entry['sector']]})"
+    return f"{title}: {entry['stored_name']}"
+
+
 def _receipt(week: Week, subject: str, filed: list[dict[str, Any]], unplaced: list[str], unused: list[str]) -> str:
     lines = ["Hi,", "", f"Your email \"{subject}\" reached the weekly report intake for the week ending {week.ending.isoformat()}.", ""]
     if filed:
         lines.append("Filed:")
-        for entry in filed:
-            title = weekly_inputs.BY_SLUG[entry["slot"]].title if entry["slot"] != "snip" else f"Real Estate snip ({snip_store.LABELS[entry['sector']]})"
-            lines.append(f"  - {title}: {entry['stored_name']}")
+        lines.extend(f"  - {_filed_label(entry)}" for entry in filed)
         lines.append("")
     if unplaced:
         lines.append("Not filed, no Real Estate sector named in the file name or the subject:")
@@ -113,6 +116,29 @@ def _receipt(week: Week, subject: str, filed: list[dict[str, Any]], unplaced: li
         lines.append("")
     lines.extend(["-- Cytonn Weekly (automatic reply)"])
     return "\n".join(lines)
+
+
+def _receipt_html(week: Week, subject: str, filed: list[dict[str, Any]], unplaced: list[str], unused: list[str]) -> str:
+    """The same receipt in the design of the other emails."""
+    from api import notify
+
+    notes = []
+    if unplaced:
+        notes.append("Files marked \"Not filed\" name no Real Estate sector in the file name or the subject. Send them again with "
+                     "one of these in either: " + ", ".join(label for _, label in snip_store.SECTORS) + ".")
+    if unused:
+        notes.append("Files marked \"Not used\" are not this week's file or were already received.")
+    return notify.render_email_html(
+        eyebrow="FILES RECEIVED",
+        heading="Your email reached the weekly report",
+        period=f"Week ending {week.ending.isoformat()}",
+        tone="warn" if unplaced or unused else "teal",
+        paragraphs=("Hi,", f"Your email \"{subject}\" reached the weekly report intake for the week ending {week.ending.isoformat()}.",
+                    *notes, "This is an automatic reply."),
+        callout=("warn" if unplaced or unused else "teal", "Your files",
+                 [*(f"Filed: {_filed_label(entry)}" for entry in filed), *(f"Not filed: {name}" for name in unplaced),
+                  *(f"Not used: {name}" for name in unused)]),
+    )
 
 
 def _reply_to_sender(
@@ -136,6 +162,7 @@ def _reply_to_sender(
     assigned = {row["slug"]: row["current_analyst"] for row in auto_store.list_assignments(db_path)}
     cc = sorted({assigned[slug] for slug in slugs if assigned.get(slug)} - {sender.lower()})
     send_reply([sender], f"Re: {subject}" if subject else "Re: weekly inputs", _receipt(week, subject, filed, unplaced, unused),
+               html=_receipt_html(week, subject, filed, unplaced, unused),
                cc=cc, in_reply_to=" ".join((msg.get("Message-ID") or "").split()) or None)
 
 

@@ -38,7 +38,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr
 
-from api.notify import send_plain_email
+from api.notify import render_email_html, send_plain_email
 from cytonn_weekly import db as database
 
 log = logging.getLogger(__name__)
@@ -176,9 +176,9 @@ def _invite_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def _send_email(to: str, subject: str, body: str) -> None:
+def _send_email(to: str, subject: str, body: str, html: Optional[str] = None) -> None:
     """Send an email by the same settings as every other email (Gmail, an SMTP host, or a local catcher). Runs in a background thread so the API answers at once."""
-    threading.Thread(target=send_plain_email, args=([to], subject, body), daemon=True).start()
+    threading.Thread(target=send_plain_email, args=([to], subject, body), kwargs={"html": html}, daemon=True).start()
 
 
 def _send_invite(email: str, name: str, token: str, base_url: str) -> None:
@@ -191,7 +191,14 @@ def _send_invite(email: str, name: str, token: str, base_url: str) -> None:
         f"This link is single-use. If it has expired, ask your admin to resend it.\n\n"
         f"-- Cytonn Weekly"
     )
-    _send_email(email, subject, body)
+    html = render_email_html(
+        eyebrow="INVITATION",
+        heading="Set your password",
+        paragraphs=(f"Hi {name},", "You have been invited to Cytonn Weekly, the AI-assisted report generator.",
+                    "This link is single-use. If it has expired, ask your admin to resend it."),
+        buttons=(("Set your password", link),),
+    )
+    _send_email(email, subject, body, html)
 
 
 def _send_reset(email: str, name: str, token: str, base_url: str) -> None:
@@ -204,7 +211,14 @@ def _send_reset(email: str, name: str, token: str, base_url: str) -> None:
         f"If you did not request this, ignore this email.\n\n"
         f"-- Cytonn Weekly"
     )
-    _send_email(email, subject, body)
+    html = render_email_html(
+        eyebrow="PASSWORD RESET",
+        heading="Reset your password",
+        paragraphs=(f"Hi {name},", "A password reset was requested for your Cytonn Weekly account.",
+                    "If you did not request this, ignore this email."),
+        buttons=(("Set a new password", link),),
+    )
+    _send_email(email, subject, body, html)
 
 
 # ---------------------------------------------------------------------------
