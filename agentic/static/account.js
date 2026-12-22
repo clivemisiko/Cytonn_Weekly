@@ -190,7 +190,8 @@ async function activityPage(filter = {}) {
   panel("activity", "Activity", "Who did what, and when. Open a section for that week's full trail.",
     el("div", { class: "desk-card" }, el("div", { class: "desk-add" },
       pick("section", "Every section", sections), pick("week", "Every week", got.weeks.map((w) => [w, `Week ending ${logDay(w)}`])),
-      pick("who", "Everyone", got.people.map((n) => [n, n])), el("a", { class: "ghost", href: `/api/activity.csv?${query}`, download: "" }, "Export to a spreadsheet"))),
+      pick("who", "Everyone", got.people.map((n) => [n, n])), el("a", { class: "ghost", href: `/api/activity.csv?${query}`, download: "" }, "Export to a spreadsheet"),
+      el("a", { class: "ghost", href: "/api/corrections.csv", download: "" }, "Corrections by section and week"))),
     el("div", { class: "desk-card" }, got.entries.length ? logTable(got.entries, trailPage) : el("p", {}, "Nothing recorded for this yet. The log starts from when this page was added.")));
 }
 

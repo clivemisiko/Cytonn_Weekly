@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from api import inbox_ingest
-from api.notify import notify_section_failed, notify_section_finished
+from api.notify import notify_draft_unsettled, notify_section_failed, notify_section_finished
 from api.scheduler import AutoScheduler, auto_enabled, max_retries, poll_minutes
 from cytonn_weekly import auto_store
 from cytonn_weekly.digital_payments.delivery import is_dev_mode_review
@@ -19,9 +19,11 @@ from cytonn_weekly.weekly.week import week_for
 
 import accounts
 import activity
+import edited
 
 log = logging.getLogger("agentic")
 
+REMIND_AFTER_HOURS = 4   # from a draft being downloaded or emailed to the one reminder that nobody settled it
 AUTOMATIC = "Automatic"   # who an automatic draft is recorded as drafted by
 
 # The main tool's automatic work (mailbox pickup, drafting when files are in, the request, reminder and alert emails,
@@ -51,7 +53,8 @@ def build(server: Any, send: Any = None) -> AutoScheduler:
             raise RuntimeError("the draft failed")   # the scheduler records it and tries again
         if auto_store.claim_notification("weekly", request.period, d.section, d.id, server.DB):
             notify_section_finished(people, section_slug=d.section, section_title=title, period=request.period, review=review,
-                                    is_dev=is_dev_mode_review(review), send_email=send)
+                                    is_dev=is_dev_mode_review(review), send_email=send,
+                                    on_attachment=lambda path, to: edited.hand_out(server.DATA, d.section, week.ending.isoformat(), path, "emailed", to))
         auto_store.upsert_auto_run("weekly", request.period, d.section, status="finished", run_id=d.id, review_id=review.run_id,
                                    last_error=None, next_retry_at=None, db_path=server.DB)   # as the main tool's finish hook does
 
@@ -59,8 +62,20 @@ def build(server: Any, send: Any = None) -> AutoScheduler:
         (d.id for d in server.DRAFTS.values() if d.state == "drafting" and d.section == section), None)
     deps = SimpleNamespace(db_path=server.DB, people_db=people, root=server.ROOT, snips_dir=server.SNIPS, send_email=send,
                            runs=SimpleNamespace(running_id=running, get=lambda run_id: SimpleNamespace(status="running")),
-                           enqueue_run=enqueue)
-    return AutoScheduler(deps, ingest_fn=functools.partial(inbox_ingest.ingest_week, people_db=people))
+                           enqueue_run=enqueue,
+                           worked_on=lambda slug, week: edited.state(server.DATA, slug, week.ending.isoformat())["final"] is not None)
+    return AutoScheduler(deps, ingest_fn=functools.partial(inbox_ingest.ingest_week, people_db=people, on_word=server.word_from_mail))
+
+
+def remind(server: Any, send: Any = None) -> None:
+    """One email for each draft that left the tool and was neither approved nor sent back edited."""
+    for d in edited.due(server.DATA, REMIND_AFTER_HOURS):
+        review = server.latest_review(d["section"], d["week"])
+        if review is None or review.decision:
+            continue
+        edited.reminded(server.DATA, d["section"], d["week"])   # first, so a mail server that fails half way never gets a second one out
+        notify_draft_unsettled(accounts.users_db(), section_slug=d["section"], section_title=BY_SLUG[d["section"]].title,
+                               period=review.period, how=d["how"], reads_inbox=server.reads_inbox(), to=d["email"], send_email=send)
 
 
 def start(server: Any, stop: threading.Event) -> None:
@@ -73,6 +88,7 @@ def start(server: Any, stop: threading.Event) -> None:
         while True:
             try:
                 scheduler.tick()
+                remind(server)   # after the mailbox was read, so a version that just came in is not asked for
             except Exception as exc:  # noqa: BLE001 - the next look tries again
                 log.warning("the automatic round failed: %s", type(exc).__name__)
             if stop.wait(poll_minutes() * 60):

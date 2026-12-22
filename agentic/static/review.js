@@ -111,6 +111,7 @@ async function reviewDecide(decision) {
   if (!still()) return;
   r.data = data;
   toast(`${title(S.section)} ${decision}`);
+  loadPlan();
   if (decision === "rejected") { say(p("Recorded as rejected. Say “redraft” when you want a new one.")); return suggest("Redraft"); }
   const href = `/api/download/${S.week}/${S.section}`;
   say(p("Approved. "), el("div", { class: "actions" },
