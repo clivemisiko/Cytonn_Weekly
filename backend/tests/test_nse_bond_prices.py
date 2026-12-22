@@ -42,7 +42,8 @@ def _log(found):
                         outstanding=lambda m: found)
 
 
-def test_agreed_reading_becomes_a_counted_redemption_and_a_disagreement_stays_a_question():
+def test_agreed_reading_becomes_a_counted_redemption_and_a_disagreement_stays_a_question(monkeypatch):
+    monkeypatch.setattr(nb, "COUNT_UNAUCTIONED_MATURITIES", True)   # off by default: the team's rule of 2026-12-22
     log = _log({"kes_m": 16631.48, "day": "2026-10-12", "readings": [16631.48, 16631.48]})
     row = [r for r in log.rows if r["value_date"] == "2026-10-12"][0]
     assert row["redemptions_kes_m"] == 16631.48 and row["counted"] == "Yes" and "NSE" in row["kind"]

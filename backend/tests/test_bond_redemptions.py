@@ -41,6 +41,7 @@ def _workbook_borrowing():
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(net_borrowing, "WORKBOOK_BORROWING", True)
+        mp.setattr(net_borrowing, "COUNT_UNAUCTIONED_MATURITIES", True)   # off by default too: the team's rule of 2026-12-22
         yield
 
 WEEK = wh.WEEK                      # ending 2 October 2026: its auctions settle 3 to 9 October
@@ -185,6 +186,18 @@ def test_the_maturity_of_12_october_with_nothing_typed_is_asked_about_and_adds_n
     assert [(f.kind, f.field, f.message) for f in own] == [(MISSING, "redemptions_kes_m", WARNING)]
     assert own[0].sources[0]["value"] == 15420.55 and "a floor" in own[0].sources[0]["source"]
     assert block["rows"][-1]["redemptions_kes_m"] == "-" and any("Other bond redemptions" in n for n in block["notes"])
+
+
+def test_by_the_teams_rule_a_maturity_no_auction_shows_is_a_note_and_never_subtracted(monkeypatch):
+    monkeypatch.setattr(nb, "COUNT_UNAUCTIONED_MATURITIES", False)
+    read = lambda m: {"kes_m": 16631.48, "day": "2026-10-12", "readings": [16631.48, 16631.48]}   # not even an amount NSE prints
+    log = nb.build_log(NEXT_RELEASES, FY, NEXT.value_date_window[1], maturities=MATURITIES, outstanding=read)
+    assert log.net_kes_m == nb.build_log(NEXT_RELEASES, FY, NEXT.value_date_window[1]).net_kes_m
+    assert log.unaccounted == [] and not any("IFB1/2014/12" in r["key"] for r in log.rows)
+    assert [w for w in log.warnings if "IFB1/2014/12" in w] == [
+        "Net domestic borrowing: Treasury bond IFB1/2014/12 matured on 12-10-2026. No CBK auction result shows its repayment, "
+        "so it is not subtracted (the fixed income team's rule)."]
+    assert any("not subtracted" in n for n in nb.log_block(log)["notes"])
 
 
 def test_a_typed_zero_answers_the_question_and_subtracts_nothing():

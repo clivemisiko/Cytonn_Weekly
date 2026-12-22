@@ -125,7 +125,8 @@ def test_a_row_taken_off_or_re_dated_on_its_own_weeks_form_stops_counting_at_the
     assert item(root)["stored_rows"] is None
 
 
-def test_a_stored_redemption_answers_the_maturity_question_and_none_leaves_it_asked(root):
+def test_a_stored_redemption_answers_the_maturity_question_and_none_leaves_it_asked(root, monkeypatch):
+    monkeypatch.setattr(nb, "COUNT_UNAUCTIONED_MATURITIES", True)   # off by default: the team's rule of 2026-12-22
     ref = f"Net domestic borrowing log: {MATURITY['date']} {MATURITY['bond']} maturity"
     asked = [i for i in items(draft(root, extra_maturities=[MATURITY]), "Net domestic borrowing log:") if i.ref == ref]
     assert [i.status for i in asked] == ["flagged"]
