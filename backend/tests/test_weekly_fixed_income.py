@@ -1473,3 +1473,12 @@ def test_the_weeks_mpc_decision_opens_the_highlights_and_no_drafted_highlight_re
     assert "mpc" not in blocks(build(root))
     down = build(root, fetchers=fetchers(mpc=lambda start, end: (_ for _ in ()).throw(ConnectionError("no route"))))
     assert "mpc" not in blocks(down) and any("CBK MPC press releases" in w for w in down.section["warnings"])
+
+
+def test_a_week_with_no_bond_auction_says_which_days_would_count(root):
+    asked = []
+    empty = {**TBONDS, "auctions": []}
+    review = build(root, fetchers=fetchers(tbonds=lambda start, end: asked.append((start, end)) or empty))
+    line = next(w for w in review.section["warnings"] if w.startswith("No Treasury bond auction belongs to this week"))
+    assert asked == [WEEK.value_date_window] and "here 3rd October 2026 to 9th October 2026" in line
+    assert "One that settled earlier belongs to an earlier issue." in line

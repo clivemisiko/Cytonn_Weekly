@@ -312,7 +312,7 @@ def check_figure_record(block: dict[str, Any], fig: dict[str, Any]) -> tuple[lis
     note = ""
     if analyst and not flags:
         where = list(dict.fromkeys(against)) or ["the workbook"]
-        note = ("Not auto-verified: " + "; ".join(analyst) + ". The arithmetic is checked; the typed values are not. "
+        note = ("Not auto-verified: " + "; ".join(analyst) + ". The arithmetic is checked; those inputs are not. "
                 f"Check them against {' and '.join(where)} before accepting.")
     return flags, note
 

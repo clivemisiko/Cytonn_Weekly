@@ -113,3 +113,20 @@ def test_a_fetch_that_fails_says_to_type_it_and_keeps_nothing(tmp_path):
 
 def test_a_key_that_is_not_fetched_is_a_404(client):
     assert client[0].post(f"/api/inputs/weekly/{FRIDAY}/analyst/fetch/mmf").status_code == 404
+
+
+def test_a_fetched_figure_names_cbk_as_its_source_and_a_typed_one_the_form(tmp_path):
+    from cytonn_weekly.weekly import inputs
+    from cytonn_weekly.weekly.prose import typed
+
+    week = Week(date(2026, 10, 2))
+    rows, note = fetched_items.interbank(week, TODAY, post=post)
+    analyst.fetched(week, "interbank", rows, note, tmp_path)
+    cell = inputs.WeeklyInputs(week, tmp_path).analyst.interbank()[0]["rate"]
+    read = typed(cell, "the workbook")
+    assert cell.source.startswith("automatic reading from Central Bank of Kenya, KESONIA (interbank rate, ")
+    assert read["origin"] == "analyst_input" and read["check_against"] == "Central Bank of Kenya, KESONIA's own page"   # still not auto-verified
+
+    analyst.save_form(week, {"tables": {"interbank": {"rows": [{**rows[0], "rate": "9.99"}, *rows[1:]]}}}, tmp_path)   # one cell edited: it is the analyst's table now
+    cell = inputs.WeeklyInputs(week, tmp_path).analyst.interbank()[0]["rate"]
+    assert cell.source.startswith("analyst input typed on the weekly form (interbank rate, ")
