@@ -239,7 +239,7 @@ async function mmfFile(f, source, day) {
 }
 
 async function mmfRead() {
-  const still = current(), wait = working("Reading");
+  const still = current(), wait = working("Reading", { timer: true });
   const b = toolSay(p(`Reading the table from the snip for ${S.mmf.day_label}. This takes about a minute.`), wait.line);
   try { await api(`/api/mmf/${S.day}/read`, { method: "POST", quiet: true }); } catch (err) { wait.stop(); if (still()) fail(err); return; }
   while (still()) {
@@ -361,7 +361,7 @@ function noticeOpen(kind, quiet = false) {
 }
 
 async function noticeCheck(kind, day) {
-  const still = current(), wait = working("Looking at CBK");
+  const still = current(), wait = working("Looking at CBK", { timer: true });
   const steps = el("ul", { class: "ticks" });
   const b = toolSay(p("Checking CBK. This can take a minute or two."), steps, wait.line);
   let id;

@@ -186,12 +186,14 @@ textarea { width: 100%; min-height: 110px; font-family: Consolas, monospace; fon
 .ticks .wait { color: var(--warn); font-weight: 700; }
 .ticks small { color: var(--muted); }
 .pulse { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--teal); background: var(--tint); border-radius: 8px; padding: 6px 10px; margin: 10px 0 4px; }
-/* a wait with no line of its own, above the message box; its room is always kept, so the chat doesn't jump when it shows */
-.working { min-height: 32px; }
-.working .pulse { width: fit-content; margin: 0; animation: arrive .2s ease-out; }
+/* a wait with no line of its own: a banner at the top of the screen, under the header, that fades away when it is done */
+.working { position: fixed; top: 72px; left: 50%; transform: translateX(-50%); z-index: 70; pointer-events: none; }
+.working .pulse { width: max-content; max-width: 90vw; margin: 0; padding: 8px 16px; border-radius: 999px; box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+  animation: drop .2s ease-out; transition: opacity .3s ease, transform .3s ease; }
 .working .pulse:not(:last-child) { display: none; }   /* several at once: the newest speaks for all */
-.working.floating { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 70; min-height: 0; pointer-events: none; }
-.working.floating .pulse { box-shadow: 0 8px 24px rgb(0 0 0 / .2); padding: 10px 16px; }
+.working .pulse.leaving { opacity: 0; transform: translateY(-8px); }
+@keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { .working .pulse { animation: none; transition: none; } }
 .spin { display: inline-block; flex: none; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--teal); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

@@ -77,14 +77,19 @@ function unreachable() {
 
 // ---------- showing that something is happening ---------------------------------------------------------------------------
 
-// A line that turns and counts while something runs, so a wait never looks like nothing.  It ends when it is stopped, or by
-// itself once the analyst has moved on.
-function working(text, alive = current()) {
-  const t0 = Date.now(), clock = el("span", { "aria-hidden": "true" });   // a screen reader hears the words, not every second
+// A turning circle and what is going on, so a wait never looks like nothing.  Only a job that takes a minute or more
+// (timer) counts the time.  It ends when it is stopped (stop(true) fades it out first), or by itself once the analyst has moved on.
+function working(text, { timer = false, alive = current() } = {}) {
+  const t0 = Date.now(), clock = timer ? el("span", { "aria-hidden": "true" }) : null;   // a screen reader hears the words, not every second
   const line = el("p", { class: "pulse" }, el("span", { class: "spin", "aria-hidden": "true" }), el("span", {}, `${text}…`), clock);
-  const stop = () => { clearInterval(timer); line.remove(); };
-  const tick = () => { if (!alive()) return stop(); clock.textContent = mmss(Date.now() - t0); };
-  const timer = setInterval(tick, 1000);
+  const stop = (fade = false) => {
+    clearInterval(beat);
+    if (!fade || reducedMotion()) return line.remove();
+    line.classList.add("leaving");
+    setTimeout(() => line.remove(), 350);
+  };
+  const tick = () => { if (!alive()) return stop(); if (clock) clock.textContent = mmss(Date.now() - t0); };
+  const beat = setInterval(tick, 1000);
   tick();
   return { line, stop };
 }
@@ -114,16 +119,16 @@ const WAITS = [
 ];
 const waitText = (path, method = "GET") => WAITS.find(([re]) => re.test(`${method} ${path}`))?.[1] || "Working";
 
-// Every call that takes more than a moment says so above the message box, or at the foot of a page that has none.
+// Every call that takes more than a moment says so in a banner at the top of the screen, which fades away when it is done.
 function announce(path, method) {
   const alive = current();
   let shown;
   const timer = setTimeout(() => {
     if (!alive()) return;
-    shown = working(waitText(path, method), alive);
-    $($("#chat").hidden || !$("#screen").hidden ? "#working" : "#working-chat").append(shown.line);
+    shown = working(waitText(path, method), { alive });
+    $("#working").append(shown.line);
   }, 400);
-  return () => { clearTimeout(timer); shown?.stop(); };
+  return () => { clearTimeout(timer); shown?.stop(true); };
 }
 
 // quiet: the caller shows its own line for this call, or it is one of many small looks at something already on show.
