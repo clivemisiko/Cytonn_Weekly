@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import math
+import os
 import secrets
 import threading
 import time
@@ -22,35 +23,49 @@ FREE_ACCOUNT = 20
 FREE_ADDRESS = 30
 FREE_RESETS = 3
 FREE_RESETS_ADDRESS = 10
+FRONT_PROXIES_ENV = "CYTONN_FRONT_PROXIES"
 
 # ponytail: one lock per process. The api and the assistant share the table but not the lock, so two attempts landing on both in
 # the same instant can each pass; use a database lock if that ever matters.
 _lock = threading.Lock()
 
 
-def _public(text: str) -> str:
-    """The address if it is a public one, else "".  An IPv6 visitor is known by its /64, because one line holds a whole /64."""
+def _parse(text: str):
+    """The address, or None when the text is not one."""
     try:
         ip = ipaddress.ip_address(text.strip())
     except ValueError:
-        return ""
-    ip = getattr(ip, "ipv4_mapped", None) or ip
-    if not ip.is_global:
-        return ""
-    return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
+        return None
+    return getattr(ip, "ipv4_mapped", None) or ip
+
+
+def _front_proxies() -> set | None:
+    """The public addresses of the proxies in front of ours, or None when nobody has said (or a value does not read)."""
+    stated = os.environ.get(FRONT_PROXIES_ENV, "").strip()
+    if stated.lower() == "none":
+        return set()
+    proxies = {_parse(p) for p in stated.split(",")}
+    return None if None in proxies else proxies
 
 
 def visitor_address(request: Request) -> str:
-    """The visitor's public address, or "" when it cannot be told.
+    """The visitor's public address, or "" when it is not known for sure.
 
-    Someone reaching the app directly is known by the connection itself and the header is not read. Behind our own proxy the
-    connection is a private address, and each proxy adds the address it saw to the END of X-Forwarded-For: the last public
-    one was written by our proxy, and everything before it could have been typed by the visitor, so it is never used."""
-    peer = request.client.host if request.client else ""
-    if direct := _public(peer):
-        return direct
-    hops = ",".join(request.headers.getlist("x-forwarded-for")).split(",")
-    return next((a for a in map(_public, reversed(hops)) if a), "")
+    Someone reaching the app directly is known by the connection itself. Behind a proxy, each one adds the address it saw to
+    the END of X-Forwarded-For, so from the end back, past our own (private) and the front proxies that were named, the first
+    address is the visitor's; everything before it could have been typed by them. Until the front proxies are named the
+    header is not used: its last address may be a load balancer's, the same for everyone, and one person's mistakes would
+    hold up the whole team. An IPv6 visitor is known by the /64, because one line holds a whole one."""
+    ip = _parse(request.client.host) if request.client else None
+    if ip is None or not ip.is_global:
+        proxies = _front_proxies()
+        if proxies is None:
+            return ""
+        hops = map(_parse, reversed(",".join(request.headers.getlist("x-forwarded-for")).split(",")))
+        ip = next((h for h in hops if h is None or (h.is_global and h not in proxies)), None)
+        if ip is None:
+            return ""
+    return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
 
 
 def _hashed(key: str) -> str:

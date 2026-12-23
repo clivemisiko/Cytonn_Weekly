@@ -1346,6 +1346,7 @@ def test_a_blocked_sign_in_is_logged_once_a_minute_without_the_password(client, 
 
     monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
     monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-test-secret-test-secret")
+    monkeypatch.setenv("CYTONN_FRONT_PROXIES", "none")
     monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
     accounts.make_admin("boss@example.com", "Boss")
     c = TestClient(server.create_app())

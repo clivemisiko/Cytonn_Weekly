@@ -10,7 +10,12 @@ from api import auth, signin_limit
 from cytonn_weekly import db as database
 from tests.test_auth import PW, env  # noqa: F401 - two accounts, admin@x.com and ana@x.com, on a temp database
 
-OFFICE, STRANGER = "41.90.10.20", "102.68.30.40"
+OFFICE, STRANGER, BALANCER = "41.90.10.20", "102.68.30.40", "34.209.139.73"
+
+
+@pytest.fixture(autouse=True)
+def one_proxy_of_our_own(monkeypatch):
+    monkeypatch.setenv(signin_limit.FRONT_PROXIES_ENV, "none")
 
 
 @pytest.fixture(autouse=True)
@@ -57,6 +62,40 @@ def seen(peer, *forwarded):
 ])
 def test_the_address_is_the_one_our_own_proxy_wrote(peer, forwarded, address):
     assert seen(peer, *forwarded) == address
+
+
+@pytest.mark.parametrize("forwarded, address", [
+    (f"{OFFICE}, {BALANCER}", OFFICE),
+    (f"8.8.8.8, {OFFICE}, {BALANCER}", OFFICE),          # the visitor typed the first one
+    (f"{OFFICE}, {STRANGER}", STRANGER),                 # someone going round the balancer cannot pass for the office
+    (f"{OFFICE}, {BALANCER}, {STRANGER}", STRANGER),     # ... nor by typing the balancer's address too
+    (BALANCER, ""),                                      # the balancer does not say who it is speaking for
+    (f"{OFFICE}, unknown, {BALANCER}", ""),              # nothing before an entry that does not read is used
+])
+def test_behind_a_named_load_balancer_the_address_is_the_one_it_wrote(monkeypatch, forwarded, address):
+    monkeypatch.setenv(signin_limit.FRONT_PROXIES_ENV, BALANCER)
+    assert seen("172.18.0.1", forwarded) == address
+
+
+@pytest.mark.parametrize("stated", [None, "", "  ", "34.209.139", f"{BALANCER}, lb.example"])
+def test_the_header_is_not_used_until_the_front_proxies_are_known(monkeypatch, stated):
+    monkeypatch.delenv(signin_limit.FRONT_PROXIES_ENV)
+    if stated is not None:
+        monkeypatch.setenv(signin_limit.FRONT_PROXIES_ENV, stated)
+    assert seen("172.18.0.1", f"{OFFICE}, {BALANCER}") == ""
+    assert seen(OFFICE, "8.8.8.8") == OFFICE             # a direct connection is still known
+
+
+def test_behind_an_unnamed_load_balancer_guesses_do_not_hold_up_the_team(env, clock, monkeypatch):
+    monkeypatch.delenv(signin_limit.FRONT_PROXIES_ENV)
+    client, _ = env
+    everyone = f"{OFFICE}, {BALANCER}"
+    for n in range(40):                                  # past every limit an address has
+        assert sign_in(client, email=f"p{n}@x.com", address=everyone).status_code == 401
+    assert [sign_in(client, address=everyone).status_code for _ in range(21)] == [401] * 20 + [429]
+    assert sign_in(client, PW, "admin@x.com", address=everyone).status_code == 200
+    for n in range(12):
+        assert post(client, "/api/auth/forgot-password", {"email": f"p{n}@x.com"}, everyone).status_code == 200
 
 
 # --- the waits ----------------------------------------------------------------------------------------------------------
