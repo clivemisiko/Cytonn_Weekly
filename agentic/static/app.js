@@ -75,6 +75,59 @@ function unreachable() {
     fix: ["Check your internet connection.", "Wait a minute, then reload this page.", "If it still doesn't load, let Clive know."], actions: reload, label: "What to do", fine: false };
 }
 
+// ---------- showing that something is happening ---------------------------------------------------------------------------
+
+// A line that turns and counts while something runs, so a wait never looks like nothing.  It ends when it is stopped, or by
+// itself once the analyst has moved on.
+function working(text, alive = current()) {
+  const t0 = Date.now(), clock = el("span", { "aria-hidden": "true" });   // a screen reader hears the words, not every second
+  const line = el("p", { class: "pulse" }, el("span", { class: "spin", "aria-hidden": "true" }), el("span", {}, `${text}…`), clock);
+  const stop = () => { clearInterval(timer); line.remove(); };
+  const tick = () => { if (!alive()) return stop(); clock.textContent = mmss(Date.now() - t0); };
+  const timer = setInterval(tick, 1000);
+  tick();
+  return { line, stop };
+}
+
+// What a call is doing, in the analyst's words; the first that matches.  A call nobody named still says "Working".
+const WAITS = [
+  [/^GET \/api\/(hello|session|active)\b/, "Getting things ready"],
+  [/^GET \/api\/plan\//, "Looking at what each section needs"],
+  [/^GET \/api\/history\//, "Opening earlier messages"],
+  [/^GET \/api\/last\//, "Checking where this was left"],
+  [/^GET \/api\/inbox\//, "Checking the mailbox for an edited version"],
+  [/^GET \/api\/asks\//, "Checking what is still needed"],
+  [/^GET \/api\/charts\//, "Checking which charts are missing"],
+  [/^PUT \/api\/charts\//, "Saving the chart"],
+  [/^GET \/api\/sources\//, "Checking where a link can go"],
+  [/^POST \/api\/sources\//, "Saving that link"],
+  [/^POST \/api\/draft\//, "Starting the draft"],
+  [/^GET \/api\/review\//, "Opening the review"],
+  [/^POST \/api\/final\//, "Reading your edited file"],
+  [/^GET \/api\/(download\/|mmf\/.*\/pdf|notice\/.*\.docx)/, "Getting the file ready"],
+  [/^PUT \/api\/mmf\/.*\/snip/, "Saving the snip"],
+  [/^POST \/api\/mmf\/.*\/generate/, "Making the ranking"],
+  [/^GET \/api\/mmf\//, "Opening that day"],
+  [/^GET \/api\/notice\//, "Opening the history"],
+  [/^GET \/api\/(downloads|assignments|activity|auth\/users)\b/, "Opening the page"],
+  [/^POST \/api\/auth\/login/, "Signing in"],
+  [/^POST \/api\/(form|focus|review|snip|mmf)\/|^PUT \/api\/assignments/, "Saving"],
+];
+const waitText = (path, method = "GET") => WAITS.find(([re]) => re.test(`${method} ${path}`))?.[1] || "Working";
+
+// Every call that takes more than a moment says so above the message box, or at the foot of a page that has none.
+function announce(path, method) {
+  const alive = current();
+  let shown;
+  const timer = setTimeout(() => {
+    if (!alive()) return;
+    shown = working(waitText(path, method), alive);
+    $($("#chat").hidden || !$("#screen").hidden ? "#working" : "#working-chat").append(shown.line);
+  }, 400);
+  return () => { clearTimeout(timer); shown?.stop(); };
+}
+
+// quiet: the caller shows its own line for this call, or it is one of many small looks at something already on show.
 async function api(path, opts = {}) {
   const who = (opts.method || "GET") !== "GET" && CHANGES.test(path) && theirs(S.section);
   if (who) {
@@ -83,11 +136,12 @@ async function api(path, opts = {}) {
     agreed.add(`${S.week}:${S.section}`);
   }
   let res;
+  const done = opts.quiet ? null : announce(path, opts.method);
   try {
     res = await fetch(path, opts);
   } catch {
     throw { card: unreachable() };
-  }
+  } finally { done?.(); }
   if (res.status === 401 && ME) { sessionStorage.setItem("cwa-toast", "Your sign-in ended. Please sign in again"); location.reload(); }   // the sign-in ran out
   if (res.ok) return res.headers.get("content-type")?.includes("json") ? res.json() : res;
   // on the live site a server that is down or restarting shows as the proxy's 502, 503 or 504, not as a network error
@@ -126,7 +180,7 @@ let typedUntil = 0;
 function typeOut(li) {
   if (reducedMotion()) return;
   const bubble = li.querySelector(".bubble"), walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT), texts = [];
-  while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("button, select, option, textarea, table, svg, code, .steps, .stats, ul.ticks")) texts.push(walker.currentNode);
+  while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("button, select, option, textarea, table, svg, code, .steps, .stats, .pulse, ul.ticks")) texts.push(walker.currentNode);
   const total = texts.reduce((n, t) => n + t.data.split(/\s+/).filter(Boolean).length, 0);
   const step = Math.min(35, 1800 / (total || 1));   // a long reply types faster, so none takes more than about two seconds
   // its turn comes when the reply before it has finished, but never so late that several cards leave a blank gap
@@ -456,11 +510,13 @@ async function lookInInbox(slug, was, still) {
 // Back to the next thing still owed, without starting over. Someone else's section is only read: preparing it would change it.
 async function resume(slug) {
   const still = current();
-  say(p(`${title(slug)}, week ending ${S.plan.week_label}. Picking up where this was left. Earlier messages are above.`));
+  const wait = working("Checking what has come in since");
+  say(p(`${title(slug)}, week ending ${S.plan.week_label}. Picking up where this was left. Earlier messages are above.`), wait.line);
   let got;
   S.fetching = S.convo;
-  try { got = await api(theirs(slug) ? `/api/asks/${S.week}/${slug}` : `/api/prepare/${S.week}/${slug}`, theirs(slug) ? {} : { method: "POST" }); }
+  try { got = await api(theirs(slug) ? `/api/asks/${S.week}/${slug}` : `/api/prepare/${S.week}/${slug}`, { method: theirs(slug) ? "GET" : "POST", quiet: true }); }
   catch (err) { if (still()) { S.fetching = 0; fail(err); } return; }
+  finally { wait.stop(); }
   if (!still()) return;
   S.fetching = 0;
   got.problems?.forEach(problem);
@@ -492,7 +548,7 @@ async function start(slug, quiet = false, chain = false) {
   let got;
   S.fetching = S.convo;
   try {
-    got = await api(`/api/prepare/${S.week}/${slug}`, { method: "POST" });
+    got = await api(`/api/prepare/${S.week}/${slug}`, { method: "POST", quiet: true });
   } catch (err) { if (still()) { S.fetching = 0; ticks.remove(); fail(err); } return; }
   if (!still()) return;
   S.fetching = 0;
@@ -639,15 +695,16 @@ async function sendFiles(a, files) {
   }
   const still = current();
   me(files.map((f) => f.name).join(", "));
-  const b = say(p(`Reading ${plural(files.length, "file")}…`));
+  const wait = working(`Reading ${plural(files.length, "file")}`), b = say(wait.line);
   let kept = 0;
   for (const f of files) {
     try {
-      const got = await api(`/api/upload/${S.week}/${a.key}?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
+      const got = await api(`/api/upload/${S.week}/${a.key}?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f, quiet: true });
       kept++;
       if (got.note && still()) problem({ title: `${f.name}: check the date`, why: got.note, tone: "warn", fix: ["If it's the wrong week, send this week's file."] });
     } catch (err) { if (still()) fail(err); }
   }
+  wait.stop();
   if (!still()) return;
   b.replaceChildren(p(kept ? `Got it: ${plural(kept, "file")} kept for ${a.label}.` : "Nothing was kept."));
   if (await refreshAsks(still)) nextAsk();
@@ -737,9 +794,9 @@ async function pickSnip(label, id) {
     const f = input.files[0]; input.value = "";
     if (!f) return;
     me(`${f.name} (${label})`);
-    const b = say(p("Reading the snip…"), el("span", { class: "spin" }));
+    const wait = working("Reading the snip"), b = say(wait.line);
     try {
-      const got = await api(`/api/snip/${S.week}/${id}?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
+      const got = await api(`/api/snip/${S.week}/${id}?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f, quiet: true });
       b.replaceChildren(p(got.note || "Here's what I read. Check it against the snip:"));
       if (got.text) {
         b.append(el("blockquote", { style: "white-space:pre-wrap;margin:6px 0;color:var(--body)" }, got.text),
@@ -747,7 +804,7 @@ async function pickSnip(label, id) {
             try { await api(`/api/snip/${S.week}/${got.hash}/confirm`, { method: "POST" }); e.target.disabled = true; say(p(`Confirmed. ${label} will be written from it.`)); }
             catch (err) { fail(err); } } }, "That's right, use it")));
       }
-    } catch (err) { b.remove(); fail(err); }
+    } catch (err) { b.closest("li").remove(); fail(err); } finally { wait.stop(); }
   };
   input.click();
 }
@@ -813,19 +870,20 @@ function watch(id, slug, resumed = false) {
     local ? el("p", { class: "src" }, `${S.hello.model} runs on this computer's processor, so each written piece can take 5 to 10 minutes. Tables and checks are quick. You can leave this open and come back.`) : null);
   const rows = new Map();
   let began = Date.now(), lastAt = Date.now(), lastWhat = "Starting";
-  const clock = setInterval(() => {
+  const beat = () => {
     const now = Date.now();
     rows.forEach((r) => { const t = r.state === "open" && r.li.querySelector(".took"); if (t) t.textContent = ` ${mmss(now - r.at)}`; });
     pulse.replaceChildren(el("span", { class: "spin", "aria-hidden": "true" }),
       ` Still working · ${mmss(now - began)} so far · ${lastWhat}, ${mmss(now - lastAt)} ago`);
-  }, 1000);
-  S.clock = clock;
+  };
+  beat();
+  S.clock = setInterval(beat, 1000);
   let after = 0;
   const still = current();
   let busy = false, over = false;   // a slow reply must not let the next tick start while this one is open, or the finished card is written once per tick
   const step = async () => {
     let got;
-    try { got = await api(`/api/draft/${id}?after=${after}`); } catch (err) { if (still()) { stopPoll(); fail(err); } return; }
+    try { got = await api(`/api/draft/${id}?after=${after}`, { quiet: true }); } catch (err) { if (still()) { stopPoll(); fail(err); } return; }
     if (!still()) return;
     for (const ev of got.events) {
       after = ev.seq;

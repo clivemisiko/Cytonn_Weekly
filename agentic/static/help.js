@@ -39,6 +39,7 @@ const AIDS = {
     purpose: "One section from start to finish: I fetch what I can, you give me what only you have, I draft and check every figure, and you download the Word file.",
     does: [
       { what: "Watch the fetch", how: "A green tick means I got it. A problem shows as a card with what to do next." },
+      { what: "Know when I'm busy", how: "A turning circle with a timer means I'm working. It shows in my message or just above the message box and says what I'm doing. When it goes, I'm done." },
       { what: "Give me what I ask for", how: "One card at a time. Drop or choose a file, press the + beside the message box, type a value, paste a table, or confirm what I carried from last week." },
       { what: "Skip and come back", how: "Say “skip” or press Skip for now, and “skip the rest” (or Skip the rest) to leave everything still waiting. A skipped part is marked missing in the draft, and you can go back to it before drafting." },
       { what: "Draft it", how: "Send “Draft it” once I have finished reading and asking; before that I tell you what is still missing. Each real step shows as it happens, with a timer. You can leave the page open and come back." },
@@ -68,7 +69,7 @@ const AIDS = {
       { anchor: "[data-tour=ask]", title: "What I am asking for", body: "One card at a time. Fill it in, or skip it and come back. Everything you give me is saved straight away.", side: "top" },
       { anchor: "#attach", title: "Attach a file", body: "The + sends a file to whatever I am asking for. You can also drop a file on the card.", side: "top" },
       { anchor: "#ask-chat", title: "Type instead", body: "Type a value for the field I am asking about, or a command: skip, draft, download, help.", side: "top" },
-      { anchor: ".pulse", title: "While it drafts", body: "The time so far and the last step I reported. If this keeps counting, I am working, not stuck.", side: "top" },
+      { anchor: ".thread .pulse", title: "While it drafts", body: "The time so far and the last step I reported. If this keeps counting, I am working, not stuck.", side: "top" },
       { anchor: "[data-tour=result]", title: "The result", body: "How many figures matched their sources, what to fix before approving, and what deserves a quick look. The rest is for information.", side: "top" },
       { anchor: "[data-tour=version]", title: "The edited version", body: "Whose file it is, when it came in, and every line it changed in my draft.", side: "top" },
       { anchor: "[data-tour=download]", title: "Download", body: "The Word file for this section. Downloading is not approving: approve it as it is, or edit it and email it to the team.", side: "top" },
@@ -89,7 +90,7 @@ AIDS.mmf = {
     { what: "Make the ranking", how: "When nothing is open, say “make the ranking” (the words are already in the message box). Then download the PDF." },
   ],
   watch: [
-    "Reading the snip takes about a minute. The timer shows it is working.",
+    "A turning circle with a timer means I'm working: looking for the paper's date, reading the table, saving an answer or making the PDF. Reading the table takes about a minute.",
     "A fund you add, leave out or match to another is remembered for every later day. Say “same as” and the listed fund's name to match one.",
     "“Remove from this ranking” leaves a fund out of that day's ranking only. It stays on your list, and I ask again the next day the paper lacks it. To put it back, say “edit” and its name, then type its rate.",
     "I never guess a figure. A cell I couldn't read twice the same way is left for you to type.",
@@ -115,6 +116,7 @@ for (const [kind, name] of [["tbill", "T-bills"], ["tbond", "T-bonds"]]) {
       { what: "See what was emailed", how: "The history shows the date and time, and who it went to. Say “history” to see it again." },
     ],
     watch: [
+      "A check can take a minute or two. The turning circle and timer show it is still going.",
       "Checking by hand drafts the notice and never emails anyone.",
       "Automatic checks and emails are off in this assistant until the old page's watch is switched off, so the team is not emailed twice.",
       "This is the same history as the old page, so nothing was lost by moving here.",

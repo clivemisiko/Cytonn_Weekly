@@ -186,7 +186,13 @@ textarea { width: 100%; min-height: 110px; font-family: Consolas, monospace; fon
 .ticks .wait { color: var(--warn); font-weight: 700; }
 .ticks small { color: var(--muted); }
 .pulse { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--teal); background: var(--tint); border-radius: 8px; padding: 6px 10px; margin: 10px 0 4px; }
-.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--teal); border-radius: 50%; animation: spin .8s linear infinite; }
+/* a wait with no line of its own, above the message box; its room is always kept, so the chat doesn't jump when it shows */
+.working { min-height: 32px; }
+.working .pulse { width: fit-content; margin: 0; animation: arrive .2s ease-out; }
+.working .pulse:not(:last-child) { display: none; }   /* several at once: the newest speaks for all */
+.working.floating { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 70; min-height: 0; pointer-events: none; }
+.working.floating .pulse { box-shadow: 0 8px 24px rgb(0 0 0 / .2); padding: 10px 16px; }
+.spin { display: inline-block; flex: none; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--teal); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
