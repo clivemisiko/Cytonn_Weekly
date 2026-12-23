@@ -189,7 +189,7 @@ def _pct_change(new: float, old: float) -> float:
     return (new - old) / old * 100
 
 
-def _fetch_one(name: str, ticker: str, today: date) -> dict[str, Any]:
+def _fetch_one(name: str, ticker: str, today: date, week_ago: Optional[date] = None) -> dict[str, Any]:
     year_start = date(today.year, 1, 1)
     # end is exclusive in yfinance, so add a day to include today's bar.
     hist = yf.Ticker(ticker).history(
@@ -220,8 +220,10 @@ def _fetch_one(name: str, ticker: str, today: date) -> dict[str, Any]:
     # See CLAUDE.md, Open items.  The field keeps its old name ``ytd_open``.
     ytd_open = float(hist["Close"].iloc[0])
 
-    # Last trading day on or before (latest_date - 7 days).
-    target = latest_date - timedelta(days=7)
+    # Last trading day on or before the previous Friday.  A week whose Friday was closed is still measured from it, as the
+    # issues print: Fri 19 Jun 2026 (NYSE shut) against 6/12/2026 and Fri 3 Jul against 6/26/2026 (cytonnreport.com ids 873
+    # and 875), not from seven days before the Thursday.  Asked for any other day, it is seven days before the latest close.
+    target = week_ago or (today if today.weekday() == 4 else latest_date) - timedelta(days=7)
     prior_idx = [i for i, d in enumerate(dates) if d <= target]
     if not prior_idx:
         raise ValueError(f"no close on or before {target} in this year's history")
@@ -250,8 +252,10 @@ def _fetch_one(name: str, ticker: str, today: date) -> dict[str, Any]:
     }
 
 
-def fetch_digital_payments(today: Optional[date] = None) -> list[dict[str, Any]]:
+def fetch_digital_payments(today: Optional[date] = None, week_ago: Optional[date] = None) -> list[dict[str, Any]]:
     """Fetch price data for every tracked company.
+
+    ``week_ago`` is the day the w/w change is measured from (its last close on or before); see ``_fetch_one`` for the default.
 
     Each row also carries forward_pe (forward consensus basis, see
     get_forward_pe), forward_eps, forward_pe_source and forward_pe_note.
@@ -265,7 +269,7 @@ def fetch_digital_payments(today: Optional[date] = None) -> list[dict[str, Any]]
     results: list[dict[str, Any]] = []
     for name, ticker in COMPANIES:
         try:
-            results.append(_fetch_one(name, ticker, today))
+            results.append(_fetch_one(name, ticker, today, week_ago))
         except Exception as exc:  # noqa: BLE001 - isolate any per-ticker failure
             row: dict[str, Any] = {"company": name, "ticker": ticker}
             row.update({f: None for f in _NUMERIC_FIELDS + _PE_FIELDS})
