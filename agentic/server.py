@@ -58,7 +58,7 @@ from cytonn_weekly.review.model import APPROVED, REJECTED, FLAGGED, NOT_AUTO_VER
 from cytonn_weekly.weekly import analyst, cbk_bulletin, fetched_items, sentence_edit  # noqa: E402
 from cytonn_weekly.weekly import export as weekly_export  # noqa: E402
 from cytonn_weekly.weekly import inputs as weekly_inputs  # noqa: E402
-from cytonn_weekly.weekly.prose import join_names  # noqa: E402
+from cytonn_weekly.weekly.prose import fetch_week_bulletin, join_names  # noqa: E402
 from cytonn_weekly.weekly.week import Week, day_text  # noqa: E402
 from cytonn_weekly.weekly.workbook import Workbook  # noqa: E402
 from cytonn_weekly import env  # noqa: E402
@@ -774,12 +774,12 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
         bulletin = weekly_inputs.BY_SLUG[weekly_inputs.CBK_BULLETIN]
         if section in bulletin.sections and not _received(week, bulletin.slug):
             try:
-                data, url = cbk_bulletin.fetch_bulletin(week.ending)
+                data, url = fetch_week_bulletin(cbk_bulletin.fetch_bulletin, week)
                 weekly_inputs.store(week, bulletin.slug, data, url.rsplit("/", 1)[-1], ROOT, fetched_from=url, db_path=DB)
                 done.append({"label": "CBK Weekly Bulletin fetched from centralbank.go.ke", "ok": True})
             except LookupError:
                 problems.append(card("CBK hasn't published this week's bulletin yet",
-                                     f"I looked on centralbank.go.ke for the bulletin of {day_text(week.ending)} and it isn't there.",
+                                     f"I looked on centralbank.go.ke for the bulletin of {' or '.join(day_text(d) for d in week.report_dates)} and it isn't there.",
                                      ["CBK usually posts it on Friday afternoon: try again later.",
                                       "Or upload the PDF if you already have it."], tone="warn",
                                      actions=[{"label": "Upload it", "do": f"upload:{bulletin.slug}"},

@@ -9,7 +9,7 @@ from cytonn_weekly.equities import weekly as eqw
 from cytonn_weekly.fixed_income import weekly as fiw
 from cytonn_weekly.real_estate import fetcher as reit
 from cytonn_weekly.report_types import PeriodError, normalize_period
-from cytonn_weekly.weekly import inputs, week as week_module
+from cytonn_weekly.weekly import analyst, cbk_bulletin, inputs, week as week_module
 from cytonn_weekly.weekly.week import NotAFriday, Week
 from tests import test_real_estate as re_tests
 from tests import test_weekly_equities as eq
@@ -285,6 +285,62 @@ def test_the_bulletin_is_asked_for_by_the_friday_then_the_as_at_day():
         fiw.fetch_week_bulletin(lambda d: (_ for _ in ()).throw(LookupError("no")), NORMAL)
 
 
+def test_the_old_apps_fetch_button_finds_a_bulletin_dated_before_a_closed_friday(tmp_path):
+    asked = []
+
+    def fetch(day):
+        asked.append(day)
+        if day != date(2026, 12, 24):
+            raise LookupError("not listed")
+        return b"not a pdf", "https://cbk.example/b.pdf"
+
+    client = TestClient(create_app(db_path=tmp_path / "app.db", load_dotenv=False, inputs_root=tmp_path / "weekly", fetch_bulletin=fetch))
+    refused = client.post("/api/inputs/weekly/2026-12-25/cbk_bulletin/fetch")
+    assert asked == [date(2026, 12, 25), date(2026, 12, 24)] and refused.status_code == 502   # found, then refused as not a bulletin
+
+
+def interbank(*lines):
+    """A bulletin holding only the interbank table, as CBK prints it."""
+    out = cbk_bulletin.Bulletin(issue_date=None)
+    cbk_bulletin._table_3(["Table 3: Money Market", "Date Number of Deals Value (KSh M) KESONIA (%)*", *lines, "Source: CBK"], out)
+    return out
+
+
+GOOD_FRIDAY = Week(date(2026, 4, 3))
+# CBK's bulletins of 2 April 2026 and 24 December 2025, issued before a closed Friday
+APRIL = ("20-Mar-26 Public Holiday", "26-Mar-26 15 17,450.00 8.73", "Mar 23-26 18 13,395.00 8.71", "27-Mar-26 20 19,800.00 8.73",
+         "1-Apr-26 19 14,550.00 8.74", "Mar 27-Apr 1 22 17,812.50 8.74")
+
+
+def test_the_liquidity_part_uses_the_short_week_a_bulletin_issued_before_a_closed_friday_prints(tmp_path):
+    block = fiw.liquidity_block(inputs.WeeklyInputs(GOOD_FRIDAY, tmp_path), interbank(*APRIL), GOOD_FRIDAY, [])
+    assert block["kind"] == "computed" and "to Kshs 17.8 bn from Kshs 13.4 bn" in block["body_md"]     # id 859 prints 17.8 bn
+    assert block["notes"][0] == "Friday to Wednesday: 2026-03-27 to 2026-04-01."
+
+
+def test_the_liquidity_parts_typed_days_stop_where_the_bulletins_week_does(tmp_path):
+    days = {23: 8.70, 24: 8.71, 25: 8.71, 26: 8.73, 27: 8.73, 30: 8.74, 31: 8.74}
+    rows = [{"date": f"2026-03-{d}", "rate": r} for d, r in days.items()] + [{"date": "2026-04-01", "rate": 8.74}, {"date": "2026-04-02", "rate": 9.99}]
+    analyst.save_form(GOOD_FRIDAY, {"tables": {"interbank": {"rows": rows}}}, tmp_path)
+    block = fiw.liquidity_block(inputs.WeeklyInputs(GOOD_FRIDAY, tmp_path), interbank(*APRIL), GOOD_FRIDAY, [])
+    rate = next(f for f in block["figures"] if f["key"] == "rate_bps")
+    assert [k for k in rate["inputs"] if k.startswith("now_")] == ["now_0", "now_1", "now_2", "now_3"]      # not the Thursday's 9.99
+
+
+def test_a_normal_weeks_liquidity_part_still_needs_the_thursday(tmp_path):
+    short = interbank("1-Oct-26 15 17,450.00 8.73", "Sep 25-Oct 1 18 13,395.00 8.71", "7-Oct-26 19 14,550.00 8.74", "Oct 2-7 22 17,812.50 8.74")
+    assert fiw.liquidity_block(inputs.WeeklyInputs(NORMAL, tmp_path), short, NORMAL, [])["kind"] == "unavailable"
+    # and a closed Friday never borrows another week's row
+    old = interbank("19-Mar-26 15 17,450.00 8.73", "Mar 13-19 18 13,395.00 8.71", "26-Mar-26 19 14,550.00 8.74", "Mar 20-26 22 17,812.50 8.74")
+    assert fiw.liquidity_block(inputs.WeeklyInputs(GOOD_FRIDAY, tmp_path), old, GOOD_FRIDAY, [])["kind"] == "unavailable"
+
+
+@pytest.mark.parametrize("label", ["Dec 26, 2025-Jan 1, 2026", "Nov 28 \u2013 Dec 4", "Mar 27-Apr 1", "Sep 25- Oct 1", "Dec 19-23"])
+def test_every_way_cbk_has_headed_a_weekly_interbank_row_is_read(label):
+    rows = interbank("1-Jan-26 Public Holiday", "31-Dec-25 9 5,800.00 8.99", f"{label} 14 9,390.00 8.99").interbank_weeks
+    assert [(w["label"], w["deals"], w["value_mn"], w["kesonia"]) for w in rows] == [(label, 14, 9390.0, 8.99)]
+
+
 # ---------------------------------------------------------------------------
 # Digital Payments and Real Estate
 # ---------------------------------------------------------------------------
@@ -316,8 +372,8 @@ def test_the_digital_payments_table_year_is_the_as_at_days_year():
 
     asked = []
     review_run.build_digital_payments_review(provider=rh.FakeProvider(), today=date(2027, 1, 1), as_at=date(2026, 12, 31),
-                                             fetch_table=lambda day: asked.append(day) or rh.ROWS)
-    assert asked == [date(2026, 12, 31)]
+                                             fetch_table=lambda day, week_ago: asked.append((day, week_ago)) or rh.ROWS)
+    assert asked == [(date(2026, 12, 31), date(2026, 12, 25))]
 
 
 def test_real_estate_walks_back_from_a_holiday_friday_to_the_summary_it_was_published_on():

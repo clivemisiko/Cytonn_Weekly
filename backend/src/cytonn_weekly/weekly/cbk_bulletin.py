@@ -212,8 +212,8 @@ def _table_3(lines: list[str], out: Bulletin) -> None:
             last = _day(m.group(1))
             out.interbank.append({"date": last, "deals": nums[0], "value_mn": nums[1], "kesonia": nums[2]})
             continue
-        # A weekly average row is headed by a span of days ("Sep 18-24", "Sep 25- Oct 1"), never one date.
-        w = re.match(r"^([A-Z][a-z]{2,4}\s+\d{1,2}\s*-\s*(?:[A-Z][a-z]{2,4}\s+)?\d{1,2})\s+(.+)$", line)
+        # A weekly average row is headed by a span of days ("Sep 18-24", "Sep 25- Oct 1", "Dec 26, 2025-Jan 1, 2026"), never one date.
+        w = re.match(r"^([A-Z][a-z]{2,4}\s+\d{1,2}(?:,\s*\d{4})?\s*[-\u2013]\s*(?:[A-Z][a-z]{2,4}\s+)?\d{1,2}(?:,\s*\d{4})?)\s+(.+)$", line)
         if w and last is not None:
             nums = _numbers(w.group(2))
             if len(nums) == 3:

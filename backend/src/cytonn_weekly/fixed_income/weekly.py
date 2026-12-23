@@ -1155,6 +1155,10 @@ def liquidity_block(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
     if bulletin is None:
         return _missing("liquidity", title, NEED_BULLETIN)
     this_week = next((w for w in bulletin.interbank_weeks if w["last_day"] == week.thursday), None)
+    if this_week is None and week.as_at < week.ending:
+        # CBK issues the bulletin early when the Friday is closed, so its last week stops short of the Thursday; the issues print
+        # that short week (cytonnreport.com id 859: Kshs 17.8 bn, "Mar 27-Apr 1"; id 839: Kshs 10.1 bn, "Dec 19-23").
+        this_week = next((w for w in reversed(bulletin.interbank_weeks) if week.previous_friday <= w["last_day"] < week.thursday), None)
     prev_week = next((w for w in bulletin.interbank_weeks if w["last_day"] == week.previous.thursday), None)
     if this_week is None or prev_week is None:
         return unavailable_block("liquidity", title, _table_reason(
@@ -1169,7 +1173,7 @@ def liquidity_block(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         warnings.append(f"Liquidity: {form.errors['interbank']}")
     driver = form.field("liquidity_driver")   # the team's own words for what drove liquidity; the tool never writes a cause
     cause = f", {driver.value.strip().rstrip('.').strip()}" if driver is not None else ""
-    days = {"now": [r for r in daily if week.previous_friday <= r["date"] <= week.thursday],
+    days = {"now": [r for r in daily if week.previous_friday <= r["date"] <= this_week["last_day"]],
             "last": [r for r in daily if week.previous.previous_friday <= r["date"] <= week.previous.thursday]}
 
     def mean_volume(key: str) -> Optional[dict[str, Any]]:
@@ -1218,7 +1222,8 @@ def liquidity_block(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
     moved = figs.value("volume_change")
     text.append(f"The average interbank volumes traded {direction(moved, 'increased', 'decreased', 'were unchanged')} by "
                 f"{change} to Kshs {now} bn from Kshs {was} bn recorded the previous week.")
-    notes = [f"Friday to Thursday: {week.previous_friday.isoformat()} to {week.thursday.isoformat()}."]
+    last_day = this_week["last_day"]
+    notes = [f"Friday to {last_day:%A}: {week.previous_friday.isoformat()} to {last_day.isoformat()}."]
     if driver is not None:
         said = (f"Liquidity: the reason given for the week ({driver.value.strip().rstrip('.')}) is {driver.source}. "
                 "The tool does not check it.")

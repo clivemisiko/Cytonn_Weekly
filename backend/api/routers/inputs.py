@@ -8,6 +8,7 @@ from cytonn_weekly.weekly import fetched_items
 from cytonn_weekly.weekly import chart_uploads
 from cytonn_weekly.weekly import fund_snip
 from cytonn_weekly.weekly import inputs as weekly_inputs
+from cytonn_weekly.weekly.prose import fetch_week_bulletin
 from api import inbox_ingest
 from api.problems import ProblemError
 from api.deps import Deps, failure_message, week_of
@@ -302,7 +303,7 @@ def make_router(d: Deps) -> APIRouter:
         """Fetch the week's CBK Weekly Bulletin from centralbank.go.ke and keep it as an input."""
         week = week_of(week_ending)
         try:
-            data, url = d.fetch_bulletin(week.ending)
+            data, url = fetch_week_bulletin(d.fetch_bulletin, week)
         except LookupError as exc:
             raise ProblemError(404, f"{exc}. CBK may not have published it yet: try again later, or upload the PDF yourself.", "bulletin_not_published")
         except Exception as exc:  # noqa: BLE001 - shown to the analyst, not swallowed
