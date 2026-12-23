@@ -42,8 +42,11 @@ proxy (see above). Roll back by changing it back. Before switching:
   `AGENTIC_AUTO_DRAFT=1` and `CYTONN_AUTO_DRAFT_ENABLED=0` in `.env` (the assistant also reads the old app's `./backend/data`, so its inputs, fund list and sent-notice log carry over), then
   `docker compose -f docker-compose.yml -f docker-compose.server.yml up -d --force-recreate api agentic`.
   Doing only one of the two means either no automatic work or everyone emailed twice.
-- The sign-in limit tells visitors apart by the address the proxy passes on. Caddy passes it by itself. If nginx is in front
-  instead, its `location` for the app needs `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+- The sign-in limit works with no setting: each account has its own. To limit by visitor address as well, set
+  `CYTONN_FRONT_PROXIES` in `.env` to the public address of every proxy or load balancer in front of the server, separated by
+  commas, or `none` when nothing is in front. Set it only once it is confirmed that each of them adds the visitor's address to
+  the end of `X-Forwarded-For`; nginx does with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, Caddy by itself.
+  A load balancer left out of the list would look like one visitor, and one person's mistakes would hold up everyone.
 - Set `CYTONN_APP_BASE_URL` to the public address, so the links in emails open the assistant.
 
 ## Rolling back
