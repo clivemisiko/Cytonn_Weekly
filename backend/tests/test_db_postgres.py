@@ -291,8 +291,9 @@ def test_every_table_has_row_level_security_enabled_with_no_policy_and_not_force
     text = re.sub(r"--[^\n]*", "", schema_text())
     tables = re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", text)
     secured = re.findall(r"ALTER TABLE (\w+)\s+ENABLE ROW LEVEL SECURITY;", text)
-    assert sorted(tables) == sorted(secured) == ["coordinator_reviews", "draft_runs", "draft_usage", "job_messages", "report_jobs",
-                                                 "run_events", "sections", "series", "series_points", "suggestion_decisions", "users"]
+    assert sorted(tables) == sorted(secured) == ["auto_runs", "coordinator_reviews", "draft_runs", "draft_usage", "job_messages",
+                                                 "login_sessions", "report_jobs", "run_events", "sections", "series", "series_points",
+                                                 "suggestion_decisions", "users"]
     assert "CREATE POLICY" not in text.upper() and "FORCE" not in text.upper()   # the app is the owner and must keep its access
 
 
@@ -306,7 +307,7 @@ def test_the_schema_file_makes_the_schema_the_only_place_tables_go():
     text = re.sub(r"--[^\n]*", "", schema_text())
     assert text.count("{schema}") == 1 and "CREATE SCHEMA IF NOT EXISTS {schema};" in text
     assert "public" not in text and "ON CONFLICT (name) DO NOTHING" in text
-    assert text.count("CREATE TABLE IF NOT EXISTS") == 11 and text.count("CREATE INDEX IF NOT EXISTS") == 3
+    assert text.count("CREATE TABLE IF NOT EXISTS") == 13 and text.count("CREATE INDEX IF NOT EXISTS") == 4
 
 
 # --- nothing secret in an error, a log line, an event or a response ---------------------------------------------------------
