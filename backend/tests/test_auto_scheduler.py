@@ -394,3 +394,41 @@ def test_friday_request_saturday_reminders_and_unassigned_ask(env, monkeypatch):
     assert len([m for m in sent if "Reminder" in m[1]]) == 2
     assert set(load_assign_state(scheduler._deps.root, week)["reminded"]) == {"09:00", "15:00"}
     assert not [m for m in sent if m[0] == ["dp@cytonn.com"]]            # Digital Payments needs no input: no "time to draft"
+
+
+@pytest.mark.parametrize("slug,files", [
+    ("fixed_income", ["fi_workbook.xlsx"]),
+    ("equities", ["equities_workbook.xlsx"] + [f"kcb_daily_2026-12-{d:02d}.pdf" for d in range(7, 12)]),
+    ("real_estate", None),
+])
+def test_reminders_stop_once_a_section_is_opened_and_its_files_are_in(env, monkeypatch, slug, files):
+    from api import scheduler as sched
+    from cytonn_weekly.weekly import inputs as weekly_inputs
+    from cytonn_weekly.weekly.week import Week
+    from datetime import date
+
+    _, app, db_path, _, _ = env
+    sent: list[tuple[list[str], str, str]] = []
+    scheduler = app.state.auto_scheduler
+    scheduler._deps.send_email = lambda to, subject, body: sent.append((to, subject, body)) or True
+    auto_store.set_assignments({slug: "eq@cytonn.com"}, db_path)
+    week = Week(date(2026, 12, 11))
+    at = lambda day, h, m: datetime(2026, 12, day, h, m, tzinfo=NAIROBI_TZ)
+    reminders = lambda: [m for m in sent if "Reminder" in m[1]]
+    root = scheduler._deps.root
+
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(11, 18, 0))
+    sched.mark_opened(root, week, slug, at(11, 19, 0))
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(12, 9, 5))
+    assert len(reminders()) == 1                                         # opened, but its files are not in: still chased
+
+    if files is None:
+        monkeypatch.setattr(sched.snip_store, "list_snips", lambda *a, **k: ["snip"])
+    else:
+        folder = weekly_inputs.week_dir(week, root)
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            (folder / name).write_bytes(b"x")
+    scheduler._request_emails(week, "Week ending 2026-12-11", at(12, 15, 5))
+    assert len(reminders()) == 1                                         # opened and everything in: no more reminders
+    assert sched.load_assign_state(root, week)["opened"] == {slug: at(11, 19, 0).isoformat(timespec="seconds")}

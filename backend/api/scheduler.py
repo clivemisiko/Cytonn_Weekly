@@ -193,6 +193,14 @@ def mark_requested(root, week: Week, slug: str, when: datetime) -> None:
     save_assign_state(root, week, state)
 
 
+def mark_opened(root, week: Week, slug: str, when: datetime) -> None:
+    """Record that a section's analyst opened it, so its reminders stop once nothing they must send is missing."""
+    state = load_assign_state(root, week)
+    if slug not in state.setdefault("opened", {}):
+        state["opened"][slug] = when.isoformat(timespec="seconds")
+        save_assign_state(root, week, state)
+
+
 def sent_files(slug: str, week: Week, root, snips_dir) -> dict[str, str]:
     """{sha256: name} of the week's files people sent that a draft of this section reads; what the tool fetches is left out."""
     files = {}
@@ -351,6 +359,9 @@ class AutoScheduler:
                 continue
             if spec.slug in NEEDS_NO_ANALYST_INPUT:
                 continue   # nothing for the analyst to give it: they are emailed when the draft is ready, not asked to start
+            if spec.slug in state.get("opened", {}) and not missing_sources(
+                    spec.slug, week, root, self._deps.snips_dir, analyst_only=True):
+                continue   # opened, and every file the analyst sends is in: under way, no need to chase
             first = spec.slug not in state["requested"]
             if not first and not due:
                 continue
