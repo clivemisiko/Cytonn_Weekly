@@ -175,9 +175,9 @@ function mmfSnipCard() {
         fix: ["Take a snip of the table and save it as PNG or JPEG.", "Send it again."] });
       me(f.name);
       const file = (day) => mmfFile(f, source.value.trim(), day);
-      const b = toolSay(p("Looking for the paper's date on the snip."));
+      const wait = working("Looking for the date"), b = toolSay(p("Looking for the paper's date on the snip."), wait.line);
       let got;
-      try { got = await api("/api/mmf-date", { method: "POST", body: f }); } catch (err) { if (still()) fail(err); return; }
+      try { got = await api("/api/mmf-date", { method: "POST", body: f, quiet: true }); } catch (err) { if (still()) fail(err); return; } finally { wait.stop(); }
       if (!still()) return;
       if (got.day && chosen && got.day !== chosen) {
         return mmfChoose(`The paper is dated ${got.label}, but you chose ${dayWords(chosen)}. Which day should I file it under?`,
@@ -239,18 +239,16 @@ async function mmfFile(f, source, day) {
 }
 
 async function mmfRead() {
-  const still = current(), t0 = Date.now();
-  const b = toolSay(p(`Reading the table from the snip for ${S.mmf.day_label}. This takes about a minute.`), el("p", { class: "pulse" }));
-  const pulse = b.querySelector(".pulse");
-  try { await api(`/api/mmf/${S.day}/read`, { method: "POST" }); } catch (err) { if (still()) fail(err); return; }
+  const still = current(), wait = working("Reading");
+  const b = toolSay(p(`Reading the table from the snip for ${S.mmf.day_label}. This takes about a minute.`), wait.line);
+  try { await api(`/api/mmf/${S.day}/read`, { method: "POST", quiet: true }); } catch (err) { wait.stop(); if (still()) fail(err); return; }
   while (still()) {
     await sleep(2000);
     let v;
-    try { v = await api(`/api/mmf/${S.day}`); } catch (err) { if (still()) fail(err); return; }
+    try { v = await api(`/api/mmf/${S.day}`, { quiet: true }); } catch (err) { wait.stop(); if (still()) fail(err); return; }
     if (!still()) return;
-    pulse.textContent = `Reading… ${mmss(Date.now() - t0)}`;
-    if (v.reading?.state === "failed") { pulse.remove(); problem(v.reading.error); S.mmf = v; return mmfSnipCard(); }
-    if (v.reading?.state === "done" || v.read) { pulse.remove(); b.append(p("Read.")); return mmfNext(v); }
+    if (v.reading?.state === "failed") { wait.stop(); problem(v.reading.error); S.mmf = v; return mmfSnipCard(); }
+    if (v.reading?.state === "done" || v.read) { wait.stop(); b.append(p("Read.")); return mmfNext(v); }
   }
 }
 
@@ -287,13 +285,14 @@ async function mmfGenerate() {
 function mmfResult(v) {
   const r = v.ranking || {};
   const href = `/api/mmf/${v.day}/pdf`;
+  const wait = working("Drawing the preview");
   document.querySelectorAll("[data-tour=result]").forEach((n) => n.removeAttribute("data-tour"));
   say(el("div", { class: "card", "data-tour": "result" }, el("h3", {}, `The ranking for ${v.day_label} is made`),
     el("div", { class: "stats" }, el("div", { class: "stat" }, el("b", {}, r.shilling ?? v.kes), "shilling funds"),
       el("div", { class: "stat" }, el("b", {}, r.usd ?? v.usd), "USD funds"),
       el("div", { class: "stat" }, el("b", {}, r.cytonn || "–"), "Cytonn's yield")),
     r.source ? p(`From ${r.source}.`) : null,
-    el("img", { class: "preview", src: `/api/mmf/${v.day}/preview.png?at=${encodeURIComponent(r.generated_at || "")}`, alt: `Preview of the ranking for ${v.day_label}` }),
+    wait.line, el("img", { class: "preview", onload: wait.stop, onerror: wait.stop, src: `/api/mmf/${v.day}/preview.png?at=${encodeURIComponent(r.generated_at || "")}`, alt: `Preview of the ranking for ${v.day_label}` }),
     el("div", { class: "actions" }, el("a", { class: "primary", "data-tour": "download", href, download: "", style: "text-decoration:none",
       onclick: (e) => checkDownload(e, href) }, "Download the PDF"),
       el("button", { type: "button", class: "ghost", onclick: mmfSnipCard }, "Use another day's paper"))));
@@ -362,21 +361,20 @@ function noticeOpen(kind, quiet = false) {
 }
 
 async function noticeCheck(kind, day) {
-  const still = current(), t0 = Date.now();
-  const steps = el("ul", { class: "ticks" }), pulse = el("p", { class: "pulse" }, "Looking at CBK…");
-  const b = toolSay(p("Checking CBK. This can take a minute or two."), steps, pulse);
+  const still = current(), wait = working("Looking at CBK");
+  const steps = el("ul", { class: "ticks" });
+  const b = toolSay(p("Checking CBK. This can take a minute or two."), steps, wait.line);
   let id;
-  try { id = (await api(`/api/notice/${kind}/check${day ? `?day=${day}` : ""}`, { method: "POST" })).id; } catch (err) { if (still()) { pulse.remove(); fail(err); } return; }
+  try { id = (await api(`/api/notice/${kind}/check${day ? `?day=${day}` : ""}`, { method: "POST", quiet: true })).id; } catch (err) { wait.stop(); if (still()) fail(err); return; }
   while (still()) {
     await sleep(1500);
     let job;
-    try { job = await api(`/api/notice-job/${id}`); } catch (err) { if (still()) { pulse.remove(); fail(err); } return; }
+    try { job = await api(`/api/notice-job/${id}`, { quiet: true }); } catch (err) { wait.stop(); if (still()) fail(err); return; }
     if (!still()) return;
-    pulse.textContent = `Looking at CBK… ${mmss(Date.now() - t0)}`;
     steps.replaceChildren(...job.steps.map((s) => el("li", {}, el("span", { class: s.status === "done" ? "" : "wait", "aria-hidden": "true" }, s.status === "done" ? "✓" : s.status === "failed" ? "!" : "…"),
       el("span", {}, s.label, s.detail ? el("small", {}, ` ${s.detail}`) : null))));
     if (job.status === "running") continue;
-    pulse.remove();
+    wait.stop();
     if (job.status === "failed") return problem(job.error);
     job.warnings.forEach((w) => b.append(p(w)));
     return noticeShow(kind, job.found.length ? `Drafted the notice for ${job.found.join(", ")}. It has not been emailed; the Word file is in the history below.` : "Nothing to draft yet.");

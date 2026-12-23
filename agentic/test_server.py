@@ -217,6 +217,32 @@ def test_a_section_left_and_reopened_the_same_day_is_the_same_chat():
     assert new_chat == [["yesterday", "other week", "undated", "just now"], []]
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to run the page's own function")
+def test_a_slow_call_says_what_it_is_doing_and_a_quick_one_says_nothing():
+    js = (Path(__file__).resolve().parent / "static" / "app.js").read_text(encoding="utf-8")
+    page = (re.search(r"^const WAITS = .*?^\];", js, re.S | re.M).group(0) + "\n" + re.search(r"^const waitText = .*?;$", js, re.M).group(0)
+            + re.search(r"^function announce.*?^}", js, re.S | re.M).group(0))
+    script = page + """
+    let convo = 1, seen = [];
+    const current = () => { const n = convo; return () => n === convo; };
+    const $ = (sel) => ({ hidden: false, append: (line) => seen.push(line) });
+    const working = (text) => ({ line: text, stop: () => { seen = seen.filter((x) => x !== text); } });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), out = {};
+    (async () => {
+      announce("/api/hello")(); await wait(500); out.quick = [...seen];
+      for (const s of ["fixed_income", "equities", "real_estate", "digital_payments", "focus"]) {
+        const done = [announce(`/api/last/2026-12-25/${s}`)]; await wait(500); out[s] = [...seen]; done[0](); out[s].push(seen.length);
+      }
+      const left = announce("/api/mmf/2026-12-22/generate", "POST"); convo++; await wait(500); out.left = [...seen]; left();
+      out.unnamed = waitText("/api/something-new"); out.ranking = waitText("/api/mmf/2026-12-22/generate", "POST");
+      console.log(JSON.stringify(out));
+    })();"""
+    got = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert got.pop("quick") == [] and got.pop("left") == []   # nothing flashes, and nothing follows the analyst to another chat
+    assert (got.pop("unnamed"), got.pop("ranking")) == ("Working", "Making the ranking")
+    assert len(got) == 5 and all(v == ["Checking where this was left", 0] for v in got.values())
+
+
 def test_answers_are_understood_in_plain_sentences():
     import answers as a
 

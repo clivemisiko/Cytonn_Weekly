@@ -36,6 +36,8 @@ Tables, computed paragraphs and the exact-match checks need no model, so most of
 
 Every failure is a card with what happened, why, what to do, a command to copy where one helps, and buttons (Try again, Upload it, Check again). The job aid is a right-hand panel like the main tool's (purpose, what you can do, worth knowing), with a spotlight tour; both are in the top bar ("Take a Tour" and the ? button), and the panel opens once on a first visit. Both are written per page in `static/help.js`; change that file when the screens change.
 
+Every call the page makes goes through `api()` in `static/app.js`, which shows a turning circle, a timer and what it is doing once the call takes longer than 0.4 seconds. Name a new call in `WAITS` there. A step that shows its own line in a message (`working()`) passes `quiet: true`.
+
 ## Tests
 
 ```powershell
