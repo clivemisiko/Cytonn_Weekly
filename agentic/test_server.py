@@ -1336,3 +1336,31 @@ def test_a_bulletin_dated_before_a_closed_friday_is_found(client, monkeypatch, s
     monkeypatch.setattr(server.cbk_bulletin, "fetch_bulletin", lambda day: (_ for _ in ()).throw(LookupError()))
     why = next(p["why"] for p in c.post(f"/api/prepare/2026-04-03/{section}").json()["problems"] if "bulletin" in p["title"])
     assert "3 Apr 2026 or 2 Apr 2026" in why
+
+
+def test_a_blocked_sign_in_is_logged_once_a_minute_without_the_password(client, tmp_path, monkeypatch):
+    server, _ = client
+    import accounts
+    import mmf
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(mmf, "MAIN_DATA", tmp_path / "main")
+    monkeypatch.setenv("CYTONN_JWT_SECRET", "test-secret-test-secret-test-secret")
+    monkeypatch.setattr(accounts.getpass, "getpass", lambda prompt: "a-long-password")
+    accounts.make_admin("boss@example.com", "Boss")
+    c = TestClient(server.create_app())
+    try:
+        headers = {"X-Forwarded-For": "41.90.10.20"}
+        def tried(email, password="hunter2-typed"):
+            return c.post("/api/auth/login", json={"email": email, "password": password}, headers=headers)
+        assert [tried("boss@example.com").status_code for _ in range(8)] == [401] * 5 + [429] * 3
+        assert tried("boss@example.com").json()["detail"].startswith("Too many sign-in attempts. Try again in ")
+        tried("my-secret-in-the-wrong-box")
+        assert c.post("/api/auth/login", json={"email": "boss@example.com", "password": "a-long-password"}).status_code == 200   # another address
+        shown = c.get("/api/activity").json()["entries"]
+        blocked = [e for e in shown if e["action"] == "Sign-in blocked"]
+        assert [(e["who"], e["detail"]) for e in blocked] == [("Boss", "Too many attempts, from 41.90.10.20")]
+        assert "Unknown email" in [e["who"] for e in shown]
+        assert "hunter2" not in str(shown) and "my-secret" not in str(shown)
+    finally:
+        c.close()
