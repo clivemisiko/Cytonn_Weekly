@@ -191,9 +191,10 @@ def _pct_change(new: float, old: float) -> float:
 
 def _fetch_one(name: str, ticker: str, today: date) -> dict[str, Any]:
     year_start = date(today.year, 1, 1)
-    # end is exclusive in yfinance, so add a day to include today's bar.
+    # end is exclusive in yfinance, so add a day to include today's bar.  It starts two weeks before the year, so January's
+    # first weeks find their week-ago close (the one for Fri 8 Jan 2027 is of 31 Dec 2026).
     hist = yf.Ticker(ticker).history(
-        start=year_start.isoformat(),
+        start=(year_start - timedelta(days=14)).isoformat(),
         end=(today + timedelta(days=1)).isoformat(),
         auto_adjust=False,
     )
@@ -205,28 +206,31 @@ def _fetch_one(name: str, ticker: str, today: date) -> dict[str, Any]:
         raise ValueError("no usable price rows returned")
 
     dates = [ts.date() for ts in hist.index]
-    if dates[0].year != today.year:
-        raise ValueError(f"first row is {dates[0]}, not in {today.year}")
+    first = next((i for i, d in enumerate(dates) if d.year == today.year), None)   # the year's first trading day
+    if first is None:
+        raise ValueError(f"the latest price is of {dates[-1]}; there is none in {today.year} yet")
 
     latest_date = dates[-1]
     current = float(hist["Close"].iloc[-1])
     # "Year Open" in the report is the CLOSE of the year's first trading day (the first row of
-    # this year's data, never a hard-coded date).  Checked 2026-10-05 against the Year Open
+    # this year's data, never a hard-coded date; December's rows serve the week-ago price only).  Checked 2026-10-05 against the Year Open
     # column of 16 issues (cytonnreport.com ids 877 to 892, #38.2026 and the H1 and Q3 reviews included): the first day's close
     # reproduces 6 of 7 companies (AXP 372.7, V 346.5, MA 563.1, CRCL 83.5, XYZ 65.2, PYPL 58.1)
     # and their YTD column; the first day's open reproduces none.
     # KNOWN DIFFERENCE, not special-cased: Global Payments prints 77.0, but its 2 Jan 2026 close
     # is 75.5 (the 5 Jan close is 77.02), so its Year Open and YTD disagree with the issue.
     # See CLAUDE.md, Open items.  The field keeps its old name ``ytd_open``.
-    ytd_open = float(hist["Close"].iloc[0])
+    ytd_open = float(hist["Close"].iloc[first])
 
     # Last trading day on or before (latest_date - 7 days).
     target = latest_date - timedelta(days=7)
     prior_idx = [i for i, d in enumerate(dates) if d <= target]
     if not prior_idx:
-        raise ValueError(f"no close on or before {target} in this year's history")
+        raise ValueError(f"no close on or before {target} in the price history")
     prior_close = float(hist["Close"].iloc[prior_idx[-1]])
     prior_date = dates[prior_idx[-1]]
+    if prior_date < target - timedelta(days=7):   # a hole in the history: never pass an old price off as last week's
+        raise ValueError(f"no close in the week to {target}; the last one before it is of {prior_date}")
 
     pe: dict[str, Any] = {f: None for f in _PE_FIELDS}
     try:
@@ -242,7 +246,7 @@ def _fetch_one(name: str, ticker: str, today: date) -> dict[str, Any]:
         "prior_close": prior_close,
         "prior_close_date": prior_date.isoformat(),
         "ytd_open": ytd_open,
-        "ytd_open_date": dates[0].isoformat(),
+        "ytd_open_date": dates[first].isoformat(),
         "wow_pct": _pct_change(current, prior_close),
         "ytd_pct": _pct_change(current, ytd_open),
         **pe,
