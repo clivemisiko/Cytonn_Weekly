@@ -148,6 +148,7 @@ Object.assign(AIDS, {
       { what: "Stay signed in", how: "“Keep me signed in” is ticked by default: you stay signed in for two weeks, even after closing the browser. Untick it on a shared computer and you are signed out after 12 hours or when the browser closes." },
       { what: "Sign out", how: "Open your name at the foot of the rail and press Sign out, or Sign out everywhere to end every browser and computer you are signed in on. A new password also signs you out everywhere." },
       { what: "Forgotten password", how: "Press “Forgot your password?” and I email you a link to set a new one." },
+      { what: "Too many attempts", how: "After five wrong passwords I ask you to wait before trying again, 30 seconds at first and never more than 15 minutes, and the message says how long. Trying during the wait does not make it longer. If you have forgotten the password, use “Forgot your password?” instead of guessing." },
       { what: "Set a password", how: "The link in your invitation or reset email opens this page. Use at least 8 characters." },
     ],
     watch: ["Adding, resetting and signing in work only for accounts on this server.", "If no email arrives, ask an admin to check your address under Team.", "If you are told your sign-in ended, it was ended from another place or has run out. Sign in again."],

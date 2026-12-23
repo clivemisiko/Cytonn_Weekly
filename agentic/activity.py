@@ -12,7 +12,7 @@ from typing import Any, Callable, Optional
 from fastapi import Depends, Request
 from fastapi.responses import Response
 
-from api import auth
+from api import auth, signin_limit
 from cytonn_weekly import auto_store, db as database
 from cytonn_weekly.report_types import WEEKLY, normalize_period
 from cytonn_weekly.review import store as review_store
@@ -34,6 +34,8 @@ _REVIEW = {"keep": "Accepted a flagged item", "fix": "Marked an item as needing 
 _MMF = {"snip": "Uploaded the fund page", "read": "Read the fund page", "answer": "Answered a fund question", "fix": "Fixed a fund rate",
         "edit": "Edited the ranking", "add": "Added a fund", "generate": "Made the ranking"}
 
+_LIMITED = {"/api/auth/login": "Sign-in blocked", "/api/auth/forgot-password": "Password reset blocked"}
+
 
 def _db(path: Any) -> sqlite3.Connection:
     con = sqlite3.connect(path)
@@ -50,6 +52,16 @@ def record(path: Any, who: str, action: str, section: str = "", week: str = "", 
                         (who, action, section, week, detail[:MAX_TEXT], before[:MAX_TEXT], after[:MAX_TEXT]))
     except sqlite3.Error as exc:
         log.warning("activity not recorded (%s): %s", action, type(exc).__name__)
+
+
+def _just_said(path: Any, who: str, action: str) -> bool:
+    """Whether this was logged in the last minute: a program that keeps trying must not fill the log."""
+    try:
+        with _LOCK, _db(path) as con:
+            return con.execute("SELECT 1 FROM activity WHERE who = ? AND action = ? AND at > datetime('now', '-60 seconds') LIMIT 1",
+                               (who, action)).fetchone() is not None
+    except sqlite3.Error:
+        return False
 
 
 def entries(path: Any, section: str = "", week: str = "", who: str = "", limit: int = 500) -> list[dict[str, Any]]:
@@ -165,9 +177,14 @@ def register(app: Any, path: Callable[[], Any], db: Callable[[], Any]) -> None:
             except Exception as exc:  # noqa: BLE001 - the request is answered whatever the log makes of it
                 log.warning("activity not described for %s: %s", re.sub(r"[^\w/\-]", "", url), type(exc).__name__)
         response = await call_next(request)
-        if what:
+        if what or (response.status_code == 429 and url in _LIMITED):
             signing_in = url == "/api/auth/login"
-            if response.status_code < 400 or (signing_in and response.status_code in (401, 403)):
+            if response.status_code == 429 and url in _LIMITED:
+                who = _who(request, body)
+                if not _just_said(path(), who, _LIMITED[url]):
+                    address = signin_limit.visitor_address(request)
+                    record(path(), who, _LIMITED[url], detail=f"Too many attempts{f', from {address}' if address else ''}")
+            elif response.status_code < 400 or (signing_in and response.status_code in (401, 403)):
                 if response.status_code >= 400:
                     what["action"] = "Sign-in failed"
                 record(path(), _who(request, body), **what)
@@ -217,10 +234,11 @@ def register(app: Any, path: Callable[[], Any], db: Callable[[], Any]) -> None:
 def _who(request: Request, body: dict) -> str:
     if not accounts.sign_in_on():
         return ""
-    if request.url.path == "/api/auth/login":
+    if request.url.path in _LIMITED:
         email = str(body.get("email", "")).strip().lower()
         known = {u["email"].lower(): u["name"] for u in auto_store.list_users_for_notification(accounts.users_db())}
-        return known.get(email, email)
+        # someone without an account: what was typed is kept only when it reads as an email, because it may be a password
+        return known.get(email) or (email if re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[a-z]{2,}", email[:254]) else "Unknown email")
     try:
         return accounts.user_name(request)
     except Exception:  # noqa: BLE001 - setting a password is done before there is a session

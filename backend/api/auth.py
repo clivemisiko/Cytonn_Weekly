@@ -4,7 +4,7 @@ The app is invite-only: an admin seeds users (name + email), the system sends a
 "set your password" email, and the user follows the link to pick a password.  Passwords
 are hashed with bcrypt.  A sign-in is a login session kept on the server (table login_sessions): the JWT carries
 its id ("sid"), so signing out, a password change or a removed account ends the session at once, not when the token
-runs out.  "Keep me signed in" gives a session of SESSION_REMEMBER_SECONDS with a cookie that outlives the browser;
+runs out.  Repeated failed sign-ins and reset requests are slowed down (signin_limit.py).  "Keep me signed in" gives a session of SESSION_REMEMBER_SECONDS with a cookie that outlives the browser;
 without it the session lasts SESSION_SHORT_SECONDS and the cookie goes when the browser closes.
 
 Routes:
@@ -35,10 +35,11 @@ from typing import Optional
 import bcrypt
 import jwt
 import time
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr
 
-from api.notify import render_email_html, send_plain_email
+from api import signin_limit
+from api.notify import APP_BASE_URL_ENV, render_email_html, send_plain_email
 from cytonn_weekly import db as database
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,9 @@ MAX_USERS = 12
 # this HttpOnly cookie and the API accepts either the Bearer header or the cookie.  SameSite=Lax keeps other sites'
 # forms and scripts from riding on it.
 COOKIE_NAME = "cytonn_session"
+# Left in a browser that has signed in, so someone guessing that person's password elsewhere never makes them wait here.
+KNOWN_COOKIE = "cytonn_known"
+KNOWN_SECONDS = 180 * 24 * 3600
 REQUIRE_AUTH_ENV = "CYTONN_REQUIRE_AUTH"   # "1" on the server: every /api route except OPEN_PATHS needs a login
 OPEN_PATHS = {"/api/health"}               # the container health check has no login
 ACTIVE_CACHE_SECONDS = 60                  # how long "this user still exists" is remembered per user
@@ -82,6 +86,10 @@ def _hash_password(password: str) -> str:
 
 def _check_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode(), hashed.encode())
+
+
+REFUSED = "Invalid email or password. If you have not set a password yet, use the link in your invite email."
+_NO_ACCOUNT_HASH = _hash_password(secrets.token_urlsafe(16))   # checked when there is no account, so the answer takes as long
 
 
 def _make_token(user_id: int, email: str, role: str, sid: str = "", seconds: int = JWT_EXPIRY_SECONDS) -> str:
@@ -247,6 +255,42 @@ def _set_cookie(response: Response, token: str, request: Request, max_age: Optio
                         secure=request.headers.get("origin", "").startswith("https://"))
 
 
+def _known_browser(request: Request, email: str) -> str:
+    """The id of this browser if this person has signed in on it before, else "".  Signed with a key of its own, so the
+    cookie can never be used as a login."""
+    try:
+        held = jwt.decode(request.cookies.get(KNOWN_COOKIE, ""), _jwt_secret() + ":known", algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError:
+        return ""
+    return str(held.get("id") or "") if held.get("email") == email else ""
+
+
+def _remember_browser(response: Response, request: Request, email: str) -> None:
+    if _known_browser(request, email):
+        return
+    token = jwt.encode({"id": secrets.token_hex(16), "email": email, "exp": int(time.time()) + KNOWN_SECONDS},
+                       _jwt_secret() + ":known", algorithm=JWT_ALGORITHM)
+    response.set_cookie(KNOWN_COOKIE, token, max_age=KNOWN_SECONDS, httponly=True, samesite="lax", path="/api/auth",
+                        secure=request.headers.get("origin", "").startswith("https://"))
+
+
+def _signin_keys(request: Request, email: str) -> dict[str, int]:
+    """What a sign-in attempt counts against, the person's own key first."""
+    if browser := _known_browser(request, email):
+        return {f"browser {browser}": signin_limit.FREE_HERE}
+    everyone = {f"account {email}": signin_limit.FREE_ACCOUNT}
+    if address := signin_limit.visitor_address(request):
+        return {f"account {email} from {address}": signin_limit.FREE_HERE, **everyone, f"address {address}": signin_limit.FREE_ADDRESS}
+    return everyone
+
+
+def _reset_keys(request: Request, email: str) -> dict[str, int]:
+    if browser := _known_browser(request, email):
+        return {f"reset browser {browser}": signin_limit.FREE_RESETS}
+    address = signin_limit.visitor_address(request)
+    return {f"reset {email}": signin_limit.FREE_RESETS, **({f"reset address {address}": signin_limit.FREE_RESETS_ADDRESS} if address else {})}
+
+
 _active: dict[int, float] = {}   # user_id -> when "still exists" was last confirmed
 
 
@@ -339,9 +383,13 @@ class AddUserRequest(BaseModel):
 def _base_url(request: Request) -> str:
     """The origin the frontend is served from (for email links).
 
-    Uses the Origin header when present (the browser sends it on every POST), then
+    The configured address when there is one: the headers below are the caller's own words, and a password link must not
+    be sent to an address a stranger typed.  Without one it uses the Origin header when present (the browser sends it on every POST), then
     Referer, then falls back to the request's own URL.
     """
+    configured = os.environ.get(APP_BASE_URL_ENV, "").strip().rstrip("/")
+    if configured:
+        return configured
     origin = request.headers.get("origin")
     if origin:
         return origin.rstrip("/")
@@ -362,25 +410,28 @@ def make_router(db_path) -> APIRouter:
     # -- Login ---------------------------------------------------------------
     @router.post("/api/auth/login")
     def login(body: LoginRequest, request: Request, response: Response):
+        email = body.email.strip().lower()
+        keys = _signin_keys(request, email)
+        attempt = signin_limit.claim(db_path, keys, "sign-in attempts")
         conn = database.open_db(db_path)
         try:
             row = conn.execute("SELECT user_id, email, name, role, password_hash FROM users WHERE email = ?",
-                               (body.email.strip().lower(),)).fetchone()
+                               (email,)).fetchone()
         finally:
             conn.close()
-        if not row:
-            raise HTTPException(401, "Invalid email or password")
-        if not row["password_hash"]:
-            raise HTTPException(401, "Password not set. Check your email for the invite link.")
-        if not _check_password(body.password, row["password_hash"]):
-            raise HTTPException(401, "Invalid email or password")
+        # the same work and the same words whether or not the account exists or has a password yet
+        held = row["password_hash"] if row and row["password_hash"] else ""
+        if not _check_password(body.password, held or _NO_ACCOUNT_HASH) or not held:
+            raise HTTPException(401, REFUSED)
         conn = database.open_db(db_path)
         try:
+            signin_limit.succeeded(conn, attempt, next(iter(keys)))
             sid, seconds = _start_session(conn, row["user_id"], body.remember, request)
         finally:
             conn.close()
         token = _make_token(row["user_id"], row["email"], row["role"], sid, seconds)
         _set_cookie(response, token, request, seconds if body.remember else None)
+        _remember_browser(response, request, email)
         return {"token": token, "expires_in": seconds,
                 "user": {"user_id": row["user_id"], "email": row["email"], "name": row["name"], "role": row["role"]}}
 
@@ -449,25 +500,30 @@ def make_router(db_path) -> APIRouter:
             conn.close()
         token = _make_token(row["user_id"], row["email"], row["role"], sid, seconds)
         _set_cookie(response, token, request, seconds)
+        _remember_browser(response, request, row["email"])
         return {"token": token, "expires_in": seconds,
                 "user": {"user_id": row["user_id"], "email": row["email"], "name": row["name"], "role": row["role"]}}
 
     # -- Forgot password -----------------------------------------------------
-    @router.post("/api/auth/forgot-password")
-    def forgot_password(body: ForgotPasswordRequest, request: Request):
+    def send_link(email: str, base_url: str) -> None:
         conn = database.open_db(db_path)
         try:
-            row = conn.execute("SELECT user_id, email, name FROM users WHERE email = ?",
-                               (body.email.strip().lower(),)).fetchone()
+            row = conn.execute("SELECT user_id, email, name FROM users WHERE email = ?", (email,)).fetchone()
             if row:
                 token = _invite_token()
                 with conn.transaction():
                     conn.execute("UPDATE users SET invite_token = ?, invite_sent_at = ? WHERE user_id = ?",
                                  (token, _now(), row["user_id"]))
-                _send_reset(row["email"], row["name"], token, _base_url(request))
+                _send_reset(row["email"], row["name"], token, base_url)
         finally:
             conn.close()
-        # Always say OK so email enumeration is not possible
+
+    @router.post("/api/auth/forgot-password")
+    def forgot_password(body: ForgotPasswordRequest, request: Request, later: BackgroundTasks):
+        email = body.email.strip().lower()
+        signin_limit.claim(db_path, _reset_keys(request, email), "reset requests")
+        # Always say OK, and look the account up after answering, so neither the words nor the time taken say if it exists
+        later.add_task(send_link, email, _base_url(request))
         return {"ok": True}
 
     # -- Current user --------------------------------------------------------
@@ -475,6 +531,7 @@ def make_router(db_path) -> APIRouter:
     def me(request: Request, response: Response, user: dict = Depends(require_auth)):
         if not request.cookies.get(COOKIE_NAME):   # a login from before the cookie existed, or a cleared cookie
             _set_cookie(response, auth_token(request), request)
+        _remember_browser(response, request, str(user.get("email") or ""))   # a sign-in from before this cookie existed
         conn = database.open_db(db_path)
         try:
             row = conn.execute("SELECT user_id, email, name, role FROM users WHERE user_id = ?",

@@ -35,6 +35,18 @@ CREATE TABLE IF NOT EXISTS login_sessions (
 CREATE INDEX IF NOT EXISTS idx_login_sessions_user ON login_sessions (user_id);
 
 -- ---------------------------------------------------------------------------
+-- signin_attempts: failed sign-ins and password reset requests of the last day,
+-- counted to slow repeated ones down (api/signin_limit.py).
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS signin_attempts (
+    attempt       TEXT    NOT NULL,      -- one attempt is one row for each key it counts against
+    key           TEXT    NOT NULL,      -- SHA-256 hex of the browser, account or address
+    at            REAL    NOT NULL,      -- seconds since 1970, UTC
+    PRIMARY KEY (attempt, key)
+);
+CREATE INDEX IF NOT EXISTS idx_signin_attempts_key ON signin_attempts (key, at);
+
+-- ---------------------------------------------------------------------------
 -- sections: one row per report section; access and settings are section-based
 -- (analysts rotate weekly, so ownership is stored here, not in a user table).
 -- ---------------------------------------------------------------------------
