@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parseaddr
 from pathlib import Path
 from types import SimpleNamespace
@@ -79,7 +79,7 @@ import triage  # noqa: E402
 from wording import plain, without_command  # noqa: E402
 from api import inbox_ingest  # noqa: E402
 from api.draft_slot import draft_concurrency, draft_queue_max  # noqa: E402
-from api.scheduler import late_files, missing_sources, sent_files  # noqa: E402
+from api.scheduler import late_files, mark_opened, missing_sources, sent_files  # noqa: E402
 from accounts import assignment_friday  # noqa: E402
 
 log = logging.getLogger("agentic")
@@ -751,6 +751,7 @@ def create_app(load_dotenv: bool = True) -> FastAPI:
     def prepare(week_ending: str, section: str) -> dict[str, Any]:
         """The work I do before asking anything: carry last week's form forward and fetch what the engine can fetch."""
         week, section = week_of(week_ending), section_of(section)
+        mark_opened(ROOT, week, section, datetime.now(timezone.utc))   # the Saturday reminders stop once its files are in too
         done: list[dict[str, Any]] = []
         problems: list[dict[str, Any]] = []
         if section in analyst.WORKBOOKS:
