@@ -16,6 +16,7 @@ import pytest
 
 from cytonn_weekly.drafting import local as lp
 from cytonn_weekly.drafting.base import NarrativeBrief
+from cytonn_weekly.drafting.prompts import SOURCE_RULE
 from cytonn_weekly.drafting.local_narrative import LocalNarrativeProvider
 
 BEFORE = json.loads((Path(__file__).parent / "fixtures" / "local_provider_requests_before.json").read_text("ascii"))
@@ -80,9 +81,18 @@ def run_narrative(**kw):
     return b
 
 
+def unmarked(chats):
+    """The requests without the source rule and the start and end lines added on 2026-12-23: what is left must be the
+    requests from before, word for word."""
+    out = json.loads(json.dumps(chats))
+    for m in (m for chat in out for m in chat["messages"]):
+        m["content"] = re.sub(r"BEGIN SOURCE TEXT \w{16}\n|\nEND SOURCE TEXT \w{16}", "", m["content"].replace(f"{SOURCE_RULE}\n\n", ""))
+    return out
+
+
 def result_blocks(chat):
     """The search results one chat request shows the model, as (title, url, text)."""
-    return re.findall(r"\[Result \d+\]\nTitle: (.*)\nURL: (.*)\nPublished: .*\nText: (.*)", chat["messages"][1]["content"])
+    return re.findall(r"\[Result \d+\]\nBEGIN SOURCE TEXT \w+\nTitle: (.*)\nURL: (.*)\nPublished: .*\nText: (.*)", chat["messages"][1]["content"])
 
 
 # --- reading the four variables -------------------------------------------------------
@@ -169,13 +179,13 @@ def test_one_invalid_value_does_not_disturb_the_others(monkeypatch, caplog):
 def test_digital_payments_requests_are_identical_to_before_the_settings():
     b = run_digital_payments()
     assert len(b.chat) == 3  # IR results, web results, outlook
-    assert {"exa": b.exa, "chat": b.chat} == BEFORE["digital_payments"]
+    assert {"exa": b.exa, "chat": unmarked(b.chat)} == BEFORE["digital_payments"]
 
 
 def test_narrative_requests_are_identical_to_before_the_settings():
     b = run_narrative()
     assert len(b.chat) == 2
-    assert {"exa": b.exa, "chat": b.chat} == BEFORE["narrative"]
+    assert {"exa": b.exa, "chat": unmarked(b.chat)} == BEFORE["narrative"]
 
 
 @pytest.mark.parametrize("blank", ["", "  "])
@@ -183,8 +193,8 @@ def test_requests_are_identical_when_every_variable_is_empty(blank, monkeypatch)
     for var in PRESET:  # what docker-compose.yml passes for a variable that is not set
         monkeypatch.setenv(var, blank)
     b, n = run_digital_payments(), run_narrative()
-    assert {"exa": b.exa, "chat": b.chat} == BEFORE["digital_payments"]
-    assert {"exa": n.exa, "chat": n.chat} == BEFORE["narrative"]
+    assert {"exa": b.exa, "chat": unmarked(b.chat)} == BEFORE["digital_payments"]
+    assert {"exa": n.exa, "chat": unmarked(n.chat)} == BEFORE["narrative"]
 
 
 def test_before_requests_carry_no_thread_or_keep_alive_setting():

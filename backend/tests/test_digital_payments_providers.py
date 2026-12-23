@@ -473,7 +473,8 @@ def test_cache_is_off_by_default_and_writes_nothing(tmp_path, monkeypatch):
     assert len(b.exa_calls) == 2 and list(tmp_path.iterdir()) == []
 
 
-def test_second_model_reuses_cached_exa_results_instead_of_querying(tmp_path):
+def test_second_model_reuses_cached_exa_results_instead_of_querying(tmp_path, monkeypatch):
+    monkeypatch.setattr("cytonn_weekly.drafting.prompts.source_code", lambda: "0" * 16)   # random for each message
     first = Backend({"ir": [exa_result()]}, [genuine()])
     find(provider_for("phi4-mini", first, cache_dir=tmp_path))
     assert len(first.exa_calls) == 1
