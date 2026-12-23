@@ -181,7 +181,8 @@ def test_keep_me_signed_in_sets_a_lasting_cookie_and_leaving_it_unticked_a_brows
     assert "max-age=" in kept.headers["set-cookie"].lower() and kept.json()["expires_in"] == auth.SESSION_REMEMBER_SECONDS
     client.cookies.clear()
     short = client.post("/api/auth/login", json={"email": "ana@x.com", "password": PW, "remember": False})
-    assert "max-age" not in short.headers["set-cookie"].lower() and short.json()["expires_in"] == auth.SESSION_SHORT_SECONDS
+    login_cookie = next(c for c in short.headers.get_list("set-cookie") if c.startswith(auth.COOKIE_NAME))   # not the known-browser one
+    assert "max-age" not in login_cookie.lower() and short.json()["expires_in"] == auth.SESSION_SHORT_SECONDS
 
 
 def test_sign_out_everywhere_ends_every_session_of_that_user_only(env, monkeypatch):
