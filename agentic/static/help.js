@@ -39,7 +39,7 @@ const AIDS = {
     purpose: "One section from start to finish: I fetch what I can, you give me what only you have, I draft and check every figure, and you download the Word file.",
     does: [
       { what: "Watch the fetch", how: "A green tick means I got it. A problem shows as a card with what to do next." },
-      { what: "Know when I'm busy", how: "A turning circle with a timer means I'm working. It shows in my message or just above the message box and says what I'm doing. When it goes, I'm done." },
+      { what: "Know when I'm busy", how: "A turning circle means I'm working, with words saying what on. A step inside our chat shows in my message. Loading in the background shows as a banner at the top of the screen that fades away when it is done. Only the long jobs, like drafting, also show a timer." },
       { what: "Give me what I ask for", how: "One card at a time. Drop or choose a file, press the + beside the message box, type a value, paste a table, or confirm what I carried from last week." },
       { what: "Skip and come back", how: "Say “skip” or press Skip for now, and “skip the rest” (or Skip the rest) to leave everything still waiting. A skipped part is marked missing in the draft, and you can go back to it before drafting." },
       { what: "Draft it", how: "Send “Draft it” once I have finished reading and asking; before that I tell you what is still missing. Each real step shows as it happens, with a timer. You can leave the page open and come back." },
@@ -90,7 +90,7 @@ AIDS.mmf = {
     { what: "Make the ranking", how: "When nothing is open, say “make the ranking” (the words are already in the message box). Then download the PDF." },
   ],
   watch: [
-    "A turning circle with a timer means I'm working: looking for the paper's date, reading the table, saving an answer or making the PDF. Reading the table takes about a minute.",
+    "A turning circle means I'm working: looking for the paper's date, saving an answer or making the PDF. Reading the table takes about a minute, so that one also shows a timer.",
     "A fund you add, leave out or match to another is remembered for every later day. Say “same as” and the listed fund's name to match one.",
     "“Remove from this ranking” leaves a fund out of that day's ranking only. It stays on your list, and I ask again the next day the paper lacks it. To put it back, say “edit” and its name, then type its rate.",
     "I never guess a figure. A cell I couldn't read twice the same way is left for you to type.",
