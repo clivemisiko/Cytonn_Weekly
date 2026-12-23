@@ -16,6 +16,7 @@ def _block_ids(section: str) -> set[str]:
     # Every literal block id the builder passes as the first argument of a block constructor.
     text = BUILDERS[section].read_text(encoding="utf-8")
     ids = set(re.findall(r'_block\(\s*"([a-z_0-9]+)"', text)) | set(re.findall(r'"id":\s*"([a-z_0-9]+)"', text))
+    ids |= set(re.findall(r'block_id = "([a-z_0-9]+)"', text))   # an id chosen first and passed by name (the prospectus paragraphs)
     if section == recheck.EQUITIES and 'bid = series.spec, f"chart_{series.spec.id}"' in (SRC / "charts" / "block.py").read_text(encoding="utf-8"):
         ids.add("chart_drawn")   # the tool-drawn charts' ids are "chart_<spec id>" (charts/block.py)
     return ids
