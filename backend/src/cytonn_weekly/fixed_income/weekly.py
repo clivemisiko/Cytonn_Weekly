@@ -123,6 +123,14 @@ PLACEMENTS_FLAG = ("its source is unconfirmed: it was named as the CBK bulletin 
 # typed under "Weekly analyst inputs" replaces the figure here, as an analyst input.
 YIELDS_AT_ISSUE = {(2018, 2028): 7.3, (2018, 2048): 8.3, (2019, 2032): 6.2, (2021, 2034): 10.4, (2024, 2031): 9.9}
 YIELDS_AT_ISSUE_SOURCE = "the Eurobond table of Cytonn Weekly #46.2026"
+# Amount issued (USD mn) and final maturity of each printed bond, used when neither the form nor the workbook gives them.
+# Checked 2026-12-23: every row on africaneurobonds.com/learn/kenya, the 2034 maturity also on the London Stock Exchange's
+# instrument pages ("6.300% AMTSNG NTS 23/01/34").  The workbook's issue list has 23/06/2034 for it.
+ISSUE_TERMS = {(2018, 2028): (1000, date(2028, 2, 28)), (2018, 2048): (1000, date(2048, 2, 28)),
+               (2019, 2032): (1200, date(2032, 5, 22)), (2021, 2034): (1000, date(2034, 1, 23)),
+               (2024, 2031): (1500, date(2031, 2, 16))}
+ISSUE_TERMS_SOURCE = "the bonds' published terms"
+ISSUE_TERMS_URL = "https://www.africaneurobonds.com/learn/kenya/"
 # The curve is described as it is printed: the 2028 bond is "the 10-year Eurobond issued in 2018".
 EUROBOND_NAMES = {"2018_10y": "10-year Eurobond issued in 2018", "2018_30y": "30-year Eurobond issued in 2018",
                   "2019_12y": "12-year Eurobond issued in 2019", "2021_13y": "13-year Eurobond issued in 2021",
@@ -1275,6 +1283,8 @@ def _typed_yields(wheres: list[Optional[str]]) -> str:
 
 def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bulletin], week: Week,
                     warnings: list[str], history_db: Optional[Any] = None) -> list[dict[str, Any]]:
+    from cytonn_weekly.common.formatting import fmt_value
+
     title = "Kenya Eurobonds"
     form = inputs.analyst
     series_list = form.eurobonds()
@@ -1456,60 +1466,73 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
                                      + _typed_sources(inputs, *(c for i in issues if i["series"] for c in i["series"].yields.values()))))
 
     # The table's fixed rows, per issue: amount issued and years to maturity from the analysts' issue list
-    # (the workbook's, or the one typed on the form).
+    # (the workbook's, or the one typed on the form), else from the bonds' published terms.
     detail_rows = []
     typed_cells = []
     no_yield = []
-    any_typed_yield = False
+    stored_terms = False
     for it in issues:
         s = it["series"]
-        issue = s.issue if s is not None else None
+        issue = (s.issue if s is not None else None) or {}
         at_issue = s.yield_at_issue if s is not None else None
         row: dict[str, Any] = {"issue": f"{it['head'][0]} {it['head'][1]}", "amount_bn": None, "years": None, "_origin": ANALYST}
+        stored_amount, stored_maturity = ISSUE_TERMS.get(it["bond"], (None, None))
+        amount = issue["amount_before"].number if "amount_before" in issue else None
+        maturity = issue["maturity"].day if "maturity" in issue else None
+        from_terms = [name for name, given, stored in (("amount", amount, stored_amount), ("maturity date", maturity, stored_maturity))
+                      if given is None and stored is not None]
+        if from_terms:
+            stored_terms = True
+        # The analysts' own date is the one printed; a year count the published date would change is said, never swapped.
+        if maturity is not None and stored_maturity is not None:
+            theirs, listed = (fmt_value((d - last).days / 365, NUMBER, 1) for d in (maturity, stored_maturity))
+            if theirs != listed:
+                warnings.append(f"Kenya Eurobonds: the {row['issue']} matures on {maturity:%d/%m/%Y} in the analysts' issue list and on "
+                                f"{stored_maturity:%d/%m/%Y} in {ISSUE_TERMS_SOURCE}. The table prints {theirs} years to maturity "
+                                f"from the issue list; the published date gives {listed}. Check which is right.")
+        amount = stored_amount if amount is None else amount
+        maturity = stored_maturity if maturity is None else maturity
+        terms = (f"The {' and the '.join(from_terms)} {'is' if len(from_terms) == 1 else 'are'} from {ISSUE_TERMS_SOURCE}, "
+                 "as neither the form nor the workbook gives " + ("it." if len(from_terms) == 1 else "them.") if from_terms else
+                 "The amount and years to maturity are worked out again from the issue list; the typed values are not checked.")
         if at_issue is not None:
-            any_typed_yield = True
             row["yield_at_issue"] = at_issue.number
-            row["_note"] = (f"Not auto-verified: the yield at issue is an {at_issue.source}. The amount and years to maturity "
-                            "are worked out again from the issue list; the typed values are not checked.")
+            row["_note"] = f"Not auto-verified: the yield at issue is an {at_issue.source}. {terms}"
         else:
             row["yield_at_issue"] = YIELDS_AT_ISSUE.get(it["bond"])
             if row["yield_at_issue"] is None:
                 no_yield.append(row["issue"])
-            row["_note"] = (f"Not auto-verified: the yield at issue is from {YIELDS_AT_ISSUE_SOURCE}. The amount and years to "
-                            "maturity are worked out again from the issue list; the typed values are not checked.")
-        typed_cells += [at_issue] + list((issue or {}).values())
-        if issue is not None and issue["amount_before"].number is not None and issue["maturity"].day is not None:
-            row["amount_mn"] = issue["amount_before"].number
-            row["days_to_maturity"] = (issue["maturity"].day - last).days
+            row["_note"] = f"Not auto-verified: the yield at issue is from {YIELDS_AT_ISSUE_SOURCE}. {terms}"
+        typed_cells += [at_issue] + list(issue.values())
+        if amount is not None and maturity is not None:
+            row["amount_mn"] = amount
+            row["days_to_maturity"] = (maturity - last).days
             row["amount_bn"] = float(evaluate(["div", "amount_mn", 1000], row))
             row["years"] = float(evaluate(["div", "days_to_maturity", 365], row))
         detail_rows.append(row)
     on_form = any(analyst.is_typed(c) for c in typed_cells)
-    if any_typed_yield or any(r["amount_bn"] is not None for r in detail_rows):
-        details = table_block(
-            "eurobonds_issues", "Kenya Eurobonds: amount issued, years to maturity and yield at issue",
-            [{"key": "issue", "label": "Issue", "fmt": TEXT},
-             {"key": "amount_bn", "label": "Amount Issued (USD bn)", "fmt": NUMBER, "decimals": 1, "expr": ["div", "amount_mn", 1000]},
-             {"key": "years", "label": "Years to Maturity", "fmt": NUMBER, "decimals": 1, "expr": ["div", "days_to_maturity", 365]},
-             {"key": "yield_at_issue", "label": "Yields at Issue", "fmt": PCT, "decimals": 1}],
-            detail_rows, "issue", "issue",
-            {"name": f"{analyst.FORM}, Eurobond issues" if on_form else f"{WB}, 'Eurobond' issue list", "url": None,
-             "as_of": last.isoformat()})
-        details["notes"] = [f"Years to maturity are to {ordinal(last)}, the table's last day.",
-                            "The amount is the amount before buyback in the analysts' issue list."]
-        # Reviewed here row by row; the Word export prints these rows inside the performance table, as the issue does.
-        details["export"] = False
-        blocks.append(details)
-        if no_yield:
-            blocks.append(unavailable_block(
-                "eurobond_yield_at_issue", f"{title}: yield at issue",
-                f"No yield at issue is stored or typed for: {', '.join(no_yield)}. It is left blank, never taken from another bond.",
-                f"Type it under \"{analyst.FORM}\", Eurobond issues, or add it to YIELDS_AT_ISSUE in fixed_income/weekly.py "
-                "from a published Cytonn table."))
-    else:
-        warnings.append("Kenya Eurobonds: the Amount Issued, Years to Maturity and Yields at Issue rows are left out; they need "
-                        f"the Eurobond issues, typed under \"{analyst.FORM}\" or in the {WB.lower()}'s issue list.")
-        detail_rows = []
+    names = [f"{analyst.FORM}, Eurobond issues"] if on_form else [f"{WB}, 'Eurobond' issue list"] if any(typed_cells) else []
+    if stored_terms:
+        names.append(ISSUE_TERMS_SOURCE[0].upper() + ISSUE_TERMS_SOURCE[1:])
+    details = table_block(
+        "eurobonds_issues", "Kenya Eurobonds: amount issued, years to maturity and yield at issue",
+        [{"key": "issue", "label": "Issue", "fmt": TEXT},
+         {"key": "amount_bn", "label": "Amount Issued (USD bn)", "fmt": NUMBER, "decimals": 1, "expr": ["div", "amount_mn", 1000]},
+         {"key": "years", "label": "Years to Maturity", "fmt": NUMBER, "decimals": 1, "expr": ["div", "days_to_maturity", 365]},
+         {"key": "yield_at_issue", "label": "Yields at Issue", "fmt": PCT, "decimals": 1}],
+        detail_rows, "issue", "issue",
+        {"name": "; ".join(names), "url": ISSUE_TERMS_URL if stored_terms else None, "as_of": last.isoformat()})
+    details["notes"] = [f"Years to maturity are to {ordinal(last)}, the table's last day.",
+                        "The amount is the amount issued, before any buyback."]
+    # Reviewed here row by row; the Word export prints these rows inside the performance table, as the issue does.
+    details["export"] = False
+    blocks.append(details)
+    if no_yield:
+        blocks.append(unavailable_block(
+            "eurobond_yield_at_issue", f"{title}: yield at issue",
+            f"No yield at issue is stored or typed for: {', '.join(no_yield)}. It is left blank, never taken from another bond.",
+            f"Type it under \"{analyst.FORM}\", Eurobond issues, or add it to YIELDS_AT_ISSUE in fixed_income/weekly.py "
+            "from a published Cytonn table."))
     performance["export_grid"] = _eurobond_grid(issues, detail_rows, performance)
     return blocks + [performance]
 
