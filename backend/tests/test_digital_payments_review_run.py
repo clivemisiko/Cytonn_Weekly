@@ -33,11 +33,11 @@ def test_the_table_is_fetched_as_at_the_given_day_and_otherwise_as_of_today():
     from datetime import timedelta
 
     asked = []
-    fetch = lambda day: asked.append(day) or ROWS
+    fetch = lambda day, week_ago=None: asked.append((day, week_ago)) or ROWS
     other = TODAY - timedelta(days=1)
     review_run.build_digital_payments_review(provider=FakeProvider(), today=TODAY, as_at=other, fetch_table=fetch)
     review_run.build_digital_payments_review(provider=FakeProvider(), today=TODAY, fetch_table=fetch)
-    assert asked == [other, TODAY]
+    assert asked == [(other, TODAY - timedelta(days=7)), (TODAY, None)]   # a closed Friday is still measured from the Friday before
 
 
 def test_accept_all_clean_resolves_only_unresolved_clean_items():
@@ -73,5 +73,3 @@ def test_the_outlook_is_the_two_published_paragraphs_with_the_tables_average():
     assert f"trading at an average forward P/E of {pe}, suggesting that much of the expected growth" in second
     assert outlook["drafted_by"].startswith("template:")
     assert any("carried from Cytonn Weekly #46.2026" in w for w in outlook["warnings"])
-
-

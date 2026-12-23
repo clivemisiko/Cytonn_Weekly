@@ -14,7 +14,8 @@ dev-only mode.  Callers load the environment first (cytonn_weekly.env.load_env).
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from functools import partial
 from typing import Any, Callable, Optional
 
 from cytonn_weekly.digital_payments.checks import TABLE_TITLE, check_digital_payments
@@ -154,7 +155,7 @@ def build_coordinator_review(compose_result: dict[str, Any], check_report: Check
 def build_digital_payments_review(
     provider: Optional[DraftingProvider] = None,
     today: Optional[date] = None,
-    fetch_table: Callable[[Optional[date]], list[dict[str, Any]]] = fetch_digital_payments,
+    fetch_table: Callable[..., list[dict[str, Any]]] = fetch_digital_payments,
     on_event: Optional[Observer] = None,
     workbook: Optional[Workbook] = None,
     search: Search = exa_search,
@@ -163,7 +164,8 @@ def build_digital_payments_review(
     """Draft this week's Digital Payments section, check it, and return the review.
 
     ``as_at`` is the table's date when the week's Friday was a market holiday (the stock table is
-    fetched as at the last trading day, and a Friday 1 January would have no bar of its year).
+    fetched as at the last trading day, and a Friday 1 January would have no bar of its year); its
+    w/w change is still measured from the Friday before ``today``.
 
     ``provider`` defaults to the one CYTONN_LLM_PROVIDER selects.  Provider and
     fetch errors propagate to the caller.  ``on_event`` (common/run_events.py) is
@@ -175,6 +177,8 @@ def build_digital_payments_review(
     """
     provider = provider or get_provider()
     draft = draft_highlights(provider=provider, today=today, on_event=on_event)
+    if as_at is not None and today is not None:
+        fetch_table = partial(fetch_table, week_ago=today - timedelta(days=7))
     table = fetch_source(on_event, SOURCE_NAME, fetch_table, as_at or today)
     report_failed_rows(on_event, table, lambda r: f"{SOURCE_NAME}: {r.get('company') or r['ticker']} ({r['ticker']})")
     outlook = draft_outlook(draft, table)

@@ -427,3 +427,29 @@ def test_first_trading_day_is_taken_from_the_data_not_hard_coded(patch_yf):
     patch_yf({t: h27 for _, t in dp.COMPANIES})
     r = dp.fetch_digital_payments(today=date(2027, 9, 24))[0]
     assert (r["ytd_open"], r["ytd_open_date"]) == (72.0, "2027-01-04")
+
+
+# Yahoo's closes of June and July 2026 (public), with what the issues of two weeks whose Friday the NYSE was shut printed:
+# Fri 19 June (cytonnreport.com id 873) and Fri 3 July (id 875): the prices of the Friday before, 6/12 and 6/26.
+CLOSED_FRIDAYS = {
+    "AXP": {"2026-01-02": 372.73, "2026-06-11": 318.49, "2026-06-12": 325.44, "2026-06-18": 338.0, "2026-06-25": 342.46, "2026-06-26": 340.36, "2026-07-02": 351.96},
+    "V": {"2026-01-02": 346.48, "2026-06-11": 319.05, "2026-06-12": 322.39, "2026-06-18": 327.24, "2026-06-25": 330.52, "2026-06-26": 336.23, "2026-07-02": 362.13},
+    "MA": {"2026-01-02": 563.13, "2026-06-11": 486.51, "2026-06-12": 489.98, "2026-06-18": 489.79, "2026-06-25": 488.92, "2026-06-26": 499.02, "2026-07-02": 539.39},
+}
+
+
+@pytest.mark.parametrize("day, week_ago, week_ago_date, printed", [
+    # the NYSE alone was shut (the tool's list of closures is Kenya's), so the table is asked for on the Friday itself
+    (date(2026, 6, 19), None, "2026-06-12", {"AXP": ("325.4", "338.0", "3.9%"), "V": ("322.4", "327.2", "1.5%"), "MA": ("490.0", "489.8", "0.0%")}),
+    (date(2026, 7, 3), None, "2026-06-26", {"AXP": ("340.4", "352.0", "3.4%"), "V": ("336.2", "362.1", "7.7%"), "MA": ("499.0", "539.4", "8.1%")}),
+    # a week the tool knows was closed asks as at the Thursday and names the Friday before
+    (date(2026, 7, 2), date(2026, 6, 26), "2026-06-26", {"AXP": ("340.4", "352.0", "3.4%"), "V": ("336.2", "362.1", "7.7%"), "MA": ("499.0", "539.4", "8.1%")}),
+])
+def test_a_week_with_a_closed_friday_is_measured_from_the_friday_before_as_the_issues_print(patch_yf, day, week_ago, week_ago_date, printed):
+    """The July issue prints its w/w the wrong way up (see CLAUDE.md), so its changes here are worked from its own printed prices.
+    The June issue writes Mastercard's as (0.0%); the tool never puts a zero in brackets."""
+    bars = {t: _hist([(d, c, c) for d, c in rows.items() if d <= day.isoformat()]) for t, rows in CLOSED_FRIDAYS.items()}
+    patch_yf({t: bars.get(t, bars["V"]) for _, t in dp.COMPANIES})
+    rows = [r for r in dp.fetch_digital_payments(day, week_ago) if r["ticker"] in printed]
+    assert {r["prior_close_date"] for r in rows} == {week_ago_date}
+    assert {r["ticker"]: (r["prior_close"], r["current_price"], r["wow_pct"]) for r in dp.format_table_rows(rows)} == printed

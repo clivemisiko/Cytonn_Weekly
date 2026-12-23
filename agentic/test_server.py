@@ -1315,3 +1315,24 @@ def test_what_to_check_by_eye_is_gathered_by_part(client, section):
     assert server.to_check(review, [{"title": "Funds: as published"}]) == [
         {"part": "Funds: as published", "count": 34, "rows": []}, {"part": "Liquidity", "count": 1, "rows": ["Rate (8.8%)"]},
         {"part": "A highlight", "count": 1, "rows": []}]
+
+
+@pytest.mark.parametrize("section", ["fixed_income", "equities"])   # the two sections that read the bulletin
+def test_a_bulletin_dated_before_a_closed_friday_is_found(client, monkeypatch, section):
+    server, c = client
+    monkeypatch.setattr(server, "fetch_cbk_tables", lambda week: [])
+    monkeypatch.setattr(server, "look_ahead", lambda week: None)
+    kept = []
+    monkeypatch.setattr(server.weekly_inputs, "store", lambda week, slot, data, *a, **kw: kept.append(data))
+
+    def fetch(day):
+        if day != date(2026, 4, 2):
+            raise LookupError("not listed")
+        return b"pdf", "https://cbk.example/April-2-2026.pdf"
+
+    monkeypatch.setattr(server.cbk_bulletin, "fetch_bulletin", fetch)
+    got = c.post(f"/api/prepare/2026-04-03/{section}").json()   # Good Friday: CBK dated its bulletin the Thursday
+    assert kept == [b"pdf"] and not [p for p in got["problems"] if "bulletin" in p["title"]]
+    monkeypatch.setattr(server.cbk_bulletin, "fetch_bulletin", lambda day: (_ for _ in ()).throw(LookupError()))
+    why = next(p["why"] for p in c.post(f"/api/prepare/2026-04-03/{section}").json()["problems"] if "bulletin" in p["title"])
+    assert "3 Apr 2026 or 2 Apr 2026" in why
