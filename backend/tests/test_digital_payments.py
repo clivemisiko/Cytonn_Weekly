@@ -136,7 +136,38 @@ def test_history_not_starting_this_year_is_flagged(patch_yf):
     h = _hist([("2025-12-31", 90.0, 95.0), ("2026-09-29", 100.0, 101.0)])
     patch_yf({t: h for _, t in dp.COMPANIES})
     r = dp.fetch_digital_payments(today=TODAY)[0]
-    assert r["error"]
+    assert "the last one before it is of 2025-12-31" in r["error"]
+
+
+@pytest.mark.parametrize("today, closes, week_ago, year_open", [
+    # Fri 8 Jan 2027: the Friday before is New Year's Day, so the week-ago close is the old year's last
+    (date(2027, 1, 8), {"2026-12-30": 90.0, "2026-12-31": 100.0, "2027-01-04": 104.0, "2027-01-08": 110.0}, "2026-12-31", "2027-01-04"),
+    # Fri 2 Jan 2026: the year's first trading day is the latest one too
+    (date(2026, 1, 2), {"2025-12-26": 100.0, "2025-12-31": 105.0, "2026-01-02": 110.0}, "2025-12-26", "2026-01-02"),
+    # Fri 9 Jan 2026: the week-ago close is the year open itself
+    (date(2026, 1, 9), {"2025-12-31": 90.0, "2026-01-02": 100.0, "2026-01-09": 110.0}, "2026-01-02", "2026-01-02"),
+])
+def test_januarys_first_weeks_find_the_week_ago_close_and_keep_the_year_open(monkeypatch, today, closes, week_ago, year_open):
+    class Dated:   # serves only the days asked for, as Yahoo does
+        info = {}
+
+        def __init__(self, symbol):
+            pass
+
+        def history(self, start, end, **kwargs):
+            return _hist([(d, c, c) for d, c in closes.items() if start <= d < end])
+
+    monkeypatch.setattr(dp.yf, "Ticker", Dated)
+    for row in dp.fetch_digital_payments(today):
+        assert row["error"] is None
+        assert (row["prior_close_date"], row["ytd_open_date"]) == (week_ago, year_open)
+        assert row["wow_pct"] == pytest.approx((110.0 / closes[week_ago] - 1) * 100)
+        assert row["ytd_pct"] == pytest.approx((110.0 / closes[year_open] - 1) * 100)
+
+
+def test_a_year_with_no_price_yet_is_refused_and_not_measured_from_december(patch_yf):
+    patch_yf({t: _hist([("2026-12-24", 90.0, 90.0), ("2026-12-31", 100.0, 100.0)]) for _, t in dp.COMPANIES})
+    assert all("none in 2027 yet" in row["error"] for row in dp.fetch_digital_payments(date(2027, 1, 1)))
 
 
 def test_tracked_companies_are_the_seven_report_tickers():
