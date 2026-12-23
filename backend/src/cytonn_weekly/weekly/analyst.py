@@ -298,8 +298,9 @@ TABLE_LIST = (
           (Column("amount_mn", "Amount issued", unit="USD mn", lo=1, hi=20_000, required=False),
            Column("maturity", "Maturity date", DATE, required=False),
            Column("yield_at_issue", "Yield at issue", unit="%", lo=1, hi=30, required=False)),
-          "The amount is the amount before buyback. Years to maturity are worked out from the maturity date.",
-          mode=GRID, fixed_rows=_ISSUES),
+          "Optional. Left empty, the tool uses the bonds' published amounts and maturity dates. The amount is the amount before "
+          "buyback. Years to maturity are worked out from the maturity date.",
+          mode=GRID, fixed_rows=_ISSUES, required=False),
     Table("eurobond_yields", FI, "eurobonds", "Eurobond yields on days the bulletin does not print",
           "Central Bank of Kenya, Eurobond yields", "Kenya Eurobonds table (YTD and MTD change)",
           (Column("date", "Date", DATE, required=False),)

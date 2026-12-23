@@ -462,6 +462,15 @@ def test_each_eurobond_gets_its_own_yield_at_issue(root):
     assert "eurobond_yield_at_issue" not in blocks(review)
 
 
+def test_a_maturity_in_the_issue_list_that_differs_from_the_published_one_is_said_and_not_swapped(root, monkeypatch):
+    before = {r["issue"]: r["years"] for r in blocks(build(root))["eurobonds_issues"]["rows"]}
+    monkeypatch.setitem(fiw.ISSUE_TERMS, (2019, 2032), (1200, date(2030, 5, 22)))
+    review = build(root)
+    assert {r["issue"]: r["years"] for r in blocks(review)["eurobonds_issues"]["rows"]} == before
+    [line] = [w for w in review.section["warnings"] if "2019 12-year issue matures on" in w]
+    assert "22/05/2030 in the bonds' published terms" in line and "Check which is right" in line
+
+
 def test_the_yield_at_issue_follows_the_bond_when_columns_move_or_are_renamed(root, monkeypatch):
     from cytonn_weekly.weekly import fi_workbook
     specs = {s[0]: s for s in fi_workbook.EUROBOND_ISSUES}
@@ -679,7 +688,14 @@ def test_the_bulletin_is_fetched_and_kept_when_it_was_not_uploaded(tmp_path):
     # with the bulletin alone: the public parts are worked out, the workbook's parts are named as missing
     assert by["liquidity"]["kind"] == "computed" and "KESONIA" in by["liquidity"]["body_md"]
     assert by["money_market"]["kind"] == "unavailable" and by["borrowing"]["kind"] == "unavailable"
-    assert "eurobonds_issues" not in by and [r["label"] for r in by["eurobonds_table"]["rows"]][-1] == "Weekly Change"
+    assert [r["label"] for r in by["eurobonds_table"]["rows"]][-1] == "Weekly Change"
+    # the bonds' amounts and maturities are fixed, so the table keeps its top rows with nothing typed (to 1 October 2026)
+    top = {r[0]: r[1:] for r in by["eurobonds_table"]["export_grid"]}
+    assert top["Amount Issued (USD)"] == ["1.0 bn", "1.0 bn", "1.2 bn", "1.0 bn", "1.5 bn"]
+    assert top["Years to Maturity"] == ["1.4", "21.4", "5.6", "7.3", "4.4"]
+    assert by["eurobonds_issues"]["source"]["name"] == "The bonds' published terms"
+    assert {i.status for i in items(review, "Kenya Eurobonds: amount issued")} == {"not_auto_verified"}
+    assert not any("Amount Issued" in w or "issue list" in w for w in review.section["warnings"])
     assert {i.status for i in items(review, "Cytonn Report: Kenya Eurobonds Performance:")} == {"clean"}   # all from the bulletin
     assert any("MTD Change row is left out" in w for w in review.section["warnings"])
 

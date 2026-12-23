@@ -384,13 +384,14 @@ def test_an_empty_form_and_no_workbook_leaves_only_what_truly_needs_them_unavail
     stores(tmp_path)
     by = blocks(fi.build(tmp_path))
     kinds = {k: b["kind"] for k, b in by.items()}
-    # worked out from CBK alone: the auctions, liquidity (KESONIA and volumes), the Eurobond days, the shilling, reserves
-    assert [k for k, v in kinds.items() if v != "unavailable"] == ["tbills", "tbonds", "liquidity", "eurobonds", "eurobonds_table",
-                                                                  "shilling", "shilling_support", "shilling_pressure", "outlook"]
+    # worked out from CBK alone: the auctions, liquidity (KESONIA and volumes), the Eurobond days, the shilling, reserves;
+    # and the Eurobonds' amounts and maturities, which are fixed
+    assert [k for k, v in kinds.items() if v != "unavailable"] == ["tbills", "tbonds", "liquidity", "eurobonds", "eurobonds_issues",
+                                                                  "eurobonds_table", "shilling", "shilling_support", "shilling_pressure", "outlook"]
     assert [k for k, v in kinds.items() if v == "unavailable"] == ["bidding_range", "money_market", "borrowing"]
     assert by["money_market"]["reason"].startswith("The money market fund table and the 3-month bank placements rate have not "
                                                    "been typed under \"Weekly analyst inputs\"")
-    assert "KESONIA" in by["liquidity"]["body_md"] and "eurobonds_issues" not in by and "mmf_table" not in by
+    assert "KESONIA" in by["liquidity"]["body_md"] and "mmf_table" not in by
     by = blocks(eq.build(tmp_path))
     kinds = {k: b["kind"] for k, b in by.items()}
     assert [k for k, v in kinds.items() if v == "unavailable"] == ["large_caps", "valuation", "universe_of_coverage"]

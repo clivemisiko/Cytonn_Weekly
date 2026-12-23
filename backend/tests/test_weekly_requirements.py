@@ -15,6 +15,7 @@ WEEK = wh.WEEK
 ITEMS = (*analyst.FIELD_LIST, *analyst.TABLE_LIST)
 OPTIONAL_TODAY = {"cmmf_last_week", "liquidity_driver", "fiscal_year_start", "mmf_source", "foreign_prior_year", "borrowing_log",
                   "borrowing_redemptions",   # optional since 22 Dec: only a week with an unauctioned maturity needs it
+                  "eurobond_issues",         # optional since 23 Dec: the bonds' published terms are stored
                   *analyst.DRIVER_KEYS}
 
 # WeeklyInputs caches each input under one of these keys; every read of one goes through WeeklyInputs._once.
