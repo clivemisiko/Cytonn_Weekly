@@ -95,7 +95,6 @@ const WAITS = [
   [/^GET \/api\/plan\//, "Looking at what each section needs"],
   [/^GET \/api\/history\//, "Opening earlier messages"],
   [/^GET \/api\/last\//, "Checking where this was left"],
-  [/^GET \/api\/inbox\//, "Checking the mailbox for an edited version"],
   [/^GET \/api\/asks\//, "Checking what is still needed"],
   [/^GET \/api\/charts\//, "Checking which charts are missing"],
   [/^PUT \/api\/charts\//, "Saving the chart"],
@@ -499,9 +498,10 @@ async function comeBack(slug, intro) {
 }
 
 // An edited version may have been emailed since the last look, so opening the section looks again and says so if one has.
+// It runs behind the chat with no line of its own: the analyst has nothing to wait for, a result only shows if a file came.
 async function lookInInbox(slug, was, still) {
   if (!S.hello?.inbox) return;
-  const got = await api(`/api/inbox/${S.week}`).then((r) => r.looked && api(`/api/last/${S.week}/${slug}`)).catch(() => null);
+  const got = await api(`/api/inbox/${S.week}`, { quiet: true }).then((r) => r.looked && api(`/api/last/${S.week}/${slug}`, { quiet: true })).catch(() => null);
   if (!still() || !got?.result?.final || got.result.final.id === was.final?.id) return;
   result(slug, got.result, true);
   loadPlan();
