@@ -21,11 +21,12 @@ def test_the_shared_module_imports_no_report_type_package_and_holds_no_weekly_wo
             imported += [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom):
             imported.append(node.module or "")
-    assert imported and all(m in ("__future__", "re", "typing", "urllib.parse", "cytonn_weekly.common") or m == "docx"
+    assert imported and all(m in ("__future__", "re", "typing", "urllib.parse", "cytonn_weekly.common",
+                                       "cytonn_weekly.common.plain_style") or m == "docx"
                              or m.startswith("docx.") for m in imported), imported
     assert not any(m.startswith(REPORT_PACKAGES) for m in imported)
-    assert source.count(THEME_IMPORT) == 1   # the shared theme, the only package of this project it imports
-    assert "weekly" not in source.replace(THEME_IMPORT, "").lower()
+    assert source.count(THEME_IMPORT) == 1   # the shared theme, and plain_style (16 Dec), its only imports from this project
+    assert "weekly" not in source.replace("cytonn_weekly.", "").lower()   # the package name is not weekly wording
 
 
 def test_the_executive_summary_leaves_out_a_section_with_no_summary():

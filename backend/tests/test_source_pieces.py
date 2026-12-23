@@ -1,4 +1,5 @@
 import inspect
+import re
 from datetime import date
 
 import pytest
@@ -146,7 +147,10 @@ def test_the_weekly_fixed_income_and_equities_builders_draft_over_the_week_endin
     # week's Friday, which is what pieces_for files their sources under.
     source = inspect.getsource(module)
     assert "window=(week.ending - timedelta(days=6), week.ending)" in source, name
-    assert "(draft or draft_pieces)(BRIEFS, N_HIGHLIGHTS" in source, name
+    # Fixed Income passes BRIEFS, or (since 22 Dec) a copy of BRIEFS with the fuel review taken out of each focus when the
+    # EPRA paragraph is already written; replace() keeps each brief's id, so the pieces are the same.
+    assert re.search(r"\(draft or draft_pieces\)\((BRIEFS|briefs), N_HIGHLIGHTS", source), name
+    assert "briefs = BRIEFS" in source if "(briefs, N_HIGHLIGHTS" in source else True, name
 
 
 @pytest.mark.parametrize("report_type,period", [("quarterly", "Q3'2026"), ("half_year", "H1'2026")])

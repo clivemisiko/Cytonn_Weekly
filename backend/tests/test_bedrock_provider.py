@@ -20,6 +20,7 @@ from api.main import create_app
 from api.serialize import is_dev_draft
 from cytonn_weekly import env
 from cytonn_weekly.digital_payments.delivery import is_dev_mode_review
+from cytonn_weekly.digital_payments.highlights import OUTLOOK_DRAFTED_BY
 from cytonn_weekly.drafting.factory import get_provider
 from cytonn_weekly.drafting import prompts, replies
 from cytonn_weekly.drafting.highlight_contract import DraftingProvider
@@ -237,11 +238,10 @@ def test_a_digital_payments_review_is_a_production_draft_with_the_brief_caps(aws
     review = make_review(provider)
     highlights = [i for i in review.section["items"] if i.get("kind") == "highlight"]
     assert highlights and {i["drafted_by"] for i in highlights} == {f"bedrock:{MODEL}"}
-    assert review.section["outlook"]["drafted_by"] == f"bedrock:{MODEL}"
+    assert review.section["outlook"]["drafted_by"] == OUTLOOK_DRAFTED_BY   # the closing paragraphs are #46.2026's wording since 10 Dec
     assert not is_dev_draft(review) and not is_dev_mode_review(review) and not list(local_pieces(review.section))
     assert highlights[0]["search_scope"] == bp.SCOPE_SUPPLIED
-    plain = [c for c in client.calls if "tools" not in c]
-    assert [c["max_tokens"] for c in plain] == [800]                       # the outlook, as on the Anthropic path
+    assert [c for c in client.calls if "tools" not in c] == []              # so the outlook calls no model
     assert all(c["max_tokens"] == 4096 for c in client.calls if "tools" in c)
 
 

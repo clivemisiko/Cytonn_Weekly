@@ -85,7 +85,7 @@ def test_a_drawn_block_holds_metadata_and_the_hashes_of_its_files_only():
                             "provenance": "from the analyst workbook, not verified", "cells": "B8:B67",
                             "export_line": "Source: NSE"}
     assert (pe["last_value"]["display"], pe["last_value"]["cell"], dy["last_value"]["display"]) == ("10.0x", "B8", "5.0%")
-    assert (pe["average"]["display"], pe["average"]["count"], pe["average"]["from"]) == ("13.0x", 60, "2009-01-01")
+    assert (pe["average"]["display"], pe["average"]["count"], pe["average"]["from"]) == ("13.0x", 60, "2008-12-12")   # AVERAGE_FROM, the workbook formula's first row since 8 Dec
     assert pe["png_sha256"] == sha256(files["nasi_pe"]["png"]) and pe["series_sha256"] == sha256(files["nasi_pe"]["json"])
     assert set(files) == {"nasi_pe", "nasi_yield"} and pe["alt"].startswith(pe["caption"])
     assert json.loads(json.dumps(blocks)) == blocks                     # plain data: no bytes, no Decimals, no dates

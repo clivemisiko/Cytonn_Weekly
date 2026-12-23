@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from api import inbox_ingest
-from api.scheduler import NAIROBI_TZ, AutoScheduler
+from api.scheduler import missing_sources
 from cytonn_weekly.weekly import inputs as weekly_inputs
 from cytonn_weekly.weekly.week import Week
 from scripts.push_weekly_input import detect_slot
@@ -114,26 +114,16 @@ def test_ingest_stores_kcb_and_current_workbooks_filters_senders_and_is_idempote
     assert fake.rfc822_fetches == []
 
 
-def test_equities_waits_for_both_workbook_and_friday_kcb_before_cutoff(tmp_path, text_pdfs):
-    class _DummyDeps:
-        root = tmp_path
+def test_equities_names_its_workbook_and_each_missing_kcb_day_until_they_arrive(tmp_path, text_pdfs):
+    # Equities is no longer drafted at a Saturday cutoff (22 Dec); what it still lacks drives the reminders and the gap alert.
+    missing = lambda: missing_sources("equities", WEEK, tmp_path, tmp_path / "snips", analyst_only=True)
+    assert any("Equities" in m for m in missing()) and any("Mon 28 Sep" in m and "Fri 02 Oct" in m for m in missing())
 
-    scheduler = AutoScheduler(_DummyDeps())  # type: ignore[arg-type]
-    fri_evening = datetime(2026, 10, 2, 20, 30, tzinfo=NAIROBI_TZ)
-    dp_at = datetime(2026, 10, 3, 0, 15, tzinfo=NAIROBI_TZ)
-    cutoff_at = datetime(2026, 10, 3, 8, 0, tzinfo=NAIROBI_TZ)
-
-    # Monday KCB alone is not enough before cutoff
-    weekly_inputs.store(WEEK, weekly_inputs.KCB_DAILY, fake_pdf(kcb_daily_text(date(2026, 9, 28))), "mon.pdf", tmp_path)
-    assert scheduler._section_ready("equities", WEEK, fri_evening, dp_at, cutoff_at, force=False) is False
-
-    # Adding Friday KCB without the workbook still waits
     weekly_inputs.store(WEEK, weekly_inputs.KCB_DAILY, fake_pdf(kcb_daily_text(WEEK.ending)), "fri.pdf", tmp_path)
-    assert scheduler._section_ready("equities", WEEK, fri_evening, dp_at, cutoff_at, force=False) is False
+    assert not any("Fri 02 Oct" in m for m in missing()) and any("Mon 28 Sep" in m for m in missing())
 
-    # Adding this week's Equities workbook unlocks immediate pre-cutoff drafting
     weekly_inputs.store(WEEK, weekly_inputs.EQUITIES_WORKBOOK, equities_workbook_bytes(WEEK, updated=True), "eq.xlsx", tmp_path)
-    assert scheduler._section_ready("equities", WEEK, fri_evening, dp_at, cutoff_at, force=False) is True
+    assert not any("Equities" in m for m in missing()) and any("KCB" in m for m in missing())
 
 
 def test_push_weekly_input_detect_slot(tmp_path, text_pdfs):

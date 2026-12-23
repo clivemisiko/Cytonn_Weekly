@@ -170,9 +170,9 @@ def test_a_local_drafted_weekly_review_is_refused_naming_the_section_and_each_pi
     text = str(err)
     assert text.startswith("a dev-mode draft is never published.")
     assert "section 'digital_payments', piece 'Visa announces a thing' (local:phi4-mini)" in text
-    assert "section 'digital_payments', piece 'outlook' (local:phi4-mini)" in text
+    assert "piece 'outlook'" not in text                                             # the outlook is #46.2026's wording, not a model's
     highlights = [i for i in review.section["items"] if i.get("kind") == "highlight"]
-    assert len(highlights) == 4 and text.count("local:phi4-mini") == 4 + 1          # every highlight, and the outlook
+    assert len(highlights) == 4 and text.count("local:phi4-mini") == 4               # every highlight
 
 
 def test_a_local_piece_that_is_not_the_lead_piece_is_refused(publish):

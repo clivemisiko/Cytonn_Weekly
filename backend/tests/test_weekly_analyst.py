@@ -189,7 +189,7 @@ CHART_TITLES = tuple(spec.title for spec in SPECS.values())
 def same_print(by_workbook, by_form):
     """The two runs print the same thing; returns the items whose review status differs.
 
-    The designed differences are the charts, drawn from the workbook's history, which the form does not hold (with
+    The designed differences are the bidding range's yield curve context (below), the charts, drawn from the workbook's history, which the form does not hold (with
     only the form each is an unavailable part naming the workbook), and the large-cap movers, picked from the
     workbook's 'Gainers & Losers' prices, which the form does not hold either (with only the form they are picked
     from the typed list by KCB's changes, and the banking paragraph names no stocks).  Both are asserted here and
@@ -203,6 +203,13 @@ def same_print(by_workbook, by_form):
         assert {x["kind"] for x in b_charts} == {"chart"} and {x["reason"] for x in b_charts} == {eq.eqw.NEED_WORKBOOK_FOR_CHARTS[0]}
         a = {**a, "blocks": [x for x in a["blocks"] if x not in a_charts], "items": [i for i in a["items"] if not i[0].startswith(CHART_TITLES)]}
         b = {**b, "blocks": [x for x in b["blocks"] if x not in b_charts], "items": [i for i in b["items"] if not i[0].startswith(CHART_TITLES)]}
+    # The bidding range's context (since 22 Dec): the NSE curve at each bond's tenor, read from the workbook's 'NSE Yield
+    # Curve' sheet when no curve PDF is uploaded, so the form alone has none.  It is review context, never printed.
+    context = " Context only, from the NSE yield curve of "
+    for x in a["blocks"]:
+        if x["id"] == "bidding_range" and context in x.get("reason", ""):
+            assert not any(context in y.get("reason", "") for y in b["blocks"] if y["id"] == "bidding_range")
+            a = {**a, "blocks": [{**y, "reason": y["reason"].split(context)[0]} if y is x else y for y in a["blocks"]]}
     by_a, by_b = {x["id"]: x for x in a["blocks"]}, {x["id"]: x for x in b["blocks"]}
     if "large_caps" in by_a and by_a["large_caps"].get("body_md"):
         movers = "Market Performance: large-cap movers"

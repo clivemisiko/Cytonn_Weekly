@@ -396,8 +396,13 @@ def test_the_real_inputs_reproduce_the_published_week(real_root):
     assert (v["pe"], v["pe_vs_average"], v["pe_average"], v["dividend_yield"], v["dividend_yield_vs_average"],
             v["dividend_yield_average"], v["peg"]) == ("7.6x", "31.9%", "11.2x", "5.8%", "1.0% points", "4.8%", "1.0x")
     assert "31.9% below the historical average of 11.2x" in by["valuation"]["body_md"]
-    # every typed figure agrees with the published one wherever both exist
-    assert not [f for i in review.review_items if isinstance(i.detail, list) for f in i.detail if f.kind == SOURCES_DISAGREE]
+    # every typed figure agrees with the published one wherever both exist.  One known exception, a human call and not a
+    # tool error: the dividend yield chart's average.  Since 8 Dec it starts on 12 Dec 2008 as the workbook's D7 does, but
+    # three dates in the sheet's yield date column are typing slips (row 518 reads 3 Jan 2017 for 3 Feb, row 530 4 Nov 2016
+    # for 11 Nov, row 588 15 Sep 2015 for 25 Sep), so the tool leaves those rows and the ones they collide with out (4.7%)
+    # where D7 averages them all (4.8%, the figure the valuation paragraph prints).  To confirm with the equities team.
+    disagree = [f for i in review.review_items if isinstance(i.detail, list) for f in i.detail if f.kind == SOURCES_DISAGREE]
+    assert [f.subject for f in disagree] == ["chart_nasi_yield#average"]
     assert len(by["universe_of_coverage"]["rows"]) == 13
 
 

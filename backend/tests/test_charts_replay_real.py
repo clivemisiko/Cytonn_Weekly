@@ -69,4 +69,10 @@ def test_each_average_prints_the_same_figure_as_the_workbooks_own(real):
     for sid, s in got.items():
         check = compare_average(s)
         holds(s.stated is not None and s.stated.value is not None, f"{sid} has a saved AVERAGE value to compare with")
+        if sid == NASI_YIELD.id:
+            # Three mistyped dates in the yield date column (rows 518, 530, 588) take six rows out of the tool's mean, which
+            # D7 keeps: 4.7 against 4.8.  Sources disagree, for the equities team to settle (see test_weekly_equities).
+            holds(check.flag is not None and [v["normalized"] for v in check.flag.sources] == ["4.7", "4.8"],
+                  f"{sid}'s average differs from the workbook's only by the known date slips")
+            continue
         holds(check.flag is None, f"{sid}'s average prints the same figure as the workbook's AVERAGE cell")

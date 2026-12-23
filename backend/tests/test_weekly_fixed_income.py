@@ -866,7 +866,10 @@ def test_the_real_workbook_reproduces_the_published_week(tmp_path):
     assert by["mmf_table"]["source"]["name"] == "Business Daily"
     liquidity = figures(by["liquidity"])
     assert (liquidity["rate_bps"], liquidity["volume_change"]) == ("0.04 bps", "34.4%")
-    assert "liquidity in the money markets eased, with the average interbank rate decreasing by 0.04 bps to 8.8%" in by["liquidity"]["body_md"]
+    # #38.2026 printed "eased, with ... decreasing by 0.04 bps to 8.8%"; since 10 and 22 Dec the tool words it as #46 and
+    # #50.2026 do, a move too small to show the rate change "to remain relatively unchanged".  The figures are unchanged.
+    assert ("liquidity in the money markets eased with the average interbank rate decreasing by 0.04 bps to remain relatively "
+            "unchanged at 8.8%") in by["liquidity"]["body_md"]
     assert by["borrowing"]["body_md"] == ("The government is 245.3% ahead of its prorated net domestic borrowing target of Kshs 242.5 bn, "
                                           "having a net borrowing position of Kshs 594.8 bn (inclusive of T-bills).")
     table = {r["label"]: r for r in by["eurobonds_table"]["rows"]}

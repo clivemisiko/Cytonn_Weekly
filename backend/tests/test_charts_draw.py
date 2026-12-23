@@ -78,7 +78,7 @@ def test_the_alt_text_is_built_from_the_caption_and_says_what_is_shown():
     text = alt_text(s, a)
     assert text.startswith(NASI_PE.caption + ". Line chart of ")
     assert f"{len(shown)} weekly points" in text and "the latest is 10.0x on 2 Oct 2026" in text
-    assert average_label(s, a) in text and f"over {a.count} weekly points since 2 Jan 2009" in text
+    assert average_label(s, a) in text and f"over {a.count} weekly points since 12 Dec 2008" in text   # AVERAGE_FROM since 8 Dec
 
 
 def test_the_figure_shows_the_specs_window_the_line_and_the_average():
