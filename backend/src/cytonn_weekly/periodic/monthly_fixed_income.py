@@ -26,7 +26,7 @@ from cytonn_weekly.review.blocks import unavailable_block
 from cytonn_weekly.review.model import CoordinatorReview
 
 SECTION = "fixed_income"
-DROPPED = ("bidding_range", "inflation_projection", "mpc", "fuel_prices")      # the weekly's own parts the Monthly does not print
+DROPPED = ("bidding_range", "inflation_projection", "mpc", "chart_cbr", "fuel_prices")      # the weekly's own parts the Monthly does not print
 
 
 def no_highlights(briefs: Any, target: int, **kwargs: Any) -> dict[str, Any]:
@@ -132,9 +132,10 @@ def build_monthly_fixed_income_review(
         "blocks": weekly.numbered(blocks), "pieces_found": 0, "pieces_expected": 0, "shortfall": 0,
         "warnings": notes + list(content.get("warnings") or []),
         "summary": weekly.compose_summary(blocks),
+        "chart_notes": list(weekly.CHARTS), "chart_after": weekly.CHART_AFTER,     # the Central Bank Rate chart goes with the decision
     })
     weekly.report_blocks(on_event, content)
     review = weekly.build_review(content, weekly.check_section(content, on_event))
     review.report_type, review.period = MONTHLY, period
-    chart_store.attach(review, getattr(base, chart_store._FILES, None) or {})   # written under the run id once the review is saved
+    chart_store.attach(review, {k: v for k, v in chart_store.attached(base).items() if k != chart_store.CBR_ID})   # written under the run id once the review is saved
     return review

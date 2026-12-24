@@ -171,6 +171,9 @@ def store_parts(b: dict[str, Any]) -> list[Part]:
     if b["chart_id"] == "money_market":      # drawn from the paragraph's own figures (charts/mmf_block.py)
         from cytonn_weekly.charts.mmf_block import parts
         return parts(b)
+    if b["chart_id"] == "cbr":      # drawn from the workbook's sheet and this week's MPC release (charts/cbr_chart.py)
+        from cytonn_weekly.charts.cbr_chart import parts
+        return parts(b)
     title, src = b["title"], b["source"]
     ends = "; ".join(f"{l['subject']} {l['latest']['display']} on {l['last']}" for l in b["lines"] if l["latest"])
     if b.get("bars"):

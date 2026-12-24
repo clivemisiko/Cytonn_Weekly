@@ -2322,10 +2322,20 @@ def build_fixed_income_review(
         blocks.append(projection)
 
     earlier = previous_issue.digest(issue, "fixed-income")
-    decision = mpc_block(try_fetch(on_event, mpc.SOURCE_NAME, fetchers.mpc, week.ending - timedelta(days=6), week.ending,
-                                   problems=problems), problems)
+    met = try_fetch(on_event, mpc.SOURCE_NAME, fetchers.mpc, week.ending - timedelta(days=6), week.ending, problems=problems)
+    decision = mpc_block(met, problems)
+    chart_after = dict(CHART_AFTER)
     if decision is not None:
         blocks.append(decision)
+        if tbill_chart and decision["kind"] == "computed":     # the issue prints the rate's chart only in the week of a meeting
+            from cytonn_weekly.charts import cbr_chart     # matplotlib loads only when a chart is drawn
+            chart, files, why = cbr_chart.build(inputs.fi_book, WB, met["release"], met["previous"], week.ending)
+            chart_after["mpc"] = [cbr_chart.CAPTION]
+            if chart is None:
+                warnings.append(f"The Central Bank Rate chart is not drawn: {why}. Add the team's own chart.")
+            else:
+                chart_files[cbr_chart.CBR_ID] = files
+                blocks.append(chart)
     if decision is not None and decision["kind"] == "computed":   # already written above, so no drafted highlight repeats it
         seen = earlier or {"headings": [], "urls": set()}
         earlier = {"headings": [decision["title"], *seen["headings"]],
@@ -2366,7 +2376,7 @@ def build_fixed_income_review(
         "warnings": list(drafted["warnings"]) + warnings + inputs.hidden_sheet_lines() + inputs.analyst.stale_lines()
                     + inputs.analyst.difference_lines() + problems,
         "notices": notices,
-        "chart_notes": list(CHARTS), "chart_reference": CHART_REFERENCE, "chart_after": CHART_AFTER,
+        "chart_notes": [*CHARTS, *chart_after.get("mpc", [])], "chart_reference": CHART_REFERENCE, "chart_after": chart_after,
         "summary": compose_summary(blocks),
     }
     report_blocks(on_event, content)
