@@ -126,10 +126,12 @@ YIELDS_AT_ISSUE = {(2018, 2028): 7.3, (2018, 2048): 8.3, (2019, 2032): 7.9, (202
 YIELDS_AT_ISSUE_SOURCE = "the Eurobond table of the October 2026 Cytonn Monthly"
 # Amount issued (USD mn) and final maturity of each printed bond, used when neither the form nor the workbook gives them.
 # Checked 2026-12-23: every row on africaneurobonds.com/learn/kenya, the 2034 maturity also on the London Stock Exchange's
-# instrument pages ("6.300% AMTSNG NTS 23/01/34").  The workbook's issue list has 23/06/2034 for it.
+# instrument pages ("6.300% AMTSNG NTS 23/01/34").
 ISSUE_TERMS = {(2018, 2028): (1000, date(2028, 2, 28)), (2018, 2048): (1000, date(2048, 2, 28)),
                (2019, 2032): (1200, date(2032, 5, 22)), (2021, 2034): (1000, date(2034, 1, 23)),
                (2024, 2031): (1500, date(2031, 2, 16))}
+# A maturity date the fixed income workbook is known to have wrong: the published one is used instead (settled 2026-12-24).
+WRONG_MATURITIES = {(2021, 2034): date(2034, 6, 23)}
 ISSUE_TERMS_SOURCE = "the bonds' published terms"
 ISSUE_TERMS_URL = "https://www.africaneurobonds.com/learn/kenya/"
 # The curve is described as it is printed: the 2028 bond is "the 10-year Eurobond issued in 2018".
@@ -1480,6 +1482,11 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         stored_amount, stored_maturity = ISSUE_TERMS.get(it["bond"], (None, None))
         amount = issue["amount_before"].number if "amount_before" in issue else None
         maturity = issue["maturity"].day if "maturity" in issue else None
+        corrected = maturity is not None and maturity == WRONG_MATURITIES.get(it["bond"])
+        if corrected:
+            warnings.append(f"Kenya Eurobonds: the analysts' issue list still has the {row['issue']} maturing on {maturity:%d/%m/%Y}. "
+                            f"The table uses {stored_maturity:%d/%m/%Y}, the bond's published date. Correct the date in the list.")
+            maturity = None
         from_terms = [name for name, given, stored in (("amount", amount, stored_amount), ("maturity date", maturity, stored_maturity))
                       if given is None and stored is not None]
         if from_terms:
@@ -1494,7 +1501,9 @@ def eurobond_blocks(inputs: WeeklyInputs, bulletin: Optional[cbk_bulletin.Bullet
         amount = stored_amount if amount is None else amount
         maturity = stored_maturity if maturity is None else maturity
         terms = (f"The {' and the '.join(from_terms)} {'is' if len(from_terms) == 1 else 'are'} from {ISSUE_TERMS_SOURCE}, "
-                 "as neither the form nor the workbook gives " + ("it." if len(from_terms) == 1 else "them.") if from_terms else
+                 + ("as the date in the issue list is a known error." if corrected and len(from_terms) == 1 else
+                    "as neither the form nor the workbook gives them correctly." if corrected else
+                    "as neither the form nor the workbook gives " + ("it." if len(from_terms) == 1 else "them.")) if from_terms else
                  "The amount and years to maturity are worked out again from the issue list; the typed values are not checked.")
         if at_issue is not None:
             row["yield_at_issue"] = at_issue.number

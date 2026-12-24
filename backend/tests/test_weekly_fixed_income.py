@@ -471,6 +471,20 @@ def test_a_maturity_in_the_issue_list_that_differs_from_the_published_one_is_sai
     assert "22/05/2030 in the bonds' published terms" in line and "Check which is right" in line
 
 
+def test_the_2021_bonds_known_wrong_maturity_in_the_workbook_is_replaced_by_the_published_one(root, monkeypatch):
+    review = build(root)      # the synthetic workbook has 23/06/2034, as the team's does
+    row = next(r for r in blocks(review)["eurobonds_issues"]["rows"] if r["issue"] == "2021 13-year issue")
+    assert row["years"] == "7.3"      # 23/01/2034; June would print 7.7
+    grid = blocks(review)["eurobonds_table"]["export_grid"]
+    assert "7.3" in next(r for r in grid if r[0] == "Years to Maturity")
+    [line] = [w for w in review.section["warnings"] if "2021 13-year issue maturing on" in w]
+    assert "23/06/2034" in line and "The table uses 23/01/2034" in line
+    monkeypatch.setitem(fiw.WRONG_MATURITIES, (2021, 2034), date(2034, 6, 24))      # any other date is printed as the analysts give it
+    other = build(root)
+    assert next(r for r in blocks(other)["eurobonds_issues"]["rows"] if r["issue"] == "2021 13-year issue")["years"] == "7.7"
+    assert any("Check which is right" in w for w in other.section["warnings"])
+
+
 def test_the_yield_at_issue_follows_the_bond_when_columns_move_or_are_renamed(root, monkeypatch):
     from cytonn_weekly.weekly import fi_workbook
     specs = {s[0]: s for s in fi_workbook.EUROBOND_ISSUES}
