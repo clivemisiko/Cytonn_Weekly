@@ -117,12 +117,13 @@ PLACEMENTS_FLAG = ("its source is unconfirmed: it was named as the CBK bulletin 
 
 
 # "Yields at Issue" is not in the workbook's issue list.  These are the yields in the Eurobond table of
-# the Eurobond table of the weekly report #46.2026 (page 7; the row does not change, and the Monthly has its own
-# structure and is not the reference for the weekly), keyed by (issue year, maturity year), never by the tenor label,
+# the October 2026 Cytonn Monthly, which agree with the workbook's first-day yields.  #46.2026 and other weekly issues print them
+# one bond to the left (6.2, 10.4 and 9.9 under 2019, 2021 and 2024), so they are not the reference.  Keyed by
+# (issue year, maturity year), never by the tenor label,
 # which differs between the report and the workbook (the 2021 issue: "13-year" and "12-yr").  A yield
 # typed under "Weekly analyst inputs" replaces the figure here, as an analyst input.
-YIELDS_AT_ISSUE = {(2018, 2028): 7.3, (2018, 2048): 8.3, (2019, 2032): 6.2, (2021, 2034): 10.4, (2024, 2031): 9.9}
-YIELDS_AT_ISSUE_SOURCE = "the Eurobond table of Cytonn Weekly #46.2026"
+YIELDS_AT_ISSUE = {(2018, 2028): 7.3, (2018, 2048): 8.3, (2019, 2032): 7.9, (2021, 2034): 6.2, (2024, 2031): 10.4}
+YIELDS_AT_ISSUE_SOURCE = "the Eurobond table of the October 2026 Cytonn Monthly"
 # Amount issued (USD mn) and final maturity of each printed bond, used when neither the form nor the workbook gives them.
 # Checked 2026-12-23: every row on africaneurobonds.com/learn/kenya, the 2034 maturity also on the London Stock Exchange's
 # instrument pages ("6.300% AMTSNG NTS 23/01/34").  The workbook's issue list has 23/06/2034 for it.
